@@ -1,3 +1,5 @@
-# 开发环境配置占位。
-# 选定 MySQL 或 PostgreSQL 后补充 datasource 配置。
-# 数据库账号与密码通过环境变量注入。
+logging:
+  level:
+    com.wallace.whocool: DEBUG
+
+# 数据源在选定 MySQL 或 PostgreSQL 后接入。

@@ -1,3 +1,6 @@
-# 生产环境配置占位。
-# 部署时通过 SPRING_PROFILES_ACTIVE=prod 启用。
-# 数据库连接、账号与密码通过部署环境注入。
+logging:
+  level:
+    root: INFO
+    com.wallace.whocool: INFO
+
+# 生产数据源配置与凭据由部署环境注入。
