@@ -1,110 +1,104 @@
 # Backend
 
-Wallace WhoCool 后端基础工程：Java 21、Spring Boot 4.1.2、Gradle 9.8.2。
+Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.8.2、MyBatis-Plus 和 PostgreSQL。
+已实现邮箱注册、账号密码登录、数据库持久化会话和角色权限管理。
 
-已初始化 Spring MVC、Jakarta Validation、Actuator 与 JUnit 测试，提供可启动、可构建的基础服务。
-数据库尚未选定，目前不依赖数据库即可启动；MyBatis-Plus 与 MySQL / PostgreSQL 在下一步接入。
+## 本地启动
 
-## 环境要求
+需要 JDK 21 和可连接的 PostgreSQL。首次构建需联网下载 Gradle 和依赖。
+默认在 `backend/` 目录启动，配置文件也从该目录读取。
 
-- JDK 21，`JAVA_HOME` 指向 JDK 安装目录。
-- 首次构建需要联网下载 Gradle 和依赖。
-- 使用仓库中的 Gradle Wrapper，无需单独安装 Gradle。
-
-Windows PowerShell 示例（替换为实际 JDK 路径）：
+1. 将 `application-local.example.yml` 复制为 `application-local.yml`。
+2. 填写数据源和首次管理员密码，或通过下表中的环境变量注入。
+3. 在 `backend/` 执行：
 
 ```powershell
 $env:JAVA_HOME = 'C:\path\to\jdk-21'
-cd backend
-.\gradlew.bat clean build
-.\gradlew.bat bootRun
+.\start.bat
 ```
 
 macOS / Linux：
 
 ```sh
-cd backend
-bash ./gradlew clean build
 bash ./gradlew bootRun
 ```
 
-默认端口为 `8080`，健康检查：
+默认后端地址为 `http://localhost:8080`，公开健康检查为 `/actuator/health`。
+首次启动会由 Flyway 建表、初始化角色和权限；已完成的迁移不会重复执行。
+启动现在依赖数据库，数据源不可用或迁移失败时启动失败，不会切换到内存模拟数据。
 
-```http
-GET http://localhost:8080/actuator/health
-```
+`application-local.yml` 被 Git 忽略。当前机器已配置实际数据源；管理员初始登录信息保存在同目录下被忽略的 `admin-credentials.local.txt`。
+复制示例文件仅用于新的开发环境，已有本地文件不要覆盖。
 
-预期返回 HTTP 200，响应 JSON 中的 `status` 为 `UP`，并可能包含探针分组信息。当前仅开放 health 管理端点及其子路径。
+## 初始管理员
 
-## Windows 快捷脚本
-
-在 `backend/` 目录运行，也可以从任意目录通过脚本完整路径调用：
+管理员登录名和显示名称默认为 `admin`，只有设置初始密码才创建账号。
 
 ```powershell
+$env:APP_BOOTSTRAP_ADMIN_USERNAME = 'admin'
+$env:APP_BOOTSTRAP_ADMIN_DISPLAY_NAME = 'admin'
+$env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 .\start.bat
-.\test.bat
 ```
 
-`start.bat` 通过 Gradle Wrapper 启动服务，停止服务使用 Ctrl+C。
-`test.bat` 运行测试；测试报告位于 `build/reports/tests/test/index.html`。
-两个脚本都会传递额外的 Gradle 参数并保留退出码，例如：
+密码长度为 12–128 字符。普通用户用邮箱注册，永远只获得 USER 角色。
+管理员创建后可移除初始密码配置；重启不会覆盖已有密码，也不会提升同名普通账号。
+
+## 环境配置
+
+| 配置 | 说明 |
+| --- | --- |
+| `DATABASE_URL` | JDBC URL，如 `jdbc:postgresql://localhost:5432/wallace-foxcool` |
+| `DATABASE_USERNAME` / `DATABASE_PASSWORD` | 数据库账号和密码 |
+| `SPRING_PROFILES_ACTIVE` | 默认 dev，生产使用 prod |
+| `SERVER_PORT` | 默认 8080 |
+| `SESSION_COOKIE_SECURE` | 开发默认 false；prod profile 强制 true |
+| `APP_BOOTSTRAP_ADMIN_USERNAME` | 初始管理员登录名，默认 admin |
+| `APP_BOOTSTRAP_ADMIN_PASSWORD` | 显式设置后才创建管理员 |
+| `APP_BOOTSTRAP_ADMIN_DISPLAY_NAME` | 管理员显示名称，默认 admin |
+
+本地文件支持相同的 Spring 配置项；当前本地连接使用环境变量占位符，显式设置环境变量可覆盖本机默认值。
+生产通过同源 HTTPS 反向代理访问。浏览器 `/api/` 代理至后端并去掉前缀，保留 Cookie 和 CSRF 请求头。
+
+## 测试和构建
+
+集成测试使用真实 PostgreSQL；指定 `TEST_DATABASE_URL` 后创建随机 `auth_it_…` schema，自动迁移并执行真实 HTTP 请求。
+测试最后只删除它自己创建的 schema，不清理 public 下的业务数据。测试账号需要具有创建 schema 的权限。
+
+```powershell
+$env:TEST_DATABASE_URL = 'jdbc:postgresql://localhost:5432/wallace_test'
+$env:TEST_DATABASE_USERNAME = 'wallace_test'
+$env:TEST_DATABASE_PASSWORD = 'your-test-database-password'
+.\test.bat
+.\gradlew.bat clean build
+```
+
+未设置 `TEST_DATABASE_URL` 时，数据库集成测试跳过；不能把跳过视为认证流程通过。
+CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测试。
+
+覆盖注册重复/哈希、登录错误和会话轮换、CSRF、权限越权、已有会话上的授权撤销、禁用后的会话删除、最后管理员保护和参数校验。
+报告位于 `build/reports/tests/test/index.html`。构建输出位于 `build/libs/`。
+
+Windows 的 `start.bat` 和 `test.bat` 支持额外 Gradle 参数并保留退出码，例如：
 
 ```powershell
 .\start.bat --args="--server.port=8081"
 .\test.bat --rerun-tasks
 ```
 
-## 构建与运行
+停止服务使用 Ctrl+C；也可直接运行构建生成的可执行 JAR。
 
-```powershell
-# 测试并生成可执行 JAR
-.\gradlew.bat clean build
+## 代码与接口
 
-# 直接运行打包产物
-& "$env:JAVA_HOME\bin\java.exe" -jar build\libs\wallace-whocool-backend-0.1.0-alpha.1.jar
+- `controller/`：JSON API 和方法权限声明。
+- `service/`：注册、用户和角色管理事务。
+- `mapper/`：MyBatis 参数化 SQL。
+- `entity/`、`dto/`、`vo/`：内部数据、入参、对外响应。
+- `security/`、`config/`：会话身份、实时权限、框架配置和管理员引导。
+- `common/`：账号规范化与统一异常响应。
+- `src/main/resources/db/migration/`：Flyway 迁移，不修改已应用迁移。
 
-# 以生产环境启动（可按需更改端口）
-$env:SPRING_PROFILES_ACTIVE = 'prod'
-$env:SERVER_PORT = '8081'
-.\gradlew.bat bootRun
-```
+完整接口见 [认证与权限 API](../docs/api/identity-and-access.md)，数据模型、边界和 review 顺序见 [设计说明](../docs/architecture/identity-and-access.md)。
 
-以上构建与运行命令均在 `backend/` 内执行。停止服务使用 Ctrl+C。
-测试会随机分配端口并实际请求健康检查接口，不需要数据库。
-
-## 配置约定
-
-| 配置 | 用途 |
-| --- | --- |
-| `application.yml` | 公共配置，默认使用 `dev` 环境 |
-| `application-dev.yml` | 开发环境配置 |
-| `application-prod.yml` | 生产环境配置 |
-| `SPRING_PROFILES_ACTIVE` | 切换环境，默认为 `dev` |
-| `SERVER_PORT` | HTTP 监听端口，默认为 `8080` |
-
-数据库密码等敏感值通过环境变量或部署配置注入，不提交到仓库。
-
-## 代码目录
-
-基础包为 `com.wallace.whocool`，启动类为 `WallaceWhocoolApplication`。
-
-- `common/`：通用响应、异常与工具。
-- `config/`：框架与组件配置。
-- `controller/`：RESTful API 控制器。
-- `service/`、`service/impl/`：业务接口及实现。
-- `mapper/`：后续 MyBatis-Plus Mapper 接口。
-- `entity/`、`dto/`、`vo/`：数据库实体、传输对象与响应对象。
-- `src/main/resources/mapper/`：后续 MyBatis XML 映射。
-- `src/test/java/com/wallace/whocool/`：测试。
-
-Gradle Wrapper 与其 JAR、分发包校验值纳入版本管理；依赖缓存和构建产物不纳入版本管理。
-
-## 组件版本
-
-后端版本由 `gradle.properties` 中的 `version` 管理，构建产物随该版本命名。
-发布时同步根目录 `release.json`，详见 [版本管理](../docs/development/versioning.md)。
-
-## 版本依据
-
-- [Spring Boot 官方系统要求](https://docs.spring.io/spring-boot/system-requirements.html)
-- [Spring Initializr](https://start.spring.io/)
+当前不包含邮箱验证、密码找回、第三方登录、自定义角色创建或应用内限流。公网发布前应配置网关限流和加密数据库连接。
+组件版本仍由 `gradle.properties` 管理，产品组合见根目录 `release.json`。

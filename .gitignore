@@ -36,3 +36,6 @@ dist/
 coverage/
 .vite/
 *.tsbuildinfo
+
+# Generated local administrator credentials
+admin-credentials.local.txt

@@ -6,7 +6,7 @@
 
 产品版本代表一套经过验证的前后端组合，用于交付、发布说明和整体回滚。
 组件版本只在组件自身发生变化时递增；仅修改前端时，不必为了保持数字相同而升级后端。
-当前处于工程初始化阶段，首次版本为 `0.1.0-alpha.1`，不代表业务功能已经完成。
+当前产品预发布版本为 `0.2.0-alpha.1`，已包含注册、登录和角色权限管理；首次工程版本 `0.1.0-alpha.1` 保留在更新记录中。
 
 ## 版本来源
 
@@ -56,9 +56,9 @@ pnpm --dir frontend build
 检查脚本会验证版本格式、清单与组件版本一致性，并支持校验产品或组件标签：
 
 ```powershell
-node scripts/check-versions.mjs --tag v0.1.0-alpha.1
-node scripts/check-versions.mjs --tag backend/v0.1.0-alpha.1
-node scripts/check-versions.mjs --tag frontend/v0.1.0-alpha.1
+node scripts/check-versions.mjs --tag v0.2.0-alpha.1
+node scripts/check-versions.mjs --tag backend/v0.2.0-alpha.1
+node scripts/check-versions.mjs --tag frontend/v0.2.0-alpha.1
 ```
 
 ## 发布步骤
@@ -70,7 +70,7 @@ node scripts/check-versions.mjs --tag frontend/v0.1.0-alpha.1
 5. 为本次产品版本及发生变化的组件创建带注释标签。
 6. 推送提交与本次标签；不使用强制推送。
 
-首次发布示例：
+首次工程版本的发布示例（后续发布替换为目标版本，更新版本和本地提交不等于发布）：
 
 ```powershell
 git tag -a v0.1.0-alpha.1 -m "Wallace WhoCool 0.1.0-alpha.1"
@@ -84,4 +84,4 @@ GitHub Actions 会在 `main` 推送、PR 和产品版本标签推送时执行版
 组件独立发布时，应先确认该组件提交已通过构建，再为其单独创建组件标签。
 
 回滚产品时使用旧产品标签对应的代码或构建产物，整体恢复该标签记录的组件组合。
-若后续引入数据库迁移，必须另行验证迁移兼容性及数据恢复方案。
+当前已采用 Flyway 管理 PostgreSQL 结构；回滚应用前必须验证新旧结构兼容性及数据恢复方案，不通过改写已执行迁移回滚数据库。

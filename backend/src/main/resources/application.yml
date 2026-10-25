@@ -3,9 +3,46 @@ spring:
     name: wallace-whocool
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  config:
+    import: optional:file:./application-local.yml
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallace-foxcool}
+    username: ${DATABASE_USERNAME:wallace-foxcool}
+    password: ${DATABASE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 10000
+  flyway:
+    enabled: true
+    clean-disabled: true
+  session:
+    timeout: 8h
+    jdbc:
+      initialize-schema: never
 
 server:
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        name: WALLACE_SESSION
+        path: /
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+app:
+  bootstrap-admin:
+    username: ${APP_BOOTSTRAP_ADMIN_USERNAME:admin}
+    password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
+    display-name: ${APP_BOOTSTRAP_ADMIN_DISPLAY_NAME:admin}
 
 management:
   endpoints:

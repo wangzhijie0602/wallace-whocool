@@ -1,6 +1,9 @@
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
 logging:
   level:
     root: INFO
     com.wallace.whocool: INFO
-
-# 生产数据源配置与凭据由部署环境注入。

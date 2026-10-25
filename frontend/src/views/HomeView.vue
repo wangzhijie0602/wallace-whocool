@@ -1,55 +1,53 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { storeToRefs } from 'pinia'
-import { ElAlert, ElButton, ElCard, ElTag } from 'element-plus'
-import { useHealthStore } from '../stores/health'
+import { RouterLink } from 'vue-router'
+import { ElTag } from 'element-plus'
+import AppShell from '../layouts/AppShell.vue'
+import { useAuthStore } from '../stores/auth'
 
-const version = __APP_VERSION__
-const health = useHealthStore()
-const { status, loading, error } = storeToRefs(health)
-const statusLabel = computed(() => {
-  if (loading.value) return '检查中'
-  if (error.value) return '连接失败'
-  if (status.value === 'UP') return '连接正常'
-  return status.value || '等待检查'
-})
+const auth = useAuthStore()
+const roleLabel = (role: string) =>
+  role === 'ADMIN' ? '管理员' : role === 'USER' ? '普通用户' : role
 </script>
 
 <template>
-  <main class="workspace">
-    <header class="topbar">
-      <a class="brand" href="/">Wallace WhoCool<span>华莱士弧酷</span></a>
-      <span class="version">前端 v{{ version }}</span>
-    </header>
-
-    <section class="intro">
-      <p class="eyebrow">项目初始化</p>
-      <h1>从这里开始。</h1>
-      <p class="description">前端基础工程已准备就绪，接下来逐步实现业务功能。</p>
+  <AppShell>
+    <section class="page-heading">
+      <p class="eyebrow">工作空间</p>
+      <h1>你好，{{ auth.user?.displayName }}。</h1>
+      <p class="description">欢迎回来。你的账号已准备就绪。</p>
     </section>
-
-    <ElCard class="connection-card" shadow="never">
-      <div class="card-heading">
-        <div>
-          <p class="eyebrow">服务连接</p>
-          <h2>后端健康检查</h2>
+    <section class="overview-grid">
+      <article class="surface account-summary">
+        <p class="eyebrow">我的账号</p>
+        <h2>{{ auth.user?.displayName }}</h2>
+        <p class="description">{{ auth.user?.email || auth.user?.username }}</p>
+        <div class="tag-list">
+          <ElTag v-for="role in auth.user?.roles" :key="role" effect="plain">
+            {{ roleLabel(role) }}
+          </ElTag>
+          <ElTag type="success" effect="plain">账号正常</ElTag>
         </div>
-        <ElTag :type="status === 'UP' ? 'success' : error ? 'danger' : 'info'" effect="light">
-          {{ statusLabel }}
-        </ElTag>
-      </div>
-      <p class="description">检查前端与后端是否可以正常通信。</p>
-      <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <ElAlert
-        v-else-if="status === 'UP'"
-        title="后端服务运行正常，连接成功。"
-        type="success"
-        :closable="false"
-        show-icon
-      />
-      <div class="card-actions">
-        <ElButton type="primary" :loading="loading" @click="health.check">检查连接</ElButton>
-      </div>
-    </ElCard>
-  </main>
+      </article>
+      <RouterLink
+        v-if="auth.can('users:read')"
+        class="surface action-card"
+        to="/users"
+      >
+        <span class="card-number">01</span>
+        <h2>用户管理</h2>
+        <p class="description">查看用户，管理账号状态和角色。</p>
+        <span class="text-link">进入用户管理 →</span>
+      </RouterLink>
+      <RouterLink
+        v-if="auth.can('roles:read')"
+        class="surface action-card"
+        to="/roles"
+      >
+        <span class="card-number">02</span>
+        <h2>权限管理</h2>
+        <p class="description">查看角色，分配可以执行的操作。</p>
+        <span class="text-link">进入权限管理 →</span>
+      </RouterLink>
+    </section>
+  </AppShell>
 </template>

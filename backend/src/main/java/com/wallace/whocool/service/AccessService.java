@@ -1,0 +1,33 @@
+package com.wallace.whocool.service;
+
+import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.entity.Role;
+import com.wallace.whocool.entity.UserAccount;
+import com.wallace.whocool.mapper.AccessMapper;
+import com.wallace.whocool.mapper.UserMapper;
+import com.wallace.whocool.vo.UserView;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+@Service
+public class AccessService {
+    private final UserMapper users;
+    private final AccessMapper access;
+
+    public AccessService(UserMapper users, AccessMapper access) {
+        this.users = users;
+        this.access = access;
+    }
+
+    public UserAccount requireUser(long id) {
+        UserAccount user = users.findById(id);
+        if (user == null) throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "用户不存在");
+        return user;
+    }
+
+    public UserView view(UserAccount user) {
+        return new UserView(user.id(), user.username(), user.email(), user.displayName(), user.enabled(), user.createdAt(),
+                access.findUserRoles(user.id()).stream().map(Role::code).toList(),
+                access.findUserPermissions(user.id()));
+    }
+}

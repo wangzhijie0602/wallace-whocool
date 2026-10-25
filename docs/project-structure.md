@@ -11,8 +11,9 @@ wallace-foxcool/
 │   │   │   │   ├── WallaceWhocoolApplication.java
 │   │   │   │   ├── common/
 │   │   │   │   ├── config/
+│   │   │   │   ├── security/
 │   │   │   │   ├── controller/
-│   │   │   │   ├── service/impl/
+│   │   │   │   ├── service/
 │   │   │   │   ├── mapper/
 │   │   │   │   ├── entity/
 │   │   │   │   ├── dto/
@@ -73,14 +74,14 @@ wallace-foxcool/
 - 使用本地 Git 仓库管理项目，初始分支为 `main`。
 - 后端已补充 Java 21、Spring Boot 4.1.2、Gradle Wrapper、启动类及健康检查集成测试，详见 [后端说明](../backend/README.md)。
 - 前端已初始化 Vue 3、TypeScript、Vite、路由、状态管理和后端连接检查页面。
-- 数据库与业务接口尚未实现；产品及组件版本见根目录 `release.json`。
+- 已接入 PostgreSQL、MyBatis-Plus、Flyway 和 Spring Session，并实现认证与权限接口；产品及组件版本见根目录 `release.json`。
 
 ## 后续初始化顺序
 
 1. 后端基础工程：已完成 Gradle 构建、Java 21 工具链、Spring Boot 启动类与健康检查。
-2. 数据访问：选定 MySQL 或 PostgreSQL，配置 MyBatis-Plus 与数据源。
+2. 数据访问：已接入 PostgreSQL、MyBatis-Plus、Flyway 迁移。
 3. 前端基础工程：已完成 Vue 3 + TypeScript + Vite、路由、状态管理、UI 组件与请求客户端。
-4. 联调：确定 API 路径、跨域或代理策略，再补充开发启动与验证流程。
+4. 联调：已采用同源 `/api` 代理和 Cookie 会话；认证接口、启动和验证流程见相关文档。
 
 ## 配置与版本管理
 

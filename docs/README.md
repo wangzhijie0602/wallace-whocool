@@ -6,4 +6,8 @@
 - `architecture/`：架构设计、模块边界与数据模型。
 - `development/`：开发环境、编码规范与部署说明。
 
-前后端基础工程已初始化。后续业务实现时逐步补充对应文档。
+已实现账号与权限功能：
+
+- [认证与权限 API](api/identity-and-access.md)
+- [数据模型、边界与 review 顺序](architecture/identity-and-access.md)
+- [人工 review 与验证记录](development/auth-review.md)

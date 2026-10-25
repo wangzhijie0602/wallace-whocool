@@ -1,5 +1,3 @@
 logging:
   level:
-    com.wallace.whocool: DEBUG
-
-# 数据源在选定 MySQL 或 PostgreSQL 后接入。
+    com.wallace.whocool: INFO

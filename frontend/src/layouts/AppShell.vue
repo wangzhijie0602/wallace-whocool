@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
+import { ElAlert, ElButton } from 'element-plus'
+import { useAuthStore } from '../stores/auth'
+import { errorMessage } from '../api/errors'
+
+const auth = useAuthStore()
+const router = useRouter()
+const leaving = ref(false)
+const error = ref('')
+
+async function logout() {
+  leaving.value = true
+  error.value = ''
+  try {
+    await auth.logout()
+    await router.push({ name: 'login' })
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    leaving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="app-frame">
+    <header class="app-header">
+      <RouterLink class="brand" to="/">
+        <span class="brand-mark">W</span>
+        <span>
+          华莱士弧酷
+          <small>Wallace WhoCool</small>
+        </span>
+      </RouterLink>
+      <nav class="main-nav" aria-label="主导航">
+        <RouterLink to="/" exact-active-class="active">概览</RouterLink>
+        <RouterLink
+          v-if="auth.can('users:read')"
+          to="/users"
+          active-class="active"
+        >
+          用户管理
+        </RouterLink>
+        <RouterLink
+          v-if="auth.can('roles:read')"
+          to="/roles"
+          active-class="active"
+        >
+          权限管理
+        </RouterLink>
+      </nav>
+      <div class="header-account">
+        <span>{{ auth.user?.displayName }}</span>
+        <ElButton text :loading="leaving" @click="logout">退出登录</ElButton>
+      </div>
+    </header>
+    <main class="workspace">
+      <ElAlert
+        v-if="error"
+        :title="error"
+        type="error"
+        :closable="false"
+        show-icon
+        class="page-alert"
+      />
+      <slot />
+    </main>
+  </div>
+</template>

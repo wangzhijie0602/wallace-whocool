@@ -1,0 +1,99 @@
+# 账号、会话与权限设计
+
+## 范围和约定
+
+第一版实现注册、登录和权限管理。普通用户用邮箱注册和登录；管理员使用显式配置的用户名，当前为 `admin`。
+注册成功后进入登录页，不自动登录。暂不包含邮箱验证、找回密码、第三方登录、多因素认证或自定义角色创建。
+
+注册邮箱去除首尾空白并统一小写，作为登录名；密码不去除空白。显示名称为 2–40 个字符，密码为 12–128 个字符。
+邮箱当前只是登录标识，不能视为已验证的联系方式。管理账号不要求绑定邮箱。
+
+## 代码边界和 review 顺序
+
+1. `backend/src/main/resources/db/migration/`：表结构、约束、内置角色与权限。
+2. `mapper/`：显式参数绑定的 SQL。通过 MyBatis-Plus Boot 4 starter 接入；本阶段使用 MyBatis 映射，不添加通用 CRUD 抽象。
+3. `service/RegistrationService`：创建账号和分配普通角色的事务。
+4. `config/SecurityConfig`、`controller/AuthController`：密码校验、CSRF、登录会话保存。
+5. `security/CurrentUserFilter`：每次请求重新检查账号状态和当前权限。
+6. `service/UserAdministrationService`、`RoleAdministrationService`：角色和权限替换、管理员保护。
+7. `config/AdminBootstrap`：显式创建初始管理员，避免公开注册提权。
+8. 前端 `api/`、`stores/auth.ts`、`router/`、`views/`：请求、会话状态、导航和页面，依赖方向保持单向。
+9. `WallaceWhocoolApplicationTests`：真实 PostgreSQL、Cookie 和 HTTP 的集成测试。
+
+实体只在内部使用；接口使用独立响应类型，密码哈希不会返回给浏览器。业务异常返回稳定错误码。
+代码使用构造器注入，不使用字段注入、Lombok、通用 Service 基类或不必要的接口/实现配对。
+
+## 数据模型
+
+| 表 | 用途 |
+| --- | --- |
+| `app_users` | 登录名、可空邮箱、显示名称、密码哈希、启用状态、创建时间 |
+| `app_roles` | 固定角色 `ADMIN` 和 `USER` |
+| `app_permissions` | 代码定义的操作权限 |
+| `app_user_roles` | 用户到角色的多对多关系 |
+| `app_role_permissions` | 角色到权限的多对多关系 |
+| `spring_session` | Spring Session JDBC 会话及过期时间 |
+| `spring_session_attributes` | 序列化的会话属性，随会话级联删除 |
+| `flyway_schema_history` | Flyway 自动维护的迁移历史 |
+
+主键由 PostgreSQL identity 生成，时间使用 `TIMESTAMPTZ`。用户名和邮箱使用数据库唯一约束处理并发注册。
+关联表使用组合主键和外键，避免重复关联和无效引用。注册写入账号和默认角色在同一事务内完成。
+
+## 登录会话
+
+采用 Spring Security + Spring Session JDBC，不额外引入 Redis 或浏览器本地存储中的登录令牌。
+密码使用带随机盐的 PBKDF2 哈希，并保存编码器标识，方便以后升级。实际校验委托给 Spring Security 的认证提供器。
+
+1. 浏览器请求 `/auth/csrf`，取得当前会话的 CSRF 请求头名和令牌。
+2. 登录请求携带账号、密码、Cookie 和 CSRF 请求头。
+3. 校验通过后轮换会话 ID、清除旧 CSRF 令牌并显式保存 SecurityContext。
+4. 会话仅保存 `SessionPrincipal(id, username)` 和认证信息，不保存密码及密码哈希。
+5. 后续请求从数据库恢复会话，并在授权之前重新读取当前账号状态和权限。
+6. 退出登录删除服务端会话；禁用账号同时删除该账号的所有持久化会话。
+
+Cookie 名为 `WALLACE_SESSION`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/`，不主动设置持久化 Max-Age。
+服务端会话空闲有效期为 8 小时。生产 profile 强制 `Secure`，需要通过 HTTPS 访问。
+会话保存在数据库中，后端重启不主动清空会话；若以后修改序列化类型，应考虑清理旧会话或兼容迁移。
+
+前端在每次写请求之前重新获取 CSRF 令牌，以正确处理登录、退出后的轮换。GET 请求不改变业务状态。
+浏览器统一走同源 `/api` 代理，后端不开放任意来源的凭据跨域访问。
+
+## 权限模型
+
+| 权限 | 对应操作 |
+| --- | --- |
+| `users:read` | 分页查看、搜索用户 |
+| `users:write` | 启用/禁用账号、替换用户角色；为分配角色可读取角色列表 |
+| `roles:read` | 查看角色、权限清单 |
+| `roles:write` | 替换角色权限 |
+
+`ADMIN` 拥有全部内置权限，权限集合不可经 API 修改。`USER` 初始没有管理权限。
+每位用户至少有一个角色。第一版提供固定角色的分配和授权，不提供角色创建/删除。
+给 `USER` 增加权限会影响所有持有该角色的用户，管理页面会明确提示。
+读、写权限独立；要通过界面管理用户或权限，通常应同时分配对应的读写权限。
+
+前端根据权限显示入口，后端在管理接口上独立使用 `@PreAuthorize` 校验，隐藏按钮不是授权边界。
+授权变更从已提交事务之后的新请求生效，不需要重新登录；已经进行中的请求不会被回溯取消。
+账号禁用会删除全部会话，重新启用后必须重新登录。
+
+所有用户状态/角色变更与角色权限替换使用相同的 `ADMIN` 角色行锁，序列化低频管理写操作。
+移除管理员角色或禁用管理员前检查其他启用管理员的数量，避免并发操作导致最后一位管理员消失。
+数据库迁移只创建内置角色，不创建默认密码用户。首次管理员必须通过本地/部署配置显式创建。
+引导流程重启时不重置已有管理员密码，也不把同名普通账号自动提升为管理员。
+
+## 部署和边界
+
+Flyway 启动时执行版本迁移；不启用自动基线、不清空旧表、不修改已有业务表。
+第一次连接已有数据库前应核对同名表及迁移历史；正式上线时建议将迁移权限与应用运行权限分开。
+测试创建单独的随机 schema，测试结束后仅清理这个 schema。
+
+当前数据库连接未启用 TLS；生产部署应通过私网、隧道或受验证的 TLS 连接访问，并由 HTTPS 提供页面。
+第一版未实现登录/注册限流，公网发布前应在网关配置相应限流；密码找回和邮箱验证留待后续需求。
+不把数据库密码、管理员初始密码或真实环境配置提交到仓库。
+
+## 官方依据
+
+- [MyBatis-Plus Boot 4 starter](https://baomidou.com/en/getting-started/)
+- [Spring Security 会话显式保存与认证策略](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
+- [Spring Security CSRF 与登录/退出后的令牌获取](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
+- [Spring Boot JDBC 会话](https://docs.spring.io/spring-boot/reference/web/spring-session.html)

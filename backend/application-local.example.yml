@@ -1,0 +1,15 @@
+# Copy to application-local.yml in backend/. The real file is ignored by Git.
+# Start the backend with backend/ as the working directory.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/wallace-foxcool
+    username: wallace-foxcool
+    password: replace-with-database-password
+
+# Remove this block after the initial admin has been created.
+# A restart does not overwrite an existing admin password.
+app:
+  bootstrap-admin:
+    username: admin
+    display-name: admin
+    password: replace-with-a-random-password-at-least-12-characters

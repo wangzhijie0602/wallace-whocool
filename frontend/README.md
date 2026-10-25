@@ -1,7 +1,7 @@
 # Frontend
 
 Vue 3 + TypeScript + Vite 前端基础工程，已接入 Vue Router、Pinia、Element Plus 与 Axios。
-首页提供后端连接检查，目前不包含业务页面。
+已实现注册、登录、账号概览、用户管理和角色权限页面。
 
 ## 环境与启动
 
@@ -16,7 +16,28 @@ pnpm --dir frontend dev
 ```
 
 默认访问 `http://localhost:5173`。停止服务使用 Ctrl+C。
-先通过 `backend/start.bat` 启动后端，再在首页点击“检查连接”。
+先完成 [后端配置](../backend/README.md) 并通过 `backend/start.bat` 启动后端，再访问前端登录页。
+
+## Windows 快捷脚本
+
+先安装上述 Node.js 与 pnpm，并执行一次依赖安装。
+在 `frontend/` 内执行，也可以从任意目录使用脚本完整路径调用：
+
+```powershell
+.\start.bat
+.\test.bat
+.\build.bat
+```
+
+- `start.bat`：启动开发服务，默认端口 `5173`，Ctrl+C 停止。
+- `test.bat`：运行现有 TypeScript 类型检查；目前没有配置单元测试框架。
+- `build.bat`：执行类型检查并生成 `dist/` 生产构建。
+
+三个脚本均保留命令退出码，并支持额外参数，例如 `start.bat --port 5174`。
+
+脚本会检查 Node.js、pnpm 和本地依赖，失败时显示原因并等待按键，避免双击后窗口立即关闭。
+自动化调用时可设置 `CI=1` 或 `WALLACE_NO_PAUSE=1`，跳过错误后的等待。
+安装或配置 Node.js、pnpm 后请重新打开终端；首次缺少依赖时，在 `frontend/` 执行 `pnpm.cmd install --frozen-lockfile`。
 
 ## 构建
 
@@ -54,3 +75,21 @@ Vite 的开发代理不会写入生产构建。
 
 组件版本来自 `package.json`，产品组合见根目录 `release.json`。
 完整发布约定见 [版本管理](../docs/development/versioning.md)。
+
+## 账号与权限页面
+
+- `/login`：邮箱或管理员用户名登录；管理员登录名为 `admin`。
+- `/register`：邮箱注册，显示名称 2–40 字符，密码 12–128 字符。
+- `/`：登录后的账号概览。
+- `/users`：需要 `users:read`；设置角色和启停账号另需 `users:write`。
+- `/roles`：需要 `roles:read`；保存角色权限另需 `roles:write`。
+
+会话由 HttpOnly Cookie 维护，不把登录令牌或密码放入 localStorage。
+Axios 在写请求前自动获取 CSRF 令牌；导航前刷新会话和权限，管理接口由后端再次授权。
+401 会清除前端登录状态，403 显示权限或 CSRF 错误。断网会保留明确的连接错误提示。
+
+初始管理员随机密码在 `backend/admin-credentials.local.txt`，该文件和实际数据库配置都不会进入 Git。
+前端类型检查通过不代表接口或浏览器交互已通过；后端真实 HTTP 测试和前端浏览器验证结果见 review 文档。
+
+- [接口说明](../docs/api/identity-and-access.md)
+- [设计与 review 顺序](../docs/architecture/identity-and-access.md)
