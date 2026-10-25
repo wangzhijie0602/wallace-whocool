@@ -95,10 +95,16 @@ Windows 的 `start.bat` 和 `test.bat` 支持额外 Gradle 参数并保留退出
 - `mapper/`：MyBatis 参数化 SQL。
 - `entity/`、`dto/`、`vo/`：内部数据、入参、对外响应。
 - `security/`、`config/`：会话身份、实时权限、框架配置和管理员引导。
-- `common/`：账号规范化与统一异常响应。
+- `common/`：公共参数限制、账号规范化与统一异常响应。
 - `src/main/resources/db/migration/`：Flyway 迁移，不修改已应用迁移。
 
 完整接口见 [认证与权限 API](../docs/api/identity-and-access.md)，数据模型、边界和 审查顺序见 [设计说明](../docs/architecture/identity-and-access.md)。
+
+参数长度、分页默认值与上下限、角色和权限数量上限统一在 `common/ValidationLimits.java` 中维护，
+请求校验注解与管理员初始化校验均引用这些编译期常量。普通用户的 `username` 使用邮箱，
+最大长度与邮箱一致；管理员登录名使用独立的长度与格式限制。登录密码仅校验最大长度，
+最小长度仅用于注册和管理员初始化。调整字段长度时需要核对数据库列容量，
+必要时新增 Flyway 迁移，不修改已应用的迁移文件。
 
 当前不包含邮箱验证、密码找回、第三方登录、自定义角色创建或应用内限流。公网发布前应配置网关限流和加密数据库连接。
 组件版本仍由 `gradle.properties` 管理，产品组合见根目录 `release.json`。

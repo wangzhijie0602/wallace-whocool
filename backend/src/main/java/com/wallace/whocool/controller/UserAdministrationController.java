@@ -1,5 +1,6 @@
 package com.wallace.whocool.controller;
 
+import com.wallace.whocool.common.ValidationLimits;
 import com.wallace.whocool.dto.UpdateUserRolesRequest;
 import com.wallace.whocool.dto.UpdateUserStatusRequest;
 import com.wallace.whocool.service.UserAdministrationService;
@@ -28,9 +29,11 @@ public class UserAdministrationController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('users:read')")
-    public PageView<UserView> list(@RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
-            @RequestParam(defaultValue = "") @Size(max = 100) String query) {
+    public PageView<UserView> list(
+            @RequestParam(defaultValue = "" + ValidationLimits.PAGE_DEFAULT) @Min(ValidationLimits.PAGE_MIN) int page,
+            @RequestParam(defaultValue = "" + ValidationLimits.PAGE_SIZE_DEFAULT)
+            @Min(ValidationLimits.PAGE_SIZE_MIN) @Max(ValidationLimits.PAGE_SIZE_MAX) int size,
+            @RequestParam(defaultValue = "") @Size(max = ValidationLimits.SEARCH_QUERY_MAX_LENGTH) String query) {
         return users.list(page, size, query);
     }
 
