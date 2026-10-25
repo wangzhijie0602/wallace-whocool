@@ -40,9 +40,9 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-  // 浏览器状态仅辅助导航；后端仍会独立校验每个受保护请求的权限。
+  // 只在首次进入应用时等待会话恢复；后端仍独立校验每个业务请求。
   try {
-    await auth.refresh()
+    await auth.restoreSession()
   } catch {
     return to.name === 'login'
       ? true
@@ -53,6 +53,32 @@ router.beforeEach(async (to) => {
     return { name: 'home' }
   if (to.meta.guestOnly && auth.loggedIn) return { name: 'home' }
   return true
+})
+
+async function refreshRouteAccess() {
+  const auth = useAuthStore()
+  try {
+    await auth.refresh()
+    // 检查当前页面，而不是发起查询时的旧目标，避免连续点击后跳回旧页面。
+    const current = router.currentRoute.value
+    if (!current.meta.requiresAuth) return
+    if (!auth.loggedIn) {
+      await router.replace({ name: 'login' })
+    } else if (
+      typeof current.meta.permission === 'string' &&
+      !auth.can(current.meta.permission)
+    ) {
+      await router.replace({ name: 'home' })
+    }
+  } catch {
+    // 网络或服务异常由会话提示展示，不能把它误判为用户已经退出登录。
+  }
+}
+
+router.afterEach((to, from, failure) => {
+  if (failure || !to.meta.requiresAuth || from.matched.length === 0) return
+  // 页面先完成切换，再后台校验权限；账号失效或权限撤销仍会移出受限页面。
+  void refreshRouteAccess()
 })
 
 export default router

@@ -39,3 +39,7 @@ coverage/
 
 # 本地生成的管理员初始凭据
 admin-credentials.local.txt
+
+# 浏览器回归测试的运行产物
+frontend/test-results/
+frontend/playwright-report/

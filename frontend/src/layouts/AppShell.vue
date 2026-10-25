@@ -65,6 +65,14 @@ async function logout() {
         show-icon
         class="page-alert"
       />
+      <ElAlert
+        v-if="auth.sessionError"
+        :title="auth.sessionError"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="page-alert"
+      />
       <slot />
     </main>
   </div>

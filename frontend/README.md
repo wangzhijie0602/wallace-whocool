@@ -85,7 +85,7 @@ Vite 的开发代理不会写入生产构建。
 - `/roles`：需要 `roles:read`；保存角色权限另需 `roles:write`。
 
 会话由 HttpOnly Cookie 维护，不把登录令牌或密码放入 localStorage。
-Axios 在写请求前自动获取 CSRF 令牌；导航前刷新会话和权限，管理接口由后端再次授权。
+Axios 在写请求前自动获取 CSRF 令牌；首次打开页面时恢复会话，后续页面切换使用已知身份立即导航，并在后台刷新会话和权限。管理接口由后端再次授权。
 401 会清除前端登录状态，403 显示权限或 CSRF 错误。断网会保留明确的连接错误提示。
 
 初始管理员随机密码在 `backend/admin-credentials.local.txt`，该文件和实际数据库配置都不会进入 Git。
@@ -93,3 +93,19 @@ Axios 在写请求前自动获取 CSRF 令牌；导航前刷新会话和权限�
 
 - [接口说明](../docs/api/identity-and-access.md)
 - [设计与 审查顺序](../docs/architecture/identity-and-access.md)
+
+## 菜单跳转回归测试
+
+浏览器测试使用独立的前端端口和模拟接口，不连接数据库，也不会创建正式账号。
+首次运行时安装测试浏览器：
+
+```powershell
+pnpm --dir frontend exec playwright install chromium
+pnpm --dir frontend test:e2e
+```
+
+本机已安装 Chrome 时，可以设置 `$env:PLAYWRIGHT_CHANNEL = 'chrome'` 后运行测试，省去浏览器下载。
+测试端口默认为 `15173`，可通过 `PLAYWRIGHT_TEST_PORT` 调整；测试框架会自动启动和停止自己的前端服务。
+
+覆盖会话查询缓慢时的管理菜单跳转、并发查询合并、后台服务异常、权限撤销、会话失效、未登录访问和退出后的迟到响应。
+后端仍校验所有管理请求的权限；前端的即时跳转不代替接口授权。会话刷新失败时展示错误提示，不把网络故障直接当作退出登录。
