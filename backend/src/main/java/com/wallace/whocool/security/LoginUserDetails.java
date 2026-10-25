@@ -5,7 +5,7 @@ import java.util.List;
 import com.wallace.whocool.entity.UserAccount;
 import org.springframework.security.core.userdetails.User;
 
-/** Used only during password verification; replaced before session persistence. */
+/** 仅用于密码验证；保存登录会话前会替换为不含密码信息的身份对象。 */
 public class LoginUserDetails extends User {
     @Serial private static final long serialVersionUID = 1L;
     private final long userId;

@@ -1,4 +1,4 @@
-# Operating systems and editors
+# 操作系统和编辑器文件
 .DS_Store
 Thumbs.db
 Desktop.ini
@@ -8,7 +8,7 @@ Desktop.ini
 *.swp
 *.swo
 
-# Local environment and secrets
+# 本地环境配置和敏感凭据
 .env
 .env.*
 !.env.example
@@ -18,24 +18,24 @@ application-local.yaml
 *.key
 *.pem
 
-# Logs and temporary files
+# 日志和临时文件
 *.log
 logs/
 tmp/
 *.tmp
 
-# Java / Gradle
+# Java 和 Gradle 构建产物
 .gradle/
 **/build/
 out/
 *.class
 
-# Frontend dependencies and generated output
+# 前端依赖和生成产物
 node_modules/
 dist/
 coverage/
 .vite/
 *.tsbuildinfo
 
-# Generated local administrator credentials
+# 本地生成的管理员初始凭据
 admin-credentials.local.txt

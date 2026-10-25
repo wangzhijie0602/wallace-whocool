@@ -1,4 +1,4 @@
-# Backend
+# 后端
 
 Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.8.2、MyBatis-Plus 和 PostgreSQL。
 已实现邮箱注册、账号密码登录、数据库持久化会话和角色权限管理。
@@ -98,7 +98,7 @@ Windows 的 `start.bat` 和 `test.bat` 支持额外 Gradle 参数并保留退出
 - `common/`：账号规范化与统一异常响应。
 - `src/main/resources/db/migration/`：Flyway 迁移，不修改已应用迁移。
 
-完整接口见 [认证与权限 API](../docs/api/identity-and-access.md)，数据模型、边界和 review 顺序见 [设计说明](../docs/architecture/identity-and-access.md)。
+完整接口见 [认证与权限 API](../docs/api/identity-and-access.md)，数据模型、边界和 审查顺序见 [设计说明](../docs/architecture/identity-and-access.md)。
 
 当前不包含邮箱验证、密码找回、第三方登录、自定义角色创建或应用内限流。公网发布前应配置网关限流和加密数据库连接。
 组件版本仍由 `gradle.properties` 管理，产品组合见根目录 `release.json`。

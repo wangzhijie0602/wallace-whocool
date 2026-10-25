@@ -38,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Real HTTP + PostgreSQL tests. A unique schema is created and removed for this class only. */
+/** 使用真实 HTTP 和 PostgreSQL 验证；本测试类仅创建和删除自己的独立 schema。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = "jdbc:postgresql:.*")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

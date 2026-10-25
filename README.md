@@ -6,7 +6,7 @@
 
 ## 技术栈
 
-### Backend
+### 后端
 
 - Java 21
 - Spring Boot
@@ -14,7 +14,7 @@
 - MyBatis-Plus
 - PostgreSQL
 
-### Frontend
+### 前端
 
 - TypeScript
 - Vue 3
@@ -46,12 +46,12 @@
 
 已实现 PostgreSQL 接入、注册、登录和角色权限管理，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
-接口和人工 review 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
+接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
 当前产品预发布版本为 `0.2.0-alpha.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 
-## License
+## 许可
 
 Private — All Rights Reserved.

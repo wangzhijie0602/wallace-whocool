@@ -132,7 +132,7 @@ h2 {
   font-weight: 600;
 }
 
-/* Public account pages */
+/* 公开的登录与注册页面 */
 .auth-page {
   min-height: 100dvh;
   display: grid;
@@ -232,7 +232,7 @@ h2 {
   margin-left: 6px;
 }
 
-/* Signed-in workspace */
+/* 登录后的工作区页面 */
 .app-header {
   display: flex;
   flex-wrap: wrap;

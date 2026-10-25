@@ -62,7 +62,7 @@ public class AuthController {
         UserView user = profiles.view(profiles.requireUser(details.userId()));
         var principal = new SessionPrincipal(user.id(), user.username());
         var loggedIn = UsernamePasswordAuthenticationToken.authenticated(principal, null, verified.getAuthorities());
-        // Custom JSON login must rotate the session/CSRF token and explicitly persist the context.
+        // 自定义 JSON 登录必须轮换会话标识和 CSRF 令牌，并显式保存认证上下文。
         sessions.onAuthentication(loggedIn, request, response);
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(loggedIn);

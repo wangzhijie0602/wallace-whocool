@@ -1,13 +1,13 @@
-# Copy to application-local.yml in backend/. The real file is ignored by Git.
-# Start the backend with backend/ as the working directory.
+# 在 backend/ 目录复制为 application-local.yml；实际配置文件已被 Git 忽略。
+# 启动后端时，请将 backend/ 作为工作目录。
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/wallace-foxcool
     username: wallace-foxcool
     password: replace-with-database-password
 
-# Remove this block after the initial admin has been created.
-# A restart does not overwrite an existing admin password.
+# 初始管理员创建完成后，可以移除此配置块。
+# 重启服务不会覆盖已有管理员的密码。
 app:
   bootstrap-admin:
     username: admin

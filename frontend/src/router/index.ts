@@ -40,7 +40,7 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-  // Browser state is only a navigation aid; the server checks every protected request independently.
+  // 浏览器状态仅辅助导航；后端仍会独立校验每个受保护请求的权限。
   try {
     await auth.refresh()
   } catch {

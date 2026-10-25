@@ -8,7 +8,7 @@
 注册邮箱去除首尾空白并统一小写，作为登录名；密码不去除空白。显示名称为 2–40 个字符，密码为 12–128 个字符。
 邮箱当前只是登录标识，不能视为已验证的联系方式。管理账号不要求绑定邮箱。
 
-## 代码边界和 review 顺序
+## 代码边界和 审查顺序
 
 1. `backend/src/main/resources/db/migration/`：表结构、约束、内置角色与权限。
 2. `mapper/`：显式参数绑定的 SQL。通过 MyBatis-Plus Boot 4 starter 接入；本阶段使用 MyBatis 映射，不添加通用 CRUD 抽象。
@@ -97,3 +97,19 @@ Flyway 启动时执行版本迁移；不启用自动基线、不清空旧表、�
 - [Spring Security 会话显式保存与认证策略](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security CSRF 与登录/退出后的令牌获取](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
 - [Spring Boot JDBC 会话](https://docs.spring.io/spring-boot/reference/web/spring-session.html)
+
+## 中文注释与已执行迁移
+
+项目自行编写的代码和配置使用中文说明性注释；类名、字段名、接口路径、工具指令和第三方授权声明保持原有形式。
+Gradle Wrapper 等第三方脚本沿用上游注释，TypeScript 的三斜线类型引用也保留工具要求的语法。
+
+V1/V2 已在正式数据库执行。Flyway 会记录迁移内容的校验值，修改历史脚本的注释同样可能导致后续启动校验失败，因此保留这些脚本的原始内容。
+后续新建迁移直接使用中文注释，不通过改写历史脚本或修复校验记录来调整说明文字。
+
+| 原注释位置 | 中文说明 |
+| --- | --- |
+| V1 文件开头 | 账号标识不区分大小写；密码仅保存加盐后的哈希。 |
+| V1 会话表之前 | 使用 Spring Session JDBC 的 PostgreSQL 会话表结构，由 Flyway 统一负责建表。 |
+| V2 文件末尾 | 公开注册固定分配 USER 角色，该角色初始不具有管理权限。 |
+
+依据：[Flyway 版本迁移的不可变约定](https://documentation.red-gate.com/fd/versioned-migrations-273973333.html)。

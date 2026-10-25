@@ -34,7 +34,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler({BindException.class, HandlerMethodValidationException.class,
             HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
     ResponseEntity<ApiError> invalidRequest() {
-        // Do not echo rejected values: request bodies can contain passwords.
+        // 请求体可能包含密码，因此错误响应不回显校验失败的字段值。
         return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "请求格式或字段不符合要求"));
     }
 

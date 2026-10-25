@@ -15,7 +15,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** Refresh access per request so an old session cannot retain revoked grants. */
+/** 每次请求重新读取当前权限，确保旧会话无法继续使用已撤销的授权。 */
 public class CurrentUserFilter extends OncePerRequestFilter {
     private final UserMapper users;
     private final AccessMapper access;
@@ -37,7 +37,7 @@ public class CurrentUserFilter extends OncePerRequestFilter {
             } else {
                 var authorities = access.findUserPermissions(principal.id()).stream()
                         .map(SimpleGrantedAuthority::new).toList();
-                // A context can be shared by concurrent requests; replace it rather than mutate it.
+                // 并发请求可能共享同一上下文，因此创建新对象替换，而不修改共享对象。
                 SecurityContext context = SecurityContextHolder.createEmptyContext();
                 context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities));
                 SecurityContextHolder.setContext(context);

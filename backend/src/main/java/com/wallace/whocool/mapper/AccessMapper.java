@@ -57,7 +57,7 @@ public interface AccessMapper {
     @Insert("INSERT INTO app_role_permissions (role_id, permission_id) VALUES (#{roleId}, #{permissionId})")
     void grantPermission(@Param("roleId") long roleId, @Param("permissionId") long permissionId);
 
-    // Serialize access changes to prevent concurrent removal of every enabled administrator.
+    // 串行处理授权变更，避免并发操作导致所有启用的管理员都被移除。
     @Select("SELECT id FROM app_roles WHERE code = 'ADMIN' FOR UPDATE")
     long lockAdminRole();
 }

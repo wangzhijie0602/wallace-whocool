@@ -35,7 +35,7 @@ public class RoleAdministrationService {
         if (!known.containsAll(permissionIds)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "UNKNOWN_PERMISSION", "包含不存在的权限");
         }
-        // Use the same row lock for all grant replacements to avoid interleaving writes.
+        // 所有授权替换共用同一行锁，避免多个管理操作交错写入。
         access.lockAdminRole();
         access.clearRolePermissions(roleId);
         permissionIds.forEach(id -> access.grantPermission(roleId, id));

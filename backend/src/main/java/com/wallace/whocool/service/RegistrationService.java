@@ -33,7 +33,7 @@ public class RegistrationService {
         try {
             account = users.create(request.email(), request.email(), request.displayName(), passwords.encode(request.password()));
         } catch (DuplicateKeyException error) {
-            // The database constraint also covers simultaneous registration requests.
+            // 数据库唯一约束同时覆盖多个请求并发注册同一账号的情况。
             throw new ApiException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "该邮箱已注册");
         }
         access.assignRole(account.id(), access.findRoleByCode("USER").id());

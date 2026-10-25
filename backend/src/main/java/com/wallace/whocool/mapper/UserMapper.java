@@ -18,7 +18,7 @@ public interface UserMapper {
     @Select("SELECT " + COLUMNS + " FROM app_users WHERE username = #{username}")
     UserAccount findByUsername(String username);
 
-    // RETURNING keeps the database-generated ID and timestamp authoritative.
+    // 通过 RETURNING 读取数据库生成的主键和时间，避免由应用自行推算。
     @Select(value = """
         INSERT INTO app_users (username, email, display_name, password_hash)
         VALUES (#{username}, #{email}, #{displayName}, #{passwordHash})

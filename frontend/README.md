@@ -1,4 +1,4 @@
-# Frontend
+# 前端
 
 Vue 3 + TypeScript + Vite 前端基础工程，已接入 Vue Router、Pinia、Element Plus 与 Axios。
 已实现注册、登录、账号概览、用户管理和角色权限页面。
@@ -89,7 +89,7 @@ Axios 在写请求前自动获取 CSRF 令牌；导航前刷新会话和权限�
 401 会清除前端登录状态，403 显示权限或 CSRF 错误。断网会保留明确的连接错误提示。
 
 初始管理员随机密码在 `backend/admin-credentials.local.txt`，该文件和实际数据库配置都不会进入 Git。
-前端类型检查通过不代表接口或浏览器交互已通过；后端真实 HTTP 测试和前端浏览器验证结果见 review 文档。
+前端类型检查通过不代表接口或浏览器交互已通过；后端真实 HTTP 测试和前端浏览器验证结果见 审查文档。
 
 - [接口说明](../docs/api/identity-and-access.md)
-- [设计与 review 顺序](../docs/architecture/identity-and-access.md)
+- [设计与 审查顺序](../docs/architecture/identity-and-access.md)

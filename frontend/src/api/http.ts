@@ -9,7 +9,7 @@ export const http = axios.create({
 http.interceptors.request.use(async (request) => {
   const method = request.method?.toUpperCase() || 'GET'
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    // Login and logout rotate the token. Fetch a current token instead of caching a stale one.
+    // 登录和退出会轮换令牌，因此每次写请求前重新获取，避免复用过期令牌。
     const { data } = await http.get<{ headerName: string; token: string }>(
       '/auth/csrf',
     )
@@ -26,7 +26,7 @@ http.interceptors.response.use(
       error.response?.status === 401 &&
       !['/auth/login', '/auth/me'].includes(error.config?.url || '')
     ) {
-      // /auth/me is handled by the route guard; emitting here would restart its own navigation.
+      // /auth/me 的未登录响应由路由守卫处理，此处再发事件会重复启动同一次导航。
       window.dispatchEvent(new Event('auth:expired'))
     }
     return Promise.reject(error)

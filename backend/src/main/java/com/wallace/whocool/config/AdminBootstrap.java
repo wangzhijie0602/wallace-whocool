@@ -9,7 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Creates a named administrator only when an initial password is explicitly configured. */
+/** 仅在显式配置初始密码时创建指定管理员，避免产生默认密码账号。 */
 @Component
 public class AdminBootstrap implements ApplicationRunner {
     private final UserMapper users;
@@ -50,7 +50,7 @@ public class AdminBootstrap implements ApplicationRunner {
                 if (!isAdmin || !existing.enabled()) {
                     throw new IllegalStateException("Bootstrap username belongs to an unavailable or non-admin account");
                 }
-                // A restart never resets passwords or promotes a pre-existing public account.
+                // 重启时不重设密码，也不将已有普通账号自动提升为管理员。
                 return;
             }
             var account = users.create(username, null, displayName.strip(), passwords.encode(password));
