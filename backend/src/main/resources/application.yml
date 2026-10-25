@@ -6,8 +6,8 @@ spring:
   config:
     import: optional:file:./application-local.yml
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallace-foxcool}
-    username: ${DATABASE_USERNAME:wallace-foxcool}
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallace-whocool}
+    username: ${DATABASE_USERNAME:wallace-whocool}
     password: ${DATABASE_PASSWORD:}
     hikari:
       maximum-pool-size: 10

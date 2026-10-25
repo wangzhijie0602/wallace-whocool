@@ -28,6 +28,7 @@ bash ./gradlew bootRun
 启动现在依赖数据库，数据源不可用或迁移失败时启动失败，不会切换到内存模拟数据。
 
 `application-local.yml` 被 Git 忽略。当前机器已配置实际数据源；管理员初始登录信息保存在同目录下被忽略的 `admin-credentials.local.txt`。
+当前本地数据源为 `wallace-whocool`，使用同名数据库账号；数据库连接密码保存在被忽略的本地配置中。
 复制示例文件仅用于新的开发环境，已有本地文件不要覆盖。
 
 ## 初始管理员
@@ -48,7 +49,7 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 
 | 配置 | 说明 |
 | --- | --- |
-| `DATABASE_URL` | JDBC URL，如 `jdbc:postgresql://localhost:5432/wallace-foxcool` |
+| `DATABASE_URL` | JDBC URL，如 `jdbc:postgresql://localhost:5432/wallace-whocool` |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | 数据库账号和密码 |
 | `SPRING_PROFILES_ACTIVE` | 默认 dev，生产使用 prod |
 | `SERVER_PORT` | 默认 8080 |
@@ -58,6 +59,7 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 | `APP_BOOTSTRAP_ADMIN_DISPLAY_NAME` | 管理员显示名称，默认 admin |
 
 本地文件支持相同的 Spring 配置项；当前本地连接使用环境变量占位符，显式设置环境变量可覆盖本机默认值。
+示例数据库名和账号统一使用 `wallace-whocool`；已有环境的本地配置或环境变量应填写实际数据库名和账号。
 生产通过同源 HTTPS 反向代理访问。浏览器 `/api/` 代理至后端并去掉前缀，保留 Cookie 和 CSRF 请求头。
 
 ## 测试和构建

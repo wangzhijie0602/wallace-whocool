@@ -6,7 +6,7 @@
 
 产品版本代表一套经过验证的前后端组合，用于交付、发布说明和整体回滚。
 组件版本只在组件自身发生变化时递增；仅修改前端时，不必为了保持数字相同而升级后端。
-当前产品预发布版本为 `0.2.0-alpha.2`，已包含注册、登录和角色权限管理；首次工程版本 `0.1.0-alpha.1` 保留在更新记录中。
+当前产品预发布版本为 `0.2.0-alpha.3`，已包含注册、登录和角色权限管理；首次工程版本 `0.1.0-alpha.1` 保留在更新记录中。
 
 ## 版本来源
 
@@ -37,7 +37,7 @@
 
 - `main`：保持可构建的集成分支。
 - `feat/<name>`、`fix/<name>`：短期功能或修复分支，完成后通过 PR 合并。
-- 提交信息建议使用 `feat(frontend): ...`、`fix(backend): ...`、`chore(release): ...`。
+- 提交信息统一使用 `类型(范围)：中文说明`，保留英文类型与范围，例如 `feat(frontend)：新增页面`、`fix(backend)：修复参数校验`、`chore(release)：更新发布版本`。
 - 不为每个版本创建长期分支；需要维护旧版本时再引入维护分支。
 - 产品标签为 `v<version>`；组件标签为 `backend/v<version>` 与 `frontend/v<version>`。
 - 同一次产品发布的标签固定在经过验证的提交上；组件没有变化时，沿用原组件标签，不重复创建。
@@ -56,8 +56,8 @@ pnpm --dir frontend build
 检查脚本会验证版本格式、清单与组件版本一致性，并支持校验产品或组件标签：
 
 ```powershell
-node scripts/check-versions.mjs --tag v0.2.0-alpha.2
-node scripts/check-versions.mjs --tag backend/v0.2.0-alpha.1
+node scripts/check-versions.mjs --tag v0.2.0-alpha.3
+node scripts/check-versions.mjs --tag backend/v0.2.0-alpha.2
 node scripts/check-versions.mjs --tag frontend/v0.2.0-alpha.2
 ```
 

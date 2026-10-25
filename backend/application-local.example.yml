@@ -2,8 +2,8 @@
 # 启动后端时，请将 backend/ 作为工作目录。
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/wallace-foxcool
-    username: wallace-foxcool
+    url: jdbc:postgresql://localhost:5432/wallace-whocool
+    username: wallace-whocool
     password: replace-with-database-password
 
 # 初始管理员创建完成后，可以移除此配置块。

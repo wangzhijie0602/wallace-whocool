@@ -3,7 +3,7 @@
 本目录骨架依据根目录 README 的技术栈和前后端分离约定建立。
 
 ```text
-wallace-foxcool/
+wallace-whocool/
 ├── backend/
 │   ├── src/
 │   │   ├── main/
