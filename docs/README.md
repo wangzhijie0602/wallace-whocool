@@ -1,5 +1,7 @@
 # 项目文档
 
+- [盘点与网页台账](development/inventory.md)
+
 - [满意堡账号管理](development/manyibao-accounts.md)
 
 - [用户模块扩展与当前验证状态](development/user-module.md)

@@ -1,0 +1,72 @@
+import { http } from './http'
+
+import type {
+  InventoryDocument,
+  InventorySnapshot,
+  InventoryLedger,
+  LedgerSummary,
+  PageResult,
+  LedgerInputs,
+} from '../types/inventory'
+export type * from '../types/inventory'
+const root = (account: number) => `/manyibao-accounts/${account}/inventory`
+const options = (signal?: AbortSignal) => ({ signal, timeout: 90000 })
+export const inventoryApi = {
+  query: (account: number, page = 1, signal?: AbortSignal) =>
+    http.post<PageResult<InventoryDocument>>(`${root(account)}/query`, null, {
+      ...options(signal),
+      params: { page },
+    }),
+  list: (account: number, page = 1, signal?: AbortSignal) =>
+    http.get<PageResult<InventoryDocument>>(root(account), {
+      ...options(signal),
+      params: { page, size: 10 },
+    }),
+  sync: (account: number, signal?: AbortSignal) =>
+    http.post<InventoryDocument[]>(
+      `${root(account)}/sync`,
+      null,
+      options(signal),
+    ),
+  detail: (account: number, document: number, signal?: AbortSignal) =>
+    http.get<InventorySnapshot>(
+      `${root(account)}/${document}`,
+      options(signal),
+    ),
+  fetchDetail: (account: number, document: number, signal?: AbortSignal) =>
+    http.post<InventorySnapshot>(
+      `${root(account)}/${document}/fetch`,
+      null,
+      options(signal),
+    ),
+  createLedger: (account: number, document: number, signal?: AbortSignal) =>
+    http.post<InventoryLedger>(
+      `${root(account)}/${document}/ledgers`,
+      null,
+      options(signal),
+    ),
+  ledgers: (account: number, page = 1, signal?: AbortSignal) =>
+    http.get<PageResult<LedgerSummary>>(`${root(account)}/ledgers`, {
+      ...options(signal),
+      params: { page, size: 10 },
+    }),
+  ledger: (account: number, id: string, signal?: AbortSignal) =>
+    http.get<InventoryLedger>(
+      `${root(account)}/ledgers/${id}`,
+      options(signal),
+    ),
+  rename: (account: number, id: string, version: number, name: string) =>
+    http.patch<LedgerSummary>(`${root(account)}/ledgers/${id}/name`, { version, name }),
+  save: (
+    account: number,
+    id: string,
+    version: number,
+    inputs: LedgerInputs,
+    signal?: AbortSignal,
+  ) =>
+    http.put<InventoryLedger>(
+      `${root(account)}/ledgers/${id}`,
+      { version, inputs },
+      options(signal),
+    ),
+}

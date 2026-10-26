@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -133,7 +134,7 @@ async function remove(account: ManyibaoAccount) {
   if (busy.value) return
   try {
     await ElMessageBox.confirm(
-      `删除“${account.username}”及保存的密码和备注？此操作无法撤销。`,
+      `删除“${account.username}”及保存的密码、备注、盘点记录和台账？此操作无法撤销。`,
       '删除满意堡账号',
       {
         confirmButtonText: '确认删除',
@@ -244,7 +245,13 @@ onBeforeUnmount(() => {
           </thead>
           <tbody>
             <tr v-for="account in accounts" :key="account.id">
-              <td class="manyibao-username">{{ account.username }}</td>
+              <td class="manyibao-username">
+                <RouterLink
+                  class="text-link"
+                  :to="{ name: 'inventory', query: { accountId: account.id } }"
+                  >{{ account.username }}</RouterLink
+                >
+              </td>
               <td><span aria-label="密码已隐藏">••••••••</span></td>
               <td class="manyibao-remark">{{ account.remark || '—' }}</td>
               <td>{{ new Date(account.updatedAt).toLocaleString('zh-CN') }}</td>

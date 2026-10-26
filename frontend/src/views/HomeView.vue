@@ -23,6 +23,12 @@ const roleLabel = (role: string) =>
       <p class="description">欢迎回来。你的账号已准备就绪。</p>
     </section>
     <section class="overview-grid">
+      <RouterLink class="surface action-card" to="/inventory">
+        <span class="card-number">盘点工作区</span>
+        <h2>盘点与台账</h2>
+        <p class="description">按满意堡账号获取盘点单，在线填写和计算台账。</p>
+        <span class="text-link">进入盘点工作区 →</span>
+      </RouterLink>
       <RouterLink class="surface action-card" to="/manyibao-accounts">
         <span class="card-number">我的业务</span>
         <h2>满意堡账号</h2>

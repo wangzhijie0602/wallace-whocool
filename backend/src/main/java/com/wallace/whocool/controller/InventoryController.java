@@ -1,0 +1,64 @@
+package com.wallace.whocool.controller;
+
+import com.wallace.whocool.dto.SaveInventoryLedgerRequest;
+import com.wallace.whocool.dto.RenameInventoryLedgerRequest;
+import com.wallace.whocool.security.SessionPrincipal;
+import com.wallace.whocool.service.InventoryService;
+import com.wallace.whocool.vo.InventoryModels;
+import com.wallace.whocool.vo.PageView;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/manyibao-accounts/{accountId}/inventory")
+public class InventoryController {
+    private final InventoryService inventory;
+    public InventoryController(InventoryService inventory) { this.inventory = inventory; }
+    @GetMapping
+    public PageView<InventoryModels.Document> list(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @RequestParam(defaultValue="1") @Min(1) int page, @RequestParam(defaultValue="20") @Min(1) @Max(100) int size) {
+        return inventory.documents(user.id(), accountId, page, size);
+    }
+    @PostMapping("/sync")
+    public List<InventoryModels.Document> sync(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId) {
+        return inventory.synchronize(user.id(), accountId);
+    }
+    @PostMapping("/query")
+    public PageView<InventoryModels.Document> query(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @RequestParam(defaultValue="1") @Min(1) int page) { return inventory.query(user.id(),accountId,page); }
+    @GetMapping("/{documentId}")
+    public InventoryModels.Snapshot detail(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Positive long documentId) { return inventory.detail(user.id(), accountId, documentId); }
+    @PostMapping("/{documentId}/fetch")
+    public InventoryModels.Snapshot fetch(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Positive long documentId) { return inventory.fetchDetail(user.id(), accountId, documentId); }
+    @PostMapping("/{documentId}/ledgers")
+    @ResponseStatus(HttpStatus.CREATED)
+    public InventoryModels.Ledger create(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Positive long documentId) { return inventory.createLedger(user.id(), accountId, documentId); }
+    @GetMapping("/ledgers")
+    public PageView<InventoryModels.LedgerSummary> ledgers(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @RequestParam(defaultValue="1") @Min(1) int page, @RequestParam(defaultValue="10") @Min(1) @Max(100) int size) {
+        return inventory.ledgers(user.id(), accountId, page, size);
+    }
+    @GetMapping("/ledgers/{id}")
+    public InventoryModels.Ledger ledger(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Pattern(regexp="[a-f0-9-]{36}") String id) { return inventory.ledger(user.id(), accountId, id); }
+    @PatchMapping("/ledgers/{id}/name")
+    public InventoryModels.LedgerSummary rename(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Pattern(regexp="[a-f0-9-]{36}") String id, @Valid @RequestBody RenameInventoryLedgerRequest body) {
+        return inventory.rename(user.id(), accountId, id, body);
+    }
+    @PutMapping("/ledgers/{id}")
+    public InventoryModels.Ledger save(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Pattern(regexp="[a-f0-9-]{36}") String id, @Valid @RequestBody SaveInventoryLedgerRequest body) {
+        return inventory.save(user.id(), accountId, id, body);
+    }
+}

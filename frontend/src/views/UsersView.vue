@@ -149,7 +149,7 @@ async function act(user: CurrentUser, action: 'status' | 'delete') {
       action === 'delete'
         ? '确定永久删除「' +
             user.displayName +
-            '」？账号与授权将被移除，此操作不可撤销。'
+            '」？账号、授权及其满意堡账号、盘点记录和台账将被移除，此操作不可撤销。'
         : '确定' +
             (user.enabled ? '封禁' : '解封') +
             '「' +

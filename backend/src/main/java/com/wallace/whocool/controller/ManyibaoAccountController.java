@@ -35,6 +35,11 @@ public class ManyibaoAccountController {
         return accounts.save(actor.id(), null, body);
     }
 
+    @GetMapping("/{id}")
+    public ManyibaoAccountView get(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable @Positive long id) {
+        return accounts.get(actor.id(), id);
+    }
+
     @PutMapping("/{id}")
     public ManyibaoAccountView update(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable @Positive long id,
             @Valid @RequestBody SaveManyibaoAccountRequest body) {

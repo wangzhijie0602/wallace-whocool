@@ -90,6 +90,52 @@ class UserModuleMigrationTests {
         }
     }
 
+    @Test
+    void upgradeFromV4AddsInventoryScopesWithoutChangingAccountPasswords() throws Exception {
+        try(var database=new IsolatedDatabase()) {
+            database.migrate("4");
+            try(Connection connection=database.connection()) {
+                var jdbc=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
+                jdbc.update("INSERT INTO app_users(id,username,display_name,password_hash) VALUES (901,'inventory-a@example.com','A','hash'),(902,'inventory-b@example.com','B','hash')");
+                jdbc.update("INSERT INTO manyibao_accounts(id,owner_id,username,password_ciphertext) VALUES (801,901,'store-a','unchanged-encrypted'),(802,902,'store-b','other-encrypted')");
+                database.migrate("5");
+                assertThat(jdbc.queryForObject("SELECT password_ciphertext FROM manyibao_accounts WHERE id=801",String.class)).isEqualTo("unchanged-encrypted");
+                jdbc.update("INSERT INTO inventory_documents(id,owner_id,account_id,remote_id,store_id,store_name,busi_date) VALUES (1001,901,801,'900','101','门店A','2026-09-30')");
+                assertThatThrownBy(() -> jdbc.update("INSERT INTO inventory_documents(owner_id,account_id,remote_id,store_id,store_name,busi_date) VALUES (902,801,'901','101','错误','2026-09-30')"))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                assertThatThrownBy(() -> jdbc.update("INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,source_json) VALUES ('wrong-scope',902,802,1001,'{}')"))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                assertThatThrownBy(() -> jdbc.update("UPDATE manyibao_accounts SET username='another-store' WHERE id=801"))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+                jdbc.update("DELETE FROM manyibao_accounts WHERE id=801");
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_documents",Long.class)).isZero();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM manyibao_accounts WHERE id=802",Long.class)).isEqualTo(1);
+            }
+        }
+    }
+
+    @Test
+    void upgradeFromV5PreservesLedgerSourcesInputsAndVersions() throws Exception {
+        try(var database=new IsolatedDatabase()) {
+            database.migrate("5");
+            try(Connection connection=database.connection()) {
+                var jdbc=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
+                jdbc.update("INSERT INTO app_users(id,username,display_name,password_hash) VALUES (901,'name-upgrade@example.com','A','unchanged-hash')");
+                jdbc.update("INSERT INTO manyibao_accounts(id,owner_id,username,password_ciphertext) VALUES (801,901,'store-a','unchanged-encrypted')");
+                jdbc.update("INSERT INTO inventory_documents(id,owner_id,account_id,remote_id,store_id,store_name,busi_date) VALUES (1001,901,801,'900','101','门店A','2026-09-30')");
+                jdbc.update("INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,source_json,inputs_json,version) VALUES ('existing',901,801,1001,'{\"info\":{\"storeName\":\"门店A\"}}','{\"0\":{\"C\":12.5}}',7)");
+                var before=jdbc.queryForMap("SELECT source_json::text,inputs_json::text,version,updated_at FROM inventory_ledgers WHERE id='existing'");
+                database.migrate("6");
+                assertThat(jdbc.queryForMap("SELECT source_json::text,inputs_json::text,version,updated_at FROM inventory_ledgers WHERE id='existing'")).isEqualTo(before);
+                assertThat(jdbc.queryForObject("SELECT name IS NULL FROM inventory_ledgers WHERE id='existing'",Boolean.class)).isTrue();
+                jdbc.update("UPDATE inventory_ledgers SET name='自定义台账' WHERE id='existing'");
+                assertThatThrownBy(() -> jdbc.update("UPDATE inventory_ledgers SET name=' ' WHERE id='existing'"))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                assertThat(jdbc.queryForObject("SELECT password_ciphertext FROM manyibao_accounts WHERE id=801",String.class)).isEqualTo("unchanged-encrypted");
+            }
+        }
+    }
+
     private static class IsolatedDatabase implements AutoCloseable {
         private final String schema = "user_migration_it_" + UUID.randomUUID().toString().replace("-", "");
         private final String url;

@@ -1,0 +1,188 @@
+package com.wallace.whocool.service;
+
+import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.dto.SaveInventoryLedgerRequest;
+import com.wallace.whocool.dto.RenameInventoryLedgerRequest;
+import com.wallace.whocool.entity.InventoryDocument;
+import com.wallace.whocool.entity.InventoryLedger;
+import com.wallace.whocool.entity.ManyibaoAccount;
+import com.wallace.whocool.mapper.InventoryMapper;
+import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.vo.InventoryModels;
+import com.wallace.whocool.vo.PageView;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.ArrayList;
+import java.util.HashMap;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+public class InventoryService {
+    private final ManyibaoAccountMapper accounts;
+    private final InventoryMapper data;
+    private final ManyibaoPasswordCipher cipher;
+    private final InventoryGateway gateway;
+    private final InventoryCalculator calculator;
+    private final TransactionTemplate transactions;
+    private final JsonMapper json;
+
+    public InventoryService(ManyibaoAccountMapper accounts, InventoryMapper data, ManyibaoPasswordCipher cipher,
+            InventoryGateway gateway, InventoryCalculator calculator, TransactionTemplate transactions, JsonMapper json) {
+        this.accounts = accounts; this.data = data; this.cipher = cipher; this.gateway = gateway;
+        this.calculator = calculator; this.transactions = transactions; this.json = json;
+    }
+
+    public PageView<InventoryModels.Document> documents(long owner, long account, int page, int size) {
+        account(owner, account);
+        return new PageView<>(views(owner, account, data.documents(owner, account, size, (long)(page-1)*size)),
+                data.countDocuments(owner, account), page, size);
+    }
+
+    public PageView<InventoryModels.Document> query(long owner, long accountId, int page) {
+        var account = account(owner, accountId);
+        var result = gateway.page(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()), page);
+        return transactions.execute(status -> {
+            unchanged(account);
+            List<InventoryDocument> saved = new ArrayList<>();
+            for (var item : result.items()) {
+                var document = data.upsert(owner, accountId, item);
+                if (document == null) throw mismatch();
+                saved.add(document);
+            }
+            return new PageView<>(views(owner, accountId, saved), result.total(), result.page(), result.size());
+        });
+    }
+
+    public List<InventoryModels.Document> synchronize(long owner, long accountId) {
+        var account = account(owner, accountId);
+        // 外部网络请求在数据库事务之外执行；全部成功后一次提交，失败不发布部分结果。
+        var recent = gateway.recent(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()));
+        return transactions.execute(status -> {
+            unchanged(account);
+            return recent.stream().map(item -> {
+                var saved = data.upsert(owner, accountId, item);
+                if (saved == null) throw mismatch();
+                return view(saved);
+            }).toList();
+        });
+    }
+
+    public InventoryModels.Snapshot detail(long owner, long accountId, long documentId) {
+        account(owner, accountId);
+        var document = document(owner, accountId, documentId);
+        if (document.detailJson() == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_DETAIL_REQUIRED", "请先获取该盘点单的明细");
+        return json.readValue(document.detailJson(), InventoryModels.Snapshot.class);
+    }
+
+    public InventoryModels.Snapshot fetchDetail(long owner, long accountId, long documentId) {
+        var account = account(owner, accountId);
+        var document = document(owner, accountId, documentId);
+        var result = gateway.detail(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()), document.remoteId());
+        matches(document, result);
+        transactions.executeWithoutResult(status -> {
+            unchanged(account);
+            matches(document(owner, accountId, documentId), result);
+            if (data.detail(owner, accountId, documentId, result.info().orgCode(), json.writeValueAsString(result)) != 1) throw missing();
+        });
+        return result;
+    }
+
+    public InventoryModels.Ledger createLedger(long owner, long accountId, long documentId) {
+        return transactions.execute(status -> {
+            var account = account(owner, accountId);
+            unchanged(account);
+            var snapshot = detail(owner, accountId, documentId);
+            var saved = data.createLedger(UUID.randomUUID().toString(), owner, accountId, documentId, json.writeValueAsString(snapshot));
+            return ledgerView(saved);
+        });
+    }
+
+    public PageView<InventoryModels.LedgerSummary> ledgers(long owner, long accountId, int page, int size) {
+        account(owner, accountId);
+        return new PageView<>(data.ledgers(owner, accountId, size, (long)(page-1)*size), data.countLedgers(owner, accountId), page, size);
+    }
+
+    public InventoryModels.Ledger ledger(long owner, long accountId, String id) {
+        account(owner, accountId);
+        return ledgerView(requireLedger(owner, accountId, id));
+    }
+
+    public InventoryModels.Ledger save(long owner, long accountId, String id, SaveInventoryLedgerRequest request) {
+        return transactions.execute(status -> {
+            var account = account(owner, accountId);
+            unchanged(account);
+            var previous = requireLedger(owner, accountId, id);
+            var source = json.readValue(previous.sourceJson(), InventoryModels.Snapshot.class);
+            calculator.validate(request.inputs(), source.rows().size());
+            var saved = data.saveLedger(owner, accountId, id, request.version(), json.writeValueAsString(request.inputs()));
+            if (saved == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请重新打开后再编辑");
+            return ledgerView(saved);
+        });
+    }
+
+    public InventoryModels.LedgerSummary rename(long owner, long accountId, String id, RenameInventoryLedgerRequest request) {
+        return transactions.execute(status -> {
+            unchanged(account(owner, accountId));
+            requireLedger(owner, accountId, id);
+            var saved = data.renameLedger(owner, accountId, id, request.version(), request.name().strip());
+            if (saved == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请刷新后再重命名");
+            return saved;
+        });
+    }
+
+    private InventoryModels.Ledger ledgerView(InventoryLedger ledger) {
+        var source = json.readValue(ledger.sourceJson(), InventoryModels.Snapshot.class);
+        Map<String, Map<String, BigDecimal>> inputs = json.readValue(ledger.inputsJson(), new TypeReference<>() { });
+        var rows = source.rows().stream().map(row -> calculator.row(row, inputs.getOrDefault(Integer.toString(row.index()), Map.of()))).toList();
+        return new InventoryModels.Ledger(ledger.id(), ledger.accountId(), ledger.documentId(), ledger.version(), source.info(),
+                source.info().busiDate().withDayOfMonth(1).plusMonths(1).toString().substring(0,7), rows, ledger.createdAt(), ledger.updatedAt(),
+                ledger.name(), ledger.inventoryDate(), ledger.module());
+    }
+
+    private InventoryModels.Document view(InventoryDocument row) {
+        return new InventoryModels.Document(row.id(), row.accountId(), row.remoteId(), row.storeId(), row.storeName(), row.orgCode(),
+                row.busiDate(), row.billNo(), row.status(), row.detailJson() != null, row.fetchedAt(), List.of());
+    }
+    private List<InventoryModels.Document> views(long owner, long account, List<InventoryDocument> documents) {
+        if (documents.isEmpty()) return List.of();
+        Map<Long,List<InventoryModels.LedgerLink>> links = new HashMap<>();
+        for (var link : data.ledgerLinks(owner, account, documents.stream().map(InventoryDocument::id).toList()))
+            links.computeIfAbsent(link.documentId(), ignored -> new ArrayList<>()).add(new InventoryModels.LedgerLink(link.id(),link.name()));
+        return documents.stream().map(row -> new InventoryModels.Document(row.id(),row.accountId(),row.remoteId(),row.storeId(),row.storeName(),row.orgCode(),
+                row.busiDate(),row.billNo(),row.status(),row.detailJson()!=null,row.fetchedAt(),links.getOrDefault(row.id(),List.of()))).toList();
+    }
+    private void matches(InventoryDocument document, InventoryModels.Snapshot snapshot) {
+        if (!document.remoteId().equals(snapshot.info().remoteId()) || !document.storeId().equals(snapshot.info().storeId())
+                || !document.storeName().equals(snapshot.info().storeName()) || !document.busiDate().equals(snapshot.info().busiDate())
+                || !document.billNo().equals(snapshot.info().billNo())) throw mismatch();
+    }
+    private ManyibaoAccount account(long owner, long id) {
+        var account = accounts.find(owner, id);
+        if (account == null) throw missing();
+        return account;
+    }
+    private void unchanged(ManyibaoAccount before) {
+        var current = accounts.lock(before.ownerId(), before.id());
+        if (current == null) throw missing();
+        if (!current.username().equals(before.username()) || !current.passwordCiphertext().equals(before.passwordCiphertext()))
+            throw new ApiException(HttpStatus.CONFLICT, "MANYIBAO_ACCOUNT_CHANGED", "满意堡账号信息已变更，请重新获取");
+    }
+    private InventoryDocument document(long owner, long account, long id) {
+        var document = data.document(owner, account, id);
+        if (document == null) throw missing();
+        return document;
+    }
+    private InventoryLedger requireLedger(long owner, long account, String id) {
+        var ledger = data.ledger(owner, account, id);
+        if (ledger == null) throw missing();
+        return ledger;
+    }
+    private ApiException missing() { return new ApiException(HttpStatus.NOT_FOUND, "INVENTORY_NOT_FOUND", "满意堡账号、盘点单或台账不存在"); }
+    private ApiException mismatch() { return new ApiException(HttpStatus.BAD_GATEWAY, "INVENTORY_SCOPE_MISMATCH", "盘点单与当前账号的门店或单据不匹配，未保存数据"); }
+}

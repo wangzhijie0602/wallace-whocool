@@ -1,0 +1,539 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import {
+  ElAlert,
+  ElButton,
+  ElDropdown,
+  ElDropdownMenu,
+  ElDropdownItem,
+  ElInput,
+  ElMessage,
+  ElMessageBox,
+} from 'element-plus'
+import type { ManyibaoAccount } from '../api/manyibao'
+import {
+  inventoryApi,
+  type InventoryDocument,
+  type InventoryLedger,
+  type InventorySnapshot,
+  type LedgerSummary,
+  type LedgerInputs,
+} from '../api/inventory'
+import {
+  calculateInventoryRow,
+  formatQuantity,
+  inputColumns,
+  ledgerColumns,
+  parseQuantity,
+} from '../utils/inventory-calculator'
+import { errorMessage } from '../api/errors'
+import InventoryLedgerName from './InventoryLedgerName.vue'
+import { notifyLedgerChanged } from '../utils/inventory-events'
+import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf, rawHeaders } from '../utils/inventory-export'
+const props = defineProps<{
+  account: ManyibaoAccount
+  document?: InventoryDocument
+  ledgerId?: string
+  autoCreate?: boolean
+}>()
+const emit = defineEmits<{ changed: [ledger: InventoryLedger] }>()
+const account = computed(() => props.account)
+const documents = ref<InventoryDocument[]>(
+  props.document ? [props.document] : [],
+)
+const selectedDocument = ref<InventoryDocument | null>(props.document || null)
+const snapshot = ref<InventorySnapshot | null>(null),
+  ledger = ref<InventoryLedger | null>(null)
+const activeTab = ref<'raw' | 'ledger'>('raw')
+const inputs = reactive<Record<string, Record<string, string>>>({})
+const dirty = ref(false),
+  error = ref(''),
+  busy = ref<'detail' | 'create' | 'save' | 'open' | null>(null)
+const materialQuery = ref(''),
+  grid = ref<HTMLTableElement | null>(null)
+const exporting = ref(false)
+let generation = 0
+const controller = new AbortController()
+const current = (token: number, id: number) =>
+  token === generation && account.value.id === id
+const visibleRows = computed(() =>
+  (ledger.value?.rows || []).filter((row) =>
+    `${row.source.name} ${row.source.code}`.includes(
+      materialQuery.value.trim(),
+    ),
+  ),
+)
+const calculated = computed(
+  () =>
+    new Map(
+      visibleRows.value.map((row) => [
+        row.source.index,
+        calculateInventoryRow(row.source, inputs[row.source.index] || {}),
+      ]),
+    ),
+)
+const rawRows = computed(() =>
+  (snapshot.value?.rows || []).filter((row) =>
+    `${row.name} ${row.code}`.includes(materialQuery.value.trim()),
+  ),
+)
+async function discard() {
+  if (!dirty.value) return true
+  try {
+    await ElMessageBox.confirm(
+      '台账有未保存的修改，关闭后这些修改将丢失。是否继续？',
+      '未保存的台账',
+      {
+        confirmButtonText: '放弃修改',
+        cancelButtonText: '继续编辑',
+        type: 'warning',
+      },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+async function loadHistory(token = generation, id = account.value.id) {
+  if (current(token, id) && ledger.value) {
+    emit('changed', ledger.value)
+    notifyLedgerChanged(ledger.value)
+  }
+}
+function renamed(value: LedgerSummary) {
+  if (!ledger.value || ledger.value.id !== value.id) return
+  Object.assign(ledger.value, value)
+  emit('changed', ledger.value)
+  notifyLedgerChanged(value)
+}
+async function openDocument(document: InventoryDocument, refresh = false) {
+  const id = account.value?.id,
+    token = generation
+  if (!id || busy.value || !(await discard()) || !current(token, id)) return
+  busy.value = 'detail'
+  error.value = ''
+  dirty.value = false
+  ledger.value = null
+  snapshot.value = null
+  selectedDocument.value = document
+  activeTab.value = 'raw'
+  materialQuery.value = ''
+  try {
+    const { data } =
+      document.hasDetails && !refresh
+        ? await inventoryApi.detail(id, document.id, controller.signal)
+        : await inventoryApi.fetchDetail(id, document.id, controller.signal)
+    if (!current(token, id)) return
+    snapshot.value = data
+    document.hasDetails = true
+  } catch (cause) {
+    if (current(token, id)) error.value = errorMessage(cause)
+  } finally {
+    if (current(token, id)) busy.value = null
+  }
+}
+
+function applyLedger(value: InventoryLedger) {
+  ledger.value = value
+  snapshot.value = {
+    info: value.info,
+    rows: value.rows.map((row) => row.source),
+  }
+  Object.keys(inputs).forEach((key) => delete inputs[key])
+  for (const row of value.rows)
+    inputs[row.source.index] = Object.fromEntries(
+      inputColumns.map((column) => [column, row.inputs[column] ?? '']),
+    )
+  activeTab.value = 'ledger'
+  dirty.value = false
+  materialQuery.value = ''
+}
+
+async function createLedger() {
+  const id = account.value?.id,
+    document = selectedDocument.value,
+    token = generation
+  if (
+    !id ||
+    !document ||
+    !snapshot.value ||
+    busy.value ||
+    !(await discard()) ||
+    !current(token, id)
+  )
+    return
+  busy.value = 'create'
+  error.value = ''
+  try {
+    const { data } = await inventoryApi.createLedger(
+      id,
+      document.id,
+      controller.signal,
+    )
+    if (!current(token, id)) return
+    applyLedger(data)
+
+    await loadHistory(token, id)
+  } catch (cause) {
+    if (current(token, id)) error.value = errorMessage(cause)
+  } finally {
+    if (current(token, id)) busy.value = null
+  }
+}
+
+async function openLedger(summary: Pick<LedgerSummary, 'id'>) {
+  const id = account.value?.id,
+    token = generation
+  if (!id || busy.value || !(await discard()) || !current(token, id)) return
+  busy.value = 'open'
+  error.value = ''
+  ledger.value = null
+  snapshot.value = null
+  dirty.value = false
+  try {
+    const { data } = await inventoryApi.ledger(
+      id,
+      summary.id,
+      controller.signal,
+    )
+    if (!current(token, id)) return
+    applyLedger(data)
+    emit('changed', data)
+    selectedDocument.value =
+      documents.value.find((item) => item.id === data.documentId) ?? null
+  } catch (cause) {
+    if (current(token, id)) error.value = errorMessage(cause)
+  } finally {
+    if (current(token, id)) busy.value = null
+  }
+}
+
+async function save() {
+  const id = account.value?.id,
+    value = ledger.value,
+    token = generation
+  if (!id || !value || busy.value) return
+  const values: LedgerInputs = {}
+  try {
+    for (const row of value.rows) {
+      const cells: Record<string, string | null> = {}
+      for (const column of inputColumns) {
+        const amount = parseQuantity(inputs[row.source.index]?.[column] || '')
+        if (amount !== null) cells[column] = formatQuantity(amount)
+      }
+      if (Object.keys(cells).length) values[row.source.index] = cells
+    }
+  } catch {
+    error.value = '请检查标红的单元格：仅支持有效数字，最多 8 位小数。'
+    return
+  }
+  busy.value = 'save'
+  error.value = ''
+  try {
+    const { data } = await inventoryApi.save(
+      id,
+      value.id,
+      value.version,
+      values,
+      controller.signal,
+    )
+    if (!current(token, id)) return
+    applyLedger(data)
+    ElMessage.success('台账已保存到当前满意堡账号')
+    await loadHistory(token, id)
+  } catch (cause) {
+    if (current(token, id)) error.value = errorMessage(cause)
+  } finally {
+    if (current(token, id)) busy.value = null
+  }
+}
+
+async function exportFile(format: 'excel' | 'pdf') {
+  if (!ledger.value || busy.value || exporting.value) return
+  let data
+  try {
+    data = captureLedgerExport(ledger.value, inputs, account.value.username, dirty.value)
+  } catch {
+    error.value = '请先修正标红单元格中的无效数字，再保存为文件。'
+    return
+  }
+  exporting.value = true
+  error.value = ''
+  try {
+    if (format === 'excel') await exportLedgerExcel(data)
+    else await exportLedgerPdf(data)
+  } catch {
+    error.value = '文件生成失败，请稍后重试。'
+  } finally { exporting.value = false }
+}
+
+function invalid(value: string) {
+  try {
+    parseQuantity(value)
+    return false
+  } catch {
+    return true
+  }
+}
+function edit(index: number, column: string, event: Event) {
+  inputs[index]![column] = (event.target as HTMLInputElement).value
+  dirty.value = true
+}
+function focusCell(index: number, column: string) {
+  grid.value
+    ?.querySelector<HTMLInputElement>(
+      `input[data-row="${index}"][data-column="${column}"]`,
+    )
+    ?.focus()
+}
+function keydown(event: KeyboardEvent, index: number, column: string) {
+  const rows = visibleRows.value,
+    position = rows.findIndex((row) => row.source.index === index),
+    col = inputColumns.findIndex((item) => item === column)
+  if (
+    event.key === 'Enter' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp'
+  ) {
+    event.preventDefault()
+    const next = rows[position + (event.key === 'ArrowUp' ? -1 : 1)]
+    if (next) focusCell(next.source.index, column)
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const input = event.target as HTMLInputElement
+    if (
+      input.selectionStart !== input.selectionEnd ||
+      (event.key === 'ArrowLeft'
+        ? input.selectionStart !== 0
+        : input.selectionStart !== input.value.length)
+    )
+      return
+    const next = inputColumns[col + (event.key === 'ArrowLeft' ? -1 : 1)]
+    if (next) {
+      event.preventDefault()
+      focusCell(index, next)
+    }
+  }
+}
+function paste(event: ClipboardEvent, index: number, column: string) {
+  const text = event.clipboardData?.getData('text/plain') || ''
+  if (!text.includes('\t') && !text.includes('\n')) return
+  event.preventDefault()
+  const lines = text
+    .replace(/\r/g, '')
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((line) => line.split('\t'))
+  const rowStart = visibleRows.value.findIndex(
+      (row) => row.source.index === index,
+    ),
+    colStart = inputColumns.findIndex((item) => item === column)
+  if (
+    rowStart + lines.length > visibleRows.value.length ||
+    lines.some(
+      (line) =>
+        colStart + line.length > inputColumns.length || line.some(invalid),
+    )
+  ) {
+    error.value = '粘贴范围超出可填写区域或包含无效数字，未修改单元格。'
+    return
+  }
+  lines.forEach((line, offset) =>
+    line.forEach((value, col) => {
+      inputs[visibleRows.value[rowStart + offset]!.source.index]![
+        inputColumns[colStart + col]!
+      ] = value.trim()
+    }),
+  )
+  dirty.value = true
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onBeforeRouteLeave(discard)
+onMounted(async () => {
+  window.addEventListener('beforeunload', beforeUnload)
+  if (props.ledgerId) {
+    await openLedger({ id: props.ledgerId })
+    if (ledger.value && !selectedDocument.value)
+      selectedDocument.value = {
+        ...ledger.value.info,
+        id: ledger.value.documentId,
+        accountId: account.value.id,
+        hasDetails: true,
+        fetchedAt: ledger.value.updatedAt,
+        ledgers: [],
+      }
+  } else if (props.document) {
+    await openDocument(props.document)
+    if (props.autoCreate && snapshot.value) await createLedger()
+  }
+})
+onBeforeUnmount(() => {
+  generation++
+  controller.abort()
+  window.removeEventListener('beforeunload', beforeUnload)
+})
+defineExpose({ confirmClose: discard })
+</script>
+<template>
+  <ElAlert
+    v-if="error"
+    :title="error"
+    type="error"
+    :closable="false"
+    show-icon
+    class="page-alert"
+  />
+  <p
+    v-if="busy === 'detail' || busy === 'open'"
+    role="status"
+    class="description"
+  >
+    正在加载所选单据…
+  </p>
+  <section v-if="snapshot" class="surface inventory-section inventory-workbook">
+    <div class="section-toolbar">
+      <div>
+        <h2><InventoryLedgerName v-if="ledger" :ledger="ledger" :disabled="!!busy" @renamed="renamed" /><template v-else>盘点原始数据</template></h2>
+        <p class="muted">
+          账号：{{ account.username }} · {{ snapshot.info.storeName }} ·
+          {{ snapshot.info.billNo }} · 来源日期 {{ snapshot.info.busiDate }}
+        </p>
+      </div>
+      <div class="inventory-actions">
+        <ElButton
+          v-if="ledger"
+          type="primary"
+          :loading="busy === 'save'"
+          :disabled="!!busy || !dirty"
+          @click="save"
+          >保存台账</ElButton
+        >
+        <ElDropdown v-if="ledger" trigger="click" :disabled="!!busy || exporting" @command="exportFile">
+          <ElButton :loading="exporting" :disabled="!!busy || exporting" aria-label="保存为文件">保存为 <span aria-hidden="true">▾</span></ElButton>
+          <template #dropdown><ElDropdownMenu><ElDropdownItem command="excel">Excel（.xlsx）</ElDropdownItem><ElDropdownItem command="pdf">PDF（.pdf）</ElDropdownItem></ElDropdownMenu></template>
+        </ElDropdown>
+      </div>
+    </div>
+    <div class="inventory-tabs">
+      <ElButton
+        v-if="ledger"
+        :type="activeTab === 'ledger' ? 'primary' : 'default'"
+        @click="activeTab = 'ledger'"
+        >网页台账{{ dirty ? ' · 未保存' : '' }}</ElButton
+      ><ElButton
+        :type="activeTab === 'raw' ? 'primary' : 'default'"
+        @click="activeTab = 'raw'"
+        >盘点原始数据</ElButton
+      ><ElInput
+        v-model="materialQuery"
+        aria-label="搜索物料"
+        placeholder="查找物料名称或编码"
+        clearable
+      />
+    </div>
+    <template v-if="activeTab === 'ledger' && ledger">
+      <div class="inventory-grid-scroll">
+        <table ref="grid" class="inventory-grid" aria-label="盘点台账">
+          <colgroup><col style="width: 196px" /><col v-for="[column] in ledgerColumns" :key="column" /></colgroup>
+          <thead>
+            <tr>
+              <th scope="col">物料 / 单位</th>
+              <th
+                v-for="[column, label] in ledgerColumns"
+                :key="column"
+                :data-label="label"
+                scope="col"
+              >
+                {{ label }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in visibleRows" :key="row.source.index">
+              <th scope="row">
+                <span class="inventory-material-name">{{ row.source.name }}</span>
+                <small>{{ row.source.code }} · {{ row.source.unit }}</small>
+              </th>
+              <td
+                v-for="[column, label] in ledgerColumns"
+                :key="column"
+                :data-label="label"
+                :class="{
+                  'inventory-input-cell': inputColumns.includes(
+                    column as (typeof inputColumns)[number],
+                  ),
+                }"
+              >
+                <input
+                  v-if="
+                    inputColumns.includes(
+                      column as (typeof inputColumns)[number],
+                    )
+                  "
+                  :value="inputs[row.source.index]?.[column] || ''"
+                  :title="inputs[row.source.index]?.[column] || ''"
+                  :aria-label="`第${row.source.index + 1}行 ${row.source.name} ${label}`"
+                  :aria-invalid="
+                    invalid(inputs[row.source.index]?.[column] || '')
+                  "
+                  :data-row="row.source.index"
+                  :data-column="column"
+                  :disabled="!!busy"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  spellcheck="false"
+                  maxlength="32"
+                  @input="edit(row.source.index, column, $event)"
+                  @keydown="keydown($event, row.source.index, column)"
+                  @paste="paste($event, row.source.index, column)"
+                /><span
+                  v-else
+                  :data-result="`${row.source.index}-${column}`"
+                  :class="{
+                    'inventory-negative': calculated
+                      .get(row.source.index)
+                      ?.[column]?.startsWith('-'),
+                  }"
+                  >{{ calculated.get(row.source.index)?.[column] ?? '—' }}</span
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+    <div v-else class="inventory-raw-wrap">
+      <table class="users-table inventory-raw-table" aria-label="盘点原始数据">
+        <colgroup><col style="width: 100px" /><col style="width: 220px" /><col style="width: 70px" /><col v-for="index in 4" :key="index" style="width: 100px" /></colgroup>
+        <thead>
+          <tr>
+            <th>物料编码</th>
+            <th>物料名称</th>
+            <th>单位</th>
+            <th>实盘数量</th>
+            <th>理论数量</th>
+            <th>调整数量</th>
+            <th>累计数量</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in rawRows" :key="row.index">
+            <td :data-label="rawHeaders[0]">{{ row.code }}</td>
+            <td :data-label="rawHeaders[1]">{{ row.name }}</td>
+            <td :data-label="rawHeaders[2]">{{ row.unit }}</td>
+            <td :data-label="rawHeaders[3]">{{ row.factQty ?? '—' }}</td>
+            <td :data-label="rawHeaders[4]">{{ row.theryQty ?? '—' }}</td>
+            <td :data-label="rawHeaders[5]">{{ row.adjustedQty ?? '—' }}</td>
+            <td :data-label="rawHeaders[6]">{{ row.accQty ?? '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</template>

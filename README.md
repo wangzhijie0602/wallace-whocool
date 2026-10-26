@@ -50,9 +50,11 @@
 
 新增满意堡账号管理：每位用户可维护多个自己的满意堡账号、密码与备注，支持搜索和分页，详见 [满意堡账号管理](docs/development/manyibao-accounts.md)。
 
+新增盘点与网页台账：由 Java 服务端获取满意堡盘点单和明细，在网页单元格中填写、计算并保存台账；每个满意堡账号的数据独立，详见 [盘点模块](docs/development/inventory.md)。
+
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品预发布版本为 `0.4.0-alpha.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品预发布版本为 `0.5.0-alpha.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 

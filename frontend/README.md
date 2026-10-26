@@ -7,6 +7,8 @@ Vue 3 + TypeScript + Vite 前端基础工程，已接入 Vue Router、Pinia、El
 
 所有登录用户均可通过“满意堡账号”管理自己的多个业务账号、密码及备注，见 [满意堡账号管理](../docs/development/manyibao-accounts.md)。
 
+“盘点台账”支持选择满意堡账号、获取盘点明细、生成网页台账，以及填写、计算、保存和重新打开；每个账号独立展示，见 [盘点模块](../docs/development/inventory.md)。
+
 ## 环境与启动
 
 - Node.js 24.15 或更高版本，当前构建使用 Node.js 24。

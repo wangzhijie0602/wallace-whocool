@@ -40,6 +40,9 @@ mybatis-plus:
 
 app:
   manyibao:
+    base-url: https://mobile.whocool.cn
+    passport-key: ${MANYIBAO_PASSPORT_KEY:448be236ea948521ea0c0cfbcd99764c}
+    request-interval-ms: 600
     encryption-key: ${MANYIBAO_ENCRYPTION_KEY:}
     key-file: ${MANYIBAO_KEY_FILE:./manyibao-accounts.key}
   bootstrap-admin:

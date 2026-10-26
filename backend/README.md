@@ -5,6 +5,8 @@ Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.8.2、MyBati
 
 已支持个人资料/密码维护、单用户授权、管理员创建/重置密码/封禁/删除用户，以及固定内置超级管理员，见 [用户模块说明](../docs/development/user-module.md)。
 
+盘点模块使用 JDK HttpClient 对满意堡执行只读查询，通过 V5 保存按业务账号隔离的盘点与网页台账，V6 增加台账自定义名称；使用 BigDecimal 计算，不依赖 Python。接口和边界见 [盘点模块](../docs/development/inventory.md)。
+
 ## 本地启动
 
 需要 JDK 21 和可连接的 PostgreSQL。首次构建需联网下载 Gradle 和依赖。

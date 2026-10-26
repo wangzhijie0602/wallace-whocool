@@ -6,6 +6,7 @@ export interface ManyibaoAccount {
   remark: string
   createdAt: string
   updatedAt: string
+  storeName?: string | null
 }
 
 export interface ManyibaoAccountInput {
@@ -15,6 +16,7 @@ export interface ManyibaoAccountInput {
 }
 
 export const manyibaoApi = {
+  get: (id: number) => http.get<ManyibaoAccount>(`/manyibao-accounts/${id}`),
   list: (page: number, query: string) =>
     http.get<{ items: ManyibaoAccount[]; total: number }>(
       '/manyibao-accounts',

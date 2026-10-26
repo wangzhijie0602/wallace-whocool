@@ -5,6 +5,18 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/inventory/accounts/:accountId(\\d+)/ledgers/:ledgerId([a-f0-9-]{36})',
+      name: 'inventory-ledger',
+      component: () => import('../views/InventoryLedgerView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/inventory',
+      name: 'inventory',
+      component: () => import('../views/InventoryOverviewView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/manyibao-accounts',
       name: 'manyibao-accounts',
       component: () => import('../views/ManyibaoAccountsView.vue'),

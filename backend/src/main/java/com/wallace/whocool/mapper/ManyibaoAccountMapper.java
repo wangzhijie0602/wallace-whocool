@@ -11,6 +11,12 @@ public interface ManyibaoAccountMapper {
     @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id = #{owner} AND id = #{id}")
     ManyibaoAccount find(@Param("owner") long owner, @Param("id") long id);
 
+    @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id=#{owner} AND id=#{id} FOR UPDATE")
+    ManyibaoAccount lock(@Param("owner") long owner, @Param("id") long id);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM inventory_documents WHERE owner_id=#{owner} AND account_id=#{id})")
+    boolean hasInventory(@Param("owner") long owner, @Param("id") long id);
+
     @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id = #{owner} AND (username ILIKE #{search} OR remark ILIKE #{search}) ORDER BY id DESC LIMIT #{size} OFFSET #{offset}")
     List<ManyibaoAccount> list(@Param("owner") long owner, @Param("search") String search,
                               @Param("size") int size, @Param("offset") long offset);

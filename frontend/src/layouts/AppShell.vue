@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/errors'
+defineProps<{ wide?: boolean }>()
 
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 const leaving = ref(false)
 const error = ref('')
 
@@ -36,6 +38,7 @@ async function logout() {
       </RouterLink>
       <nav class="main-nav" aria-label="主导航">
         <RouterLink to="/" exact-active-class="active">概览</RouterLink>
+        <RouterLink to="/inventory" :class="{ active: route.path.startsWith('/inventory') }" active-class="active">盘点台账</RouterLink>
         <RouterLink to="/manyibao-accounts" active-class="active"
           >满意堡账号</RouterLink
         >
@@ -69,7 +72,7 @@ async function logout() {
         <ElButton text :loading="leaving" @click="logout">退出登录</ElButton>
       </div>
     </header>
-    <main class="workspace">
+    <main class="workspace" :class="{ 'workspace-wide': wide }">
       <ElAlert
         v-if="error"
         :title="error"

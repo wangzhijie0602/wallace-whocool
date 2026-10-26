@@ -35,6 +35,15 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.wallace.whocool.service.InventoryGateway;
+import com.wallace.whocool.service.ManyibaoPasswordCipher;
+import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.vo.InventoryModels;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -55,6 +64,9 @@ class WallaceWhocoolApplicationTests {
     @Autowired private PasswordEncoder passwords;
     @Autowired private UserAdministrationService administration;
     @Autowired private TransactionTemplate transactions;
+    @Autowired private ManyibaoAccountMapper businessAccounts;
+    @Autowired private ManyibaoPasswordCipher businessCipher;
+    @MockitoBean private InventoryGateway inventoryGateway;
     private long adminId;
     private long userRoleId;
     private long adminRoleId;
@@ -484,6 +496,201 @@ class WallaceWhocoolApplicationTests {
             assertThat(browser.request("GET", path + "?size=101", null, false).status()).isEqualTo(400);
             assertThat(browser.request("GET", path + "?page=0", null, false).status()).isEqualTo(400);
         }
+    }
+
+    @Test
+    void inventoryKeepsSameRemoteIdsAndGeneratedLedgersIndependentAcrossBusinessAccounts() throws Exception {
+        long owner = createAccount("inventory-owner@example.com", userRoleId);
+        createAccount("inventory-outsider@example.com", userRoleId);
+        var first = businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret-a"),"");
+        var second = businessAccounts.create(owner,"store-b",businessCipher.encrypt(owner,"store-b","secret-b"),"");
+        configureInventoryGateway();
+        try (Browser member = new Browser(); Browser outsider = new Browser(); Browser admin = new Browser()) {
+            member.login("inventory-owner@example.com"); outsider.login("inventory-outsider@example.com"); admin.login("admin");
+            String a = "/manyibao-accounts/"+first.id()+"/inventory", b = "/manyibao-accounts/"+second.id()+"/inventory";
+            var firstSync = member.request("POST",a+"/sync",null,true);
+            var secondSync = member.request("POST",b+"/sync",null,true);
+            assertThat(firstSync.status()).isEqualTo(200); assertThat(secondSync.status()).isEqualTo(200);
+            long firstId=firstSync.body().get(0).path("id").asLong(), secondId=secondSync.body().get(0).path("id").asLong();
+            assertThat(firstId).isNotEqualTo(secondId);
+            assertThat(member.request("POST",a+"/"+firstId+"/fetch",null,true).status()).isEqualTo(200);
+            assertThat(member.request("POST",b+"/"+secondId+"/fetch",null,true).status()).isEqualTo(200);
+            var firstLedger=member.request("POST",a+"/"+firstId+"/ledgers",null,true);
+            var secondLedger=member.request("POST",b+"/"+secondId+"/ledgers",null,true);
+            assertThat(firstLedger.status()).isEqualTo(201); assertThat(secondLedger.status()).isEqualTo(201);
+            String ledgerId=firstLedger.body().path("id").asString();
+            assertThat(firstLedger.body().path("rows").get(0).path("source").path("factQty").asString()).isEqualTo("100");
+            assertThat(secondLedger.body().path("rows").get(0).path("source").path("factQty").asString()).isEqualTo("200");
+            assertThat(member.request("GET",b+"/"+firstId,null,false).status()).isEqualTo(404);
+            assertThat(member.request("GET",b+"/ledgers/"+ledgerId,null,false).status()).isEqualTo(404);
+            for(Browser intruder:List.of(outsider,admin)) {
+                assertThat(intruder.request("GET",a,null,false).status()).isEqualTo(404);
+                assertThat(intruder.request("POST",a+"/sync",null,true).status()).isEqualTo(404);
+                assertThat(intruder.request("GET",a+"/ledgers/"+ledgerId,null,false).status()).isEqualTo(404);
+                assertThat(intruder.request("PUT",a+"/ledgers/"+ledgerId,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(404);
+            }
+            assertThat(member.request("GET",a+"/ledgers",null,false).body().path("total").asLong()).isEqualTo(1);
+            assertThat(member.request("GET",b+"/ledgers",null,false).body().path("total").asLong()).isEqualTo(1);
+            assertThat(firstLedger.raw()).doesNotContain("secret-a","secret-b","passwordCiphertext","token");
+            verify(inventoryGateway).recent(argThat(item -> item.id()==first.id()),eq("secret-a"));
+            verify(inventoryGateway).recent(argThat(item -> item.id()==second.id()),eq("secret-b"));
+        }
+    }
+
+    @Test
+    void inventorySavesPreciseInputsRejectsStaleVersionsAndNeverOverwritesAnExistingLedger() throws Exception {
+        long owner=createAccount("inventory-editor@example.com",userRoleId);
+        var account=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret"),"");
+        configureInventoryGateway();
+        try(Browser browser=new Browser()) {
+            browser.login("inventory-editor@example.com");
+            String path="/manyibao-accounts/"+account.id()+"/inventory";
+            long document=browser.request("POST",path+"/sync",null,true).body().get(0).path("id").asLong();
+            browser.request("POST",path+"/"+document+"/fetch",null,true);
+            var created=browser.request("POST",path+"/"+document+"/ledgers",null,true);
+            String id=created.body().path("id").asString();
+            assertThat(created.body().path("period").asString()).isEqualTo("2026-10");
+            var inputs=Map.of("0",Map.of("C","10","E","20","G","100","I","5","K","0","L","-1","O","2.25"));
+            var saved=browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",inputs),true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-193.50");
+            assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(409);
+            assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",1,"inputs",Map.of("0",Map.of("B","999"))),true).status()).isEqualTo(400);
+            assertThat(browser.request("GET",path+"/ledgers/"+id,null,false).body().path("version").asLong()).isEqualTo(1);
+            var another=browser.request("POST",path+"/"+document+"/ledgers",null,true);
+            assertThat(another.body().path("id").asString()).isNotEqualTo(id);
+            assertThat(another.body().path("rows").get(0).path("inputs").size()).isZero();
+            assertThat(browser.request("GET",path+"/ledgers/"+id,null,false).body().path("rows").get(0).path("inputs").path("K").asString()).isEqualTo("0");
+            assertThat(browser.request("PUT","/manyibao-accounts/"+account.id(),Map.of("username","another-login","password","","remark",""),true).status()).isEqualTo(409);
+            assertThat(browser.request("DELETE","/manyibao-accounts/"+account.id(),null,true).status()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_documents WHERE account_id=?",Long.class,account.id())).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_ledgers WHERE account_id=?",Long.class,account.id())).isZero();
+        }
+    }
+
+    @Test
+    void inventoryRejectsRequestsWithoutCsrfMismatchedDetailsAndChangedAccountCredentials() throws Exception {
+        long owner=createAccount("inventory-validation@example.com",userRoleId);
+        var account=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret"),"");
+        configureInventoryGateway();
+        try(Browser browser=new Browser()) {
+            String path="/manyibao-accounts/"+account.id()+"/inventory";
+            assertThat(browser.request("GET",path,null,false).status()).isEqualTo(401);
+            browser.login("inventory-validation@example.com");
+            assertThat(browser.request("POST",path+"/sync",null,false).status()).isEqualTo(403);
+            verifyNoInteractions(inventoryGateway);
+            long document=browser.request("POST",path+"/sync",null,true).body().get(0).path("id").asLong();
+            doReturn(new InventoryModels.Snapshot(
+                new InventoryModels.Summary("900","999","错误门店","X",LocalDate.of(2026,9,30),"INV900",""),List.of()))
+                .when(inventoryGateway).detail(any(),anyString(),anyString());
+            assertThat(browser.request("POST",path+"/"+document+"/fetch",null,true).status()).isEqualTo(502);
+            assertThat(jdbc.queryForObject("SELECT detail_json IS NULL FROM inventory_documents WHERE id=?",Boolean.class,document)).isTrue();
+            var newAccount=businessAccounts.create(owner,"new-store",businessCipher.encrypt(owner,"new-store","before"),"");
+            doAnswer(call -> {
+                businessAccounts.update(owner,newAccount.id(),"new-store",businessCipher.encrypt(owner,"new-store","changed"),"");
+                return List.of(inventorySummary("store-a"));
+            }).when(inventoryGateway).recent(argThat(item -> item != null && item.id()==newAccount.id()),anyString());
+            assertThat(browser.request("POST","/manyibao-accounts/"+newAccount.id()+"/inventory/sync",null,true).status()).isEqualTo(409);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_documents WHERE account_id=?",Long.class,newAccount.id())).isZero();
+            assertThat(browser.request("GET","/auth/me",null,false).status()).isEqualTo(200);
+        }
+    }
+
+    private InventoryModels.Summary inventorySummary(String username) {
+        boolean first=username.equals("store-a");
+        return new InventoryModels.Summary("900",first?"101":"202",first?"门店A":"门店B","ORG",LocalDate.of(2026,9,30),"INV900","");
+    }
+    @Test
+    void inventoryOverviewProvidesNamedLedgersTenItemPagesAndScopedDocumentLinks() throws Exception {
+        long owner=createAccount("inventory-lists@example.com",userRoleId);
+        createAccount("inventory-list-outsider@example.com",userRoleId);
+        var first=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret-a"),"");
+        var second=businessAccounts.create(owner,"store-b",businessCipher.encrypt(owner,"store-b","secret-b"),"");
+        when(inventoryGateway.page(any(),anyString(),anyInt())).thenAnswer(call -> new com.wallace.whocool.vo.PageView<>(
+                List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())),1,call.getArgument(2),10));
+        try(Browser browser=new Browser();Browser outsider=new Browser()) {
+            browser.login("inventory-lists@example.com");outsider.login("inventory-list-outsider@example.com");
+            String a="/manyibao-accounts/"+first.id()+"/inventory",b="/manyibao-accounts/"+second.id()+"/inventory";
+            var firstPage=browser.request("POST",a+"/query?page=1",null,true);
+            var secondPage=browser.request("POST",b+"/query?page=1",null,true);
+            assertThat(firstPage.status()).isEqualTo(200);assertThat(firstPage.body().path("size").asInt()).isEqualTo(10);
+            long aDocument=firstPage.body().path("items").get(0).path("id").asLong(),bDocument=secondPage.body().path("items").get(0).path("id").asLong();
+            for(int index=0;index<13;index++) {
+                boolean own=index<12;long account=own?first.id():second.id(),document=own?aDocument:bDocument;
+                String source=JSON.writeValueAsString(Map.of("info",Map.of("remoteId","900","storeId",own?"101":"202","storeName",own?"门店A":"门店B","orgCode","ORG","busiDate","2026-09-30","billNo","INV900","status",""),
+                        "rows",List.of(Map.of("index",0,"code","M1","name","鸡肉","unit","千克","factQty","100"))));
+                jdbc.update("INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,source_json) VALUES(?,?,?,?,CAST(? AS jsonb))",UUID.randomUUID().toString(),owner,account,document,source);
+            }
+            var ledgers=browser.request("GET",a+"/ledgers",null,false);
+            assertThat(ledgers.status()).isEqualTo(200);assertThat(ledgers.body().path("size").asInt()).isEqualTo(10);
+            assertThat(ledgers.body().path("items").size()).isEqualTo(10);assertThat(ledgers.body().path("total").asLong()).isEqualTo(12);
+            for(var item:ledgers.body().path("items")) {
+                assertThat(item.path("name").asString()).startsWith("门店A 2026-10 盘点台账");
+                assertThat(item.path("inventoryDate").asString()).isEqualTo("2026-09-30");
+                assertThat(item.path("module").asString()).isEqualTo("盘点");
+            }
+            assertThat(browser.request("GET",a+"/ledgers?page=2&size=10",null,false).body().path("items").size()).isEqualTo(2);
+            var refreshed=browser.request("POST",a+"/query?page=1",null,true);
+            var linked=refreshed.body().path("items").get(0).path("ledgers");
+            assertThat(linked.size()).isEqualTo(12);
+            for(var item:linked)assertThat(item.path("name").asString()).startsWith("门店A").doesNotContain("门店B");
+            assertThat(browser.request("GET",b+"/ledgers",null,false).body().path("total").asLong()).isEqualTo(1);
+            assertThat(browser.request("GET","/manyibao-accounts/"+first.id(),null,false).body().path("storeName").asString()).isEqualTo("门店A");
+            var selectable=browser.request("GET","/manyibao-accounts?query=store",null,false);
+            assertThat(selectable.body().path("total").asLong()).isEqualTo(2);
+            for(var item:selectable.body().path("items"))assertThat(item.path("storeName").asString()).startsWith("门店");
+            assertThat(outsider.request("POST",a+"/query?page=1",null,true).status()).isEqualTo(404);
+            verify(inventoryGateway,times(3)).page(any(),anyString(),eq(1));
+        }
+    }
+    @Test
+    void inventoryRenamePersistsAcrossAllViewsRejectsStaleWritesAndEnforcesScope() throws Exception {
+        long owner=createAccount("inventory-rename@example.com",userRoleId);
+        createAccount("inventory-rename-outsider@example.com",userRoleId);
+        var account=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret"),"");
+        var other=businessAccounts.create(owner,"store-b",businessCipher.encrypt(owner,"store-b","secret-b"),"");
+        configureInventoryGateway();
+        try(Browser browser=new Browser();Browser outsider=new Browser()) {
+            browser.login("inventory-rename@example.com");outsider.login("inventory-rename-outsider@example.com");
+            String root="/manyibao-accounts/"+account.id()+"/inventory";
+            long document=browser.request("POST",root+"/sync",null,true).body().get(0).path("id").asLong();
+            browser.request("POST",root+"/"+document+"/fetch",null,true);
+            var created=browser.request("POST",root+"/"+document+"/ledgers",null,true);
+            String id=created.body().path("id").asString(),path=root+"/ledgers/"+id;
+            String source=jdbc.queryForObject("SELECT source_json::text FROM inventory_ledgers WHERE id=?",String.class,id);
+            var inputs=Map.of("0",Map.of("C","12.5"));
+            assertThat(browser.request("PUT",path,Map.of("version",0,"inputs",inputs),true).status()).isEqualTo(200);
+            var rename=Map.of("version",1,"name","  十月门店台账  ");
+            assertThat(browser.request("PATCH",path+"/name",rename,false).status()).isEqualTo(403);
+            assertThat(outsider.request("PATCH",path+"/name",rename,true).status()).isEqualTo(404);
+            assertThat(browser.request("PATCH","/manyibao-accounts/"+other.id()+"/inventory/ledgers/"+id+"/name",rename,true).status()).isEqualTo(404);
+            for(String invalid:List.of(" ","x".repeat(121),"不允许\n换行"))
+                assertThat(browser.request("PATCH",path+"/name",Map.of("version",1,"name",invalid),true).status()).isEqualTo(400);
+            var renamed=browser.request("PATCH",path+"/name",rename,true);
+            assertThat(renamed.status()).isEqualTo(200);
+            assertThat(renamed.body().path("name").asString()).isEqualTo("十月门店台账");
+            assertThat(renamed.body().path("version").asLong()).isEqualTo(2);
+            assertThat(browser.request("PATCH",path+"/name",rename,true).status()).isEqualTo(409);
+            assertThat(browser.request("PUT",path,Map.of("version",1,"inputs",Map.of()),true).status()).isEqualTo(409);
+            var loaded=browser.request("GET",path,null,false).body();
+            assertThat(loaded.path("name").asString()).isEqualTo("十月门店台账");
+            assertThat(loaded.path("rows").get(0).path("inputs").path("C").asString()).isEqualTo("12.5");
+            assertThat(jdbc.queryForObject("SELECT source_json::text FROM inventory_ledgers WHERE id=?",String.class,id)).isEqualTo(source);
+            assertThat(browser.request("GET",root+"/ledgers",null,false).body().path("items").get(0).path("name").asString()).isEqualTo("十月门店台账");
+            assertThat(browser.request("GET",root,null,false).body().path("items").get(0).path("ledgers").get(0).path("name").asString()).isEqualTo("十月门店台账");
+            var saved=browser.request("PUT",path,Map.of("version",2,"inputs",inputs),true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("name").asString()).isEqualTo("十月门店台账");
+        }
+    }
+
+    private void configureInventoryGateway() {
+        when(inventoryGateway.recent(any(),anyString())).thenAnswer(call -> List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())));
+        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenAnswer(call -> {
+            var account=(com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0);
+            return new InventoryModels.Snapshot(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,"M1","鸡肉","千克",
+                new BigDecimal(account.username().equals("store-a")?"100":"200"),null,null,null)));
+        });
     }
 
     private String disableAfter(CountDownLatch start, long userId) {

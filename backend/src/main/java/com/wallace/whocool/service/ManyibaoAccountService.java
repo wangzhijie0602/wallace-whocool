@@ -4,34 +4,44 @@ import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.dto.SaveManyibaoAccountRequest;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.mapper.InventoryMapper;
 import com.wallace.whocool.vo.ManyibaoAccountView;
 import com.wallace.whocool.vo.PageView;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 public class ManyibaoAccountService {
     private final ManyibaoAccountMapper accounts;
     private final ManyibaoPasswordCipher cipher;
+    private final InventoryMapper inventory;
 
-    public ManyibaoAccountService(ManyibaoAccountMapper accounts, ManyibaoPasswordCipher cipher) {
+    public ManyibaoAccountService(ManyibaoAccountMapper accounts, ManyibaoPasswordCipher cipher, InventoryMapper inventory) {
         this.accounts = accounts;
         this.cipher = cipher;
+        this.inventory = inventory;
     }
 
     @Transactional(readOnly = true)
     public PageView<ManyibaoAccountView> list(long owner, int page, int size, String query) {
         // 按字面量搜索，避免账号中的 % 和 _ 被当成通配符。
         String search = "%" + query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        return new PageView<>(accounts.list(owner, search, size, (long) (page - 1) * size).stream()
-                .map(ManyibaoAccountView::from).toList(), accounts.count(owner, search), page, size);
+        var pageAccounts = accounts.list(owner, search, size, (long) (page - 1) * size);
+        var stores = pageAccounts.isEmpty() ? java.util.Map.<Long,String>of() : inventory.stores(owner, pageAccounts.stream().map(ManyibaoAccount::id).toList()).stream()
+                .collect(Collectors.toMap(com.wallace.whocool.vo.InventoryModels.AccountStore::accountId,com.wallace.whocool.vo.InventoryModels.AccountStore::storeName));
+        return new PageView<>(pageAccounts.stream().map(item -> new ManyibaoAccountView(item.id(),item.username(),item.remark(),item.createdAt(),item.updatedAt(),stores.get(item.id()))).toList(), accounts.count(owner, search), page, size);
     }
 
     @Transactional
     public ManyibaoAccountView save(long owner, Long id, SaveManyibaoAccountRequest body) {
-        ManyibaoAccount previous = id == null ? null : require(owner, id);
+        ManyibaoAccount previous = id == null ? null : accounts.lock(owner, id);
+        if (id != null && previous == null) throw missing();
+        if (previous != null && !previous.username().equals(body.username()) && accounts.hasInventory(owner, id))
+            throw new ApiException(HttpStatus.CONFLICT, "MANYIBAO_ACCOUNT_HAS_INVENTORY", "此账号已有盘点数据，请另添加满意堡账号，不能修改登录账号");
         String password = body.password();
         if (password == null || password.isEmpty()) {
             if (previous == null) throw new ApiException(HttpStatus.BAD_REQUEST, "PASSWORD_REQUIRED", "添加账号时请填写密码");
@@ -51,6 +61,12 @@ public class ManyibaoAccountService {
     public String password(long owner, long id) {
         var account = require(owner, id);
         return cipher.decrypt(owner, account.username(), account.passwordCiphertext());
+    }
+
+    public ManyibaoAccountView get(long owner, long id) {
+        var account = require(owner,id);
+        var stores = inventory.stores(owner,List.of(id));
+        return new ManyibaoAccountView(account.id(),account.username(),account.remark(),account.createdAt(),account.updatedAt(),stores.isEmpty()?null:stores.getFirst().storeName());
     }
 
     @Transactional
