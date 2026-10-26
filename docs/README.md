@@ -1,5 +1,7 @@
 # 项目文档
 
+- [用户模块扩展与当前验证状态](development/user-module.md)
+
 - [项目目录与约定](project-structure.md)
 - [版本与发布管理](development/versioning.md)
 - `api/`：RESTful API 设计、请求响应示例与错误码。

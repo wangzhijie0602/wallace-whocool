@@ -6,7 +6,13 @@ import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const roleLabel = (role: string) =>
-  role === 'ADMIN' ? '管理员' : role === 'USER' ? '普通用户' : role
+  role === 'SUPER_ADMIN'
+    ? '超级管理员'
+    : role === 'ADMIN'
+      ? '管理员'
+      : role === 'USER'
+        ? '普通用户'
+        : role
 </script>
 
 <template>
@@ -27,6 +33,7 @@ const roleLabel = (role: string) =>
           </ElTag>
           <ElTag type="success" effect="plain">账号正常</ElTag>
         </div>
+        <RouterLink class="text-link" to="/profile">管理我的账号 →</RouterLink>
       </article>
       <RouterLink
         v-if="auth.can('users:read')"

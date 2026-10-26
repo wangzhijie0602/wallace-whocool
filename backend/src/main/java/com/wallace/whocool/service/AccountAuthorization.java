@@ -1,0 +1,64 @@
+package com.wallace.whocool.service;
+
+import java.util.Set;
+import java.util.stream.Collectors;
+import com.wallace.whocool.common.AccountPolicy;
+import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.entity.Permission;
+import com.wallace.whocool.entity.Role;
+import com.wallace.whocool.entity.UserAccount;
+import com.wallace.whocool.mapper.AccessMapper;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+/** 角色层级与可授予范围在服务端统一判断，调用方必须先取得管理写锁。 */
+@Service
+public class AccountAuthorization {
+    private final AccessService profiles;
+    private final AccessMapper access;
+
+    public AccountAuthorization(AccessService profiles, AccessMapper access) {
+        this.profiles = profiles;
+        this.access = access;
+    }
+
+    public UserAccount requireAuthority(long actorId, String permission) {
+        UserAccount actor = profiles.requireUser(actorId);
+        if (!actor.enabled() || !access.findUserPermissions(actorId).contains(permission)) forbidden();
+        return actor;
+    }
+
+    public void manage(long actorId, UserAccount target) {
+        UserAccount actor = requireAuthority(actorId, "users:write");
+        if (AccountPolicy.isSuper(target)) {
+            throw new ApiException(HttpStatus.CONFLICT, "PROTECTED_SUPER_ADMIN", "内置超级管理员不可删除、封禁、重置密码或更改授权，请通过个人主页维护资料和密码");
+        }
+        if (!AccountPolicy.isSuper(actor) && access.findUserRoles(target.id()).stream()
+                .anyMatch(role -> role.code().equals("ADMIN") || role.code().equals("SUPER_ADMIN"))) forbidden();
+    }
+
+    public void validateRoles(long actorId, Set<Long> ids) {
+        var actor = requireAuthority(actorId, "users:write");
+        var known = access.findRoles();
+        if (!known.stream().map(Role::id).collect(Collectors.toSet()).containsAll(ids)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNKNOWN_ROLE", "包含不存在的角色");
+        }
+        if (known.stream().anyMatch(role -> ids.contains(role.id()) && role.code().equals("SUPER_ADMIN"))) {
+            throw new ApiException(HttpStatus.CONFLICT, "RESERVED_ROLE", "超级管理员角色仅属于内置 admin");
+        }
+        if (!AccountPolicy.isSuper(actor) && known.stream().anyMatch(role -> ids.contains(role.id()) && role.code().equals("ADMIN"))) forbidden();
+    }
+
+    public void validatePermissions(long actorId, Set<Long> ids) {
+        var known = access.findPermissions();
+        if (!known.stream().map(Permission::id).collect(Collectors.toSet()).containsAll(ids)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNKNOWN_PERMISSION", "包含不存在的权限");
+        }
+        var available = access.findUserPermissions(actorId);
+        if (known.stream().anyMatch(p -> ids.contains(p.id()) && !available.contains(p.code()))) forbidden();
+    }
+
+    private void forbidden() {
+        throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "没有执行此操作的权限，或超出了可管理的账号与授权范围");
+    }
+}

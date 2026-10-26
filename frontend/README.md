@@ -3,6 +3,8 @@
 Vue 3 + TypeScript + Vite 前端基础工程，已接入 Vue Router、Pinia、Element Plus 与 Axios。
 已实现注册、登录、账号概览、用户管理和角色权限页面。
 
+已支持右上角个人主页入口、资料与密码维护、单用户授权及管理员用户维护，规则和验证状态见 [用户模块说明](../docs/development/user-module.md)。
+
 ## 环境与启动
 
 - Node.js 24.15 或更高版本，当前构建使用 Node.js 24。
@@ -81,7 +83,8 @@ Vite 的开发代理不会写入生产构建。
 - `/login`：邮箱或管理员用户名登录；管理员登录名为 `admin`。
 - `/register`：邮箱注册，显示名称 2–40 字符，密码 12–128 字符。
 - `/`：登录后的账号概览。
-- `/users`：需要 `users:read`；设置角色和启停账号另需 `users:write`。
+- `/profile`：个人主页，维护显示名称、邮箱、密码，查看或按自身权限维护个人授权。
+- `/users`：需要 `users:read`；创建、授权、重置密码、封禁/解封和删除另需 `users:write`。管理员账号仅由超级管理员维护。
 - `/roles`：需要 `roles:read`；保存角色权限另需 `roles:write`。
 
 会话由 HttpOnly Cookie 维护，不把登录令牌或密码放入 localStorage。

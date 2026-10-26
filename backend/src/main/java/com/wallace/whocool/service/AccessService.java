@@ -1,6 +1,7 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.common.AccountPolicy;
 import com.wallace.whocool.entity.Role;
 import com.wallace.whocool.entity.UserAccount;
 import com.wallace.whocool.mapper.AccessMapper;
@@ -28,6 +29,6 @@ public class AccessService {
     public UserView view(UserAccount user) {
         return new UserView(user.id(), user.username(), user.email(), user.displayName(), user.enabled(), user.createdAt(),
                 access.findUserRoles(user.id()).stream().map(Role::code).toList(),
-                access.findUserPermissions(user.id()));
+                access.findUserPermissions(user.id()), access.findDirectPermissions(user.id()), AccountPolicy.isSuper(user));
     }
 }

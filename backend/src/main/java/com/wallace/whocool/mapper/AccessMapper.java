@@ -38,12 +38,23 @@ public interface AccessMapper {
     List<Permission> findRolePermissions(long roleId);
 
     @Select("""
-        SELECT DISTINCT p.code FROM app_permissions p
-        JOIN app_role_permissions rp ON rp.permission_id = p.id
-        JOIN app_user_roles ur ON ur.role_id = rp.role_id
-        WHERE ur.user_id = #{userId} ORDER BY p.code
+        SELECT p.code FROM app_permissions p WHERE
+        EXISTS (SELECT 1 FROM app_users u WHERE u.id = #{userId} AND u.username = 'admin')
+        OR EXISTS (SELECT 1 FROM app_role_permissions rp JOIN app_user_roles ur ON ur.role_id = rp.role_id
+                   WHERE rp.permission_id = p.id AND ur.user_id = #{userId})
+        OR EXISTS (SELECT 1 FROM app_user_permissions up WHERE up.permission_id = p.id AND up.user_id = #{userId})
+        ORDER BY p.code
         """)
     List<String> findUserPermissions(long userId);
+
+    @Select("SELECT p.code FROM app_permissions p JOIN app_user_permissions up ON up.permission_id = p.id WHERE up.user_id = #{userId} ORDER BY p.code")
+    List<String> findDirectPermissions(long userId);
+
+    @Delete("DELETE FROM app_user_permissions WHERE user_id = #{userId}")
+    void clearUserPermissions(long userId);
+
+    @Insert("INSERT INTO app_user_permissions (user_id, permission_id) VALUES (#{userId}, #{permissionId})")
+    void grantUserPermission(@Param("userId") long userId, @Param("permissionId") long permissionId);
 
     @Insert("INSERT INTO app_user_roles (user_id, role_id) VALUES (#{userId}, #{roleId})")
     void assignRole(@Param("userId") long userId, @Param("roleId") long roleId);
@@ -57,7 +68,7 @@ public interface AccessMapper {
     @Insert("INSERT INTO app_role_permissions (role_id, permission_id) VALUES (#{roleId}, #{permissionId})")
     void grantPermission(@Param("roleId") long roleId, @Param("permissionId") long permissionId);
 
-    // 串行处理授权变更，避免并发操作导致所有启用的管理员都被移除。
+    // 串行处理账号维护与授权，确保身份检查和实际写入位于同一事务。
     @Select("SELECT id FROM app_roles WHERE code = 'ADMIN' FOR UPDATE")
     long lockAdminRole();
 }

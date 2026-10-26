@@ -1,6 +1,7 @@
 package com.wallace.whocool.config;
 
 import com.wallace.whocool.common.ValidationLimits;
+import com.wallace.whocool.common.AccountPolicy;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.UserMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,7 +11,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 仅在显式配置初始密码时创建指定管理员，避免产生默认密码账号。 */
+/** 每次启动确认内置超级管理员存在；首次创建必须显式提供初始密码。 */
 @Component
 public class AdminBootstrap implements ApplicationRunner {
     private final UserMapper users;
@@ -37,8 +38,20 @@ public class AdminBootstrap implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments arguments) {
-        if (password.isEmpty()) return;
-        if (!username.matches(ValidationLimits.ADMIN_USERNAME_PATTERN) || password.isBlank()
+        if (!AccountPolicy.SUPER_USERNAME.equals(username)) {
+            throw new IllegalStateException("The built-in super administrator username must be admin");
+        }
+        if (users.findByUsername(username) != null) {
+            transactions.executeWithoutResult(status -> {
+                access.lockAdminRole();
+                var existing = users.findByUsername(username);
+                boolean isSuper = access.findUserRoles(existing.id()).stream().anyMatch(role -> role.code().equals("SUPER_ADMIN"));
+                if (!isSuper || !existing.enabled()) throw new IllegalStateException("Built-in admin is unavailable or lacks SUPER_ADMIN");
+            });
+            return;
+        }
+        if (password.isEmpty()) throw new IllegalStateException("Set APP_BOOTSTRAP_ADMIN_PASSWORD to initialize the built-in admin");
+        if (password.isBlank()
                 || password.length() < ValidationLimits.PASSWORD_MIN_LENGTH
                 || password.length() > ValidationLimits.PASSWORD_MAX_LENGTH
                 || displayName.isBlank() || displayName.strip().length() < ValidationLimits.DISPLAY_NAME_MIN_LENGTH
@@ -55,7 +68,7 @@ public class AdminBootstrap implements ApplicationRunner {
             access.lockAdminRole();
             var existing = users.findByUsername(username);
             if (existing != null) {
-                boolean isAdmin = access.findUserRoles(existing.id()).stream().anyMatch(role -> role.code().equals("ADMIN"));
+                boolean isAdmin = access.findUserRoles(existing.id()).stream().anyMatch(role -> role.code().equals("SUPER_ADMIN"));
                 if (!isAdmin || !existing.enabled()) {
                     throw new IllegalStateException("Bootstrap username belongs to an unavailable or non-admin account");
                 }
@@ -63,7 +76,7 @@ public class AdminBootstrap implements ApplicationRunner {
                 return;
             }
             var account = users.create(username, null, displayName.strip(), passwords.encode(password));
-            access.assignRole(account.id(), access.findRoleByCode("ADMIN").id());
+            access.assignRole(account.id(), access.findRoleByCode("SUPER_ADMIN").id());
         });
     }
 }

@@ -60,7 +60,7 @@ public class AuthController {
                 credentials.account(), credentials.password()));
         var details = (LoginUserDetails) verified.getPrincipal();
         UserView user = profiles.view(profiles.requireUser(details.userId()));
-        var principal = new SessionPrincipal(user.id(), user.username());
+        var principal = new SessionPrincipal(user.id(), user.username(), details.credentialVersion());
         var loggedIn = UsernamePasswordAuthenticationToken.authenticated(principal, null, verified.getAuthorities());
         // 自定义 JSON 登录必须轮换会话标识和 CSRF 令牌，并显式保存认证上下文。
         sessions.onAuthentication(loggedIn, request, response);

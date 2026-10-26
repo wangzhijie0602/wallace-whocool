@@ -9,11 +9,14 @@ import org.springframework.security.core.userdetails.User;
 public class LoginUserDetails extends User {
     @Serial private static final long serialVersionUID = 1L;
     private final long userId;
+    private final long credentialVersion;
 
     public LoginUserDetails(UserAccount account) {
         super(account.username(), account.passwordHash(), account.enabled(), true, true, true, List.of());
         this.userId = account.id();
+        this.credentialVersion = account.credentialVersion();
     }
 
     public long userId() { return userId; }
+    public long credentialVersion() { return credentialVersion; }
 }

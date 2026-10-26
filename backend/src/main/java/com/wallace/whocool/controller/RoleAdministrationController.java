@@ -2,11 +2,13 @@ package com.wallace.whocool.controller;
 
 import java.util.List;
 import com.wallace.whocool.dto.UpdateRolePermissionsRequest;
+import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.entity.Permission;
 import com.wallace.whocool.service.RoleAdministrationService;
 import com.wallace.whocool.vo.RoleView;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -26,13 +28,13 @@ public class RoleAdministrationController {
     public List<RoleView> list() { return roles.list(); }
 
     @GetMapping("/permissions")
-    @PreAuthorize("hasAuthority('roles:read')")
+    @PreAuthorize("hasAuthority('roles:read') or hasAuthority('users:write')")
     public List<Permission> permissions() { return roles.permissions(); }
 
     @PutMapping("/roles/{id}/permissions")
     @PreAuthorize("hasAuthority('roles:write')")
-    public RoleView updatePermissions(@PathVariable long id,
+    public RoleView updatePermissions(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id,
                                      @Valid @RequestBody UpdateRolePermissionsRequest request) {
-        return roles.updatePermissions(id, request.permissionIds());
+        return roles.updatePermissions(actor.id(), id, request.permissionIds());
     }
 }

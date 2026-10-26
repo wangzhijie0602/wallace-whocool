@@ -31,7 +31,8 @@ public class CurrentUserFilter extends OncePerRequestFilter {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof SessionPrincipal principal) {
             UserAccount account = users.findById(principal.id());
-            if (account == null || !account.enabled()) {
+            if (account == null || !account.enabled() || account.credentialVersion() != principal.credentialVersion()
+                    || !account.username().equals(principal.username())) {
                 if (request.getSession(false) != null) request.getSession(false).invalidate();
                 SecurityContextHolder.clearContext();
             } else {

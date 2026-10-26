@@ -52,7 +52,17 @@ async function logout() {
         </RouterLink>
       </nav>
       <div class="header-account">
-        <span>{{ auth.user?.displayName }}</span>
+        <RouterLink
+          class="profile-entry"
+          to="/profile"
+          aria-label="个人主页"
+          active-class="active"
+        >
+          <span class="account-avatar" aria-hidden="true">{{
+            auth.user?.displayName.slice(0, 1)
+          }}</span>
+          <span class="profile-entry-label">个人主页</span>
+        </RouterLink>
         <ElButton text :loading="leaving" @click="logout">退出登录</ElButton>
       </div>
     </header>

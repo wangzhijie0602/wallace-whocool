@@ -12,6 +12,17 @@ export const administrationApi = {
     http.put<CurrentUser>(`/admin/users/${id}/roles`, { roleIds }),
   updateUserStatus: (id: number, enabled: boolean) =>
     http.patch<CurrentUser>(`/admin/users/${id}/status`, { enabled }),
+  createUser: (user: {
+    email: string
+    displayName: string
+    password: string
+    roleIds: number[]
+  }) => http.post<CurrentUser>('/admin/users', user),
+  resetPassword: (id: number, newPassword: string) =>
+    http.put<void>(`/admin/users/${id}/password`, { newPassword }),
+  deleteUser: (id: number) => http.delete<void>(`/admin/users/${id}`),
+  updateUserPermissions: (id: number, permissionIds: number[]) =>
+    http.put<CurrentUser>(`/admin/users/${id}/permissions`, { permissionIds }),
   updateRolePermissions: (id: number, permissionIds: number[]) =>
     http.put<Role>(`/admin/roles/${id}/permissions`, { permissionIds }),
 }

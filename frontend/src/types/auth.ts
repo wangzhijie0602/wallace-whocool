@@ -7,6 +7,8 @@ export interface CurrentUser {
   createdAt: string
   roles: string[]
   permissions: string[]
+  directPermissions: string[]
+  superAdmin: boolean
 }
 
 export interface Permission {

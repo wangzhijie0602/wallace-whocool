@@ -4,5 +4,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 public record UserView(long id, String username, String email, String displayName, boolean enabled,
-                       OffsetDateTime createdAt, List<String> roles, List<String> permissions) {
+                       OffsetDateTime createdAt, List<String> roles, List<String> permissions,
+                       List<String> directPermissions, boolean superAdmin) {
 }

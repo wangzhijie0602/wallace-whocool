@@ -1,0 +1,108 @@
+package com.wallace.whocool;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.UUID;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 使用独立随机 schema 验证已有 V2 数据升级；不连接应用的 public schema。 */
+@EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = "jdbc:postgresql:.*")
+class UserModuleMigrationTests {
+    @Test
+    void upgradePreservesExistingPasswordsAccountsAndSessionsAndProtectsAdmin() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("2");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                String hash = "{pbkdf2}" + Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8().encode("Legacy-password-42!");
+                jdbc.update("INSERT INTO app_users (id, username, display_name, password_hash) VALUES (501, 'admin', '旧管理员', ?)", hash);
+                jdbc.update("INSERT INTO app_users (id, username, email, display_name, password_hash) VALUES (502, 'legacy@example.com', 'legacy@example.com', '原有用户', ?)", hash);
+                jdbc.update("INSERT INTO app_user_roles SELECT 501, id FROM app_roles WHERE code = 'ADMIN'");
+                jdbc.update("INSERT INTO app_user_roles SELECT 502, id FROM app_roles WHERE code = 'USER'");
+                jdbc.update("""
+                    INSERT INTO spring_session (primary_id, session_id, creation_time, last_access_time, max_inactive_interval, expiry_time, principal_name)
+                    VALUES (?, ?, 0, 0, 28800, 9999999999999, 'admin')
+                    """, UUID.randomUUID().toString(), UUID.randomUUID().toString());
+                database.migrate("3");
+
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM app_users", Long.class)).isEqualTo(2L);
+                assertThat(jdbc.queryForObject("SELECT password_hash FROM app_users WHERE id = 501", String.class)).isEqualTo(hash);
+                assertThat(jdbc.queryForObject("SELECT password_hash FROM app_users WHERE id = 502", String.class)).isEqualTo(hash);
+                assertThat(jdbc.queryForObject("SELECT username FROM app_users WHERE id = 501", String.class)).isEqualTo("admin");
+                assertThat(jdbc.queryForObject("SELECT email FROM app_users WHERE id = 502", String.class)).isEqualTo("legacy@example.com");
+                assertThat(jdbc.queryForObject("SELECT credential_version FROM app_users WHERE id = 501", Long.class)).isZero();
+                assertThat(jdbc.queryForObject("SELECT r.code FROM app_user_roles ur JOIN app_roles r ON r.id = ur.role_id WHERE ur.user_id = 501", String.class)).isEqualTo("SUPER_ADMIN");
+                assertThat(jdbc.queryForObject("SELECT r.code FROM app_user_roles ur JOIN app_roles r ON r.id = ur.role_id WHERE ur.user_id = 502", String.class)).isEqualTo("USER");
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = 'admin'", Long.class)).isEqualTo(1L);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version IN ('1','2','3') AND success", Long.class)).isEqualTo(3L);
+                assertThatThrownBy(() -> jdbc.update("UPDATE app_users SET enabled = FALSE WHERE id = 501"))
+                        .isInstanceOf(org.springframework.dao.DataAccessException.class);
+                assertThat(jdbc.queryForObject("SELECT enabled FROM app_users WHERE id = 501", Boolean.class)).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void migrationRejectsAnExistingNonAdminAccountWithoutPartialUpgrade() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("2");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                jdbc.update("INSERT INTO app_users (id, username, display_name, password_hash) VALUES (601, 'admin', '同名普通用户', 'original-hash')");
+                jdbc.update("INSERT INTO app_user_roles SELECT 601, id FROM app_roles WHERE code = 'USER'");
+
+                assertThatThrownBy(() -> database.migrate("3")).isInstanceOf(FlywayException.class);
+                assertThat(jdbc.queryForObject("SELECT password_hash FROM app_users WHERE id = 601", String.class)).isEqualTo("original-hash");
+                assertThat(jdbc.queryForObject("SELECT r.code FROM app_user_roles ur JOIN app_roles r ON r.id = ur.role_id WHERE ur.user_id = 601", String.class)).isEqualTo("USER");
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM app_roles WHERE code = 'SUPER_ADMIN'", Long.class)).isZero();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema = ? AND table_name = 'app_users' AND column_name = 'credential_version'", Long.class, database.schema)).isZero();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = 'app_user_permissions'", Long.class, database.schema)).isZero();
+            }
+        }
+    }
+
+    private static class IsolatedDatabase implements AutoCloseable {
+        private final String schema = "user_migration_it_" + UUID.randomUUID().toString().replace("-", "");
+        private final String url;
+        private final String username = System.getenv("TEST_DATABASE_USERNAME");
+        private final String password = System.getenv("TEST_DATABASE_PASSWORD");
+
+        IsolatedDatabase() {
+            String base = System.getenv("TEST_DATABASE_URL");
+            if (base.contains("currentSchema")) throw new IllegalArgumentException("Test URL must not contain a preselected schema");
+            url = base + (base.contains("?") ? "&" : "?") + "currentSchema=" + schema;
+        }
+
+        void migrate(String version) {
+            Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema)
+                    .cleanDisabled(true).target(version).load().migrate();
+        }
+
+        Connection connection() throws SQLException {
+            Connection connection = DriverManager.getConnection(url, username, password);
+            if (!schema.equals(connection.getSchema())) {
+                connection.close();
+                throw new IllegalStateException("Refusing to access an unexpected schema");
+            }
+            return connection;
+        }
+
+        @Override
+        public void close() throws SQLException {
+            if (!schema.matches("user_migration_it_[a-f0-9]{32}")) throw new IllegalStateException("Unexpected cleanup target");
+            try (Connection connection = connection(); var statement = connection.createStatement()) {
+                statement.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -12,12 +13,14 @@ import {
   ElTag,
 } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
+import UserAccessEditor from '../components/UserAccessEditor.vue'
 import { administrationApi } from '../api/administration'
 import { errorMessage } from '../api/errors'
 import { useAuthStore } from '../stores/auth'
 import type { CurrentUser, Role } from '../types/auth'
 
 const auth = useAuthStore()
+const router = useRouter()
 const users = ref<CurrentUser[]>([])
 const roles = ref<Role[]>([])
 const page = ref(1)
@@ -28,17 +31,37 @@ const saving = ref(false)
 const error = ref('')
 const dialogError = ref('')
 const editingUser = ref<CurrentUser | null>(null)
-const selectedRoleIds = ref<number[]>([])
+const mode = ref<'create' | 'access' | 'password' | null>(null)
+const form = reactive({
+  email: '',
+  displayName: '',
+  password: '',
+  confirmation: '',
+  roleIds: [] as number[],
+})
 const dialogOpen = computed({
-  get: () => editingUser.value !== null,
-  set: (value: boolean) => {
-    if (!value) editingUser.value = null
+  get: () => mode.value !== null,
+  set: (value) => {
+    if (!value) mode.value = null
   },
 })
 const canEdit = computed(() => auth.can('users:write'))
+const assignableRoles = computed(() =>
+  roles.value.filter(
+    (role) =>
+      role.code !== 'SUPER_ADMIN' &&
+      (auth.user?.superAdmin || role.code !== 'ADMIN'),
+  ),
+)
 const roleLabel = (code: string) =>
   roles.value.find((role) => role.code === code)?.name ||
-  (code === 'ADMIN' ? '管理员' : '普通用户')
+  { SUPER_ADMIN: '超级管理员', ADMIN: '管理员', USER: '普通用户' }[code] ||
+  code
+const manageable = (user: CurrentUser) =>
+  canEdit.value &&
+  !user.superAdmin &&
+  !user.roles.includes('SUPER_ADMIN') &&
+  (auth.user?.superAdmin || !user.roles.includes('ADMIN'))
 
 async function load() {
   loading.value = true
@@ -60,27 +83,53 @@ function search() {
   void load()
 }
 
-function editRoles(user: CurrentUser) {
-  selectedRoleIds.value = roles.value
-    .filter((role) => user.roles.includes(role.code))
-    .map((role) => role.id)
-  dialogError.value = ''
+function open(
+  kind: 'create' | 'access' | 'password',
+  user: CurrentUser | null = null,
+) {
   editingUser.value = user
+  dialogError.value = ''
+  form.email = ''
+  form.displayName = ''
+  form.password = ''
+  form.confirmation = ''
+  form.roleIds = roles.value
+    .filter((role) => role.code === 'USER')
+    .map((role) => role.id)
+  mode.value = kind
 }
 
-async function saveRoles() {
-  if (!editingUser.value) return
+async function reconcile() {
+  await auth.refresh()
+  if (auth.can('users:read')) await load()
+  else await router.replace({ name: 'profile' })
+}
+
+async function submit() {
+  if (form.password !== form.confirmation) {
+    dialogError.value = '两次输入的密码不一致。'
+    return
+  }
   saving.value = true
   dialogError.value = ''
   try {
-    await administrationApi.updateUserRoles(
-      editingUser.value.id,
-      selectedRoleIds.value,
-    )
-    editingUser.value = null
-    ElMessage.success('角色已更新')
-    await auth.refresh()
-    if (auth.can('users:read')) await load()
+    if (mode.value === 'create') {
+      await administrationApi.createUser({
+        email: form.email,
+        displayName: form.displayName,
+        password: form.password,
+        roleIds: form.roleIds,
+      })
+      ElMessage.success('用户已创建')
+      page.value = 1
+    } else if (editingUser.value) {
+      await administrationApi.resetPassword(editingUser.value.id, form.password)
+      ElMessage.success('密码已重置，该用户已有登录已失效')
+    }
+    mode.value = null
+    form.password = ''
+    form.confirmation = ''
+    await reconcile()
   } catch (cause) {
     dialogError.value = errorMessage(cause)
   } finally {
@@ -88,12 +137,30 @@ async function saveRoles() {
   }
 }
 
-async function changeStatus(user: CurrentUser) {
+async function accessSaved(user: CurrentUser) {
+  editingUser.value = user
+  users.value = users.value.map((item) => (item.id === user.id ? user : item))
+  if (!auth.can('users:read')) await router.replace({ name: 'profile' })
+}
+
+async function act(user: CurrentUser, action: 'status' | 'delete') {
   try {
     await ElMessageBox.confirm(
-      `确定${user.enabled ? '禁用' : '启用'}「${user.displayName}」的账号？`,
-      '调整账号状态',
-      { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' },
+      action === 'delete'
+        ? '确定永久删除「' +
+            user.displayName +
+            '」？账号与授权将被移除，此操作不可撤销。'
+        : '确定' +
+            (user.enabled ? '封禁' : '解封') +
+            '「' +
+            user.displayName +
+            '」？封禁会使该用户已有登录失效。',
+      action === 'delete' ? '删除用户' : '调整账号状态',
+      {
+        confirmButtonText: action === 'delete' ? '确认删除' : '确定',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
     )
   } catch {
     return
@@ -101,10 +168,12 @@ async function changeStatus(user: CurrentUser) {
   saving.value = true
   error.value = ''
   try {
-    await administrationApi.updateUserStatus(user.id, !user.enabled)
-    ElMessage.success('账号状态已更新')
-    await auth.refresh()
-    if (auth.can('users:read')) await load()
+    if (action === 'delete') {
+      await administrationApi.deleteUser(user.id)
+      if (users.value.length === 1 && page.value > 1) page.value -= 1
+    } else await administrationApi.updateUserStatus(user.id, !user.enabled)
+    ElMessage.success(action === 'delete' ? '用户已删除' : '账号状态已更新')
+    await reconcile()
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -120,7 +189,9 @@ onMounted(load)
     <section class="page-heading">
       <p class="eyebrow">账号与访问</p>
       <h1>用户管理</h1>
-      <p class="description">管理工作空间中的用户账号和角色。</p>
+      <p class="description">
+        创建用户、维护授权与登录安全。内置 admin 负责管理其他管理员。
+      </p>
     </section>
     <ElAlert
       v-if="error"
@@ -132,12 +203,9 @@ onMounted(load)
     />
     <section class="surface table-surface" :aria-busy="loading">
       <form class="table-toolbar" @submit.prevent="search">
-        <div>
-          <h2>
-            全部用户
-            <span class="count-label">{{ total }}</span>
-          </h2>
-        </div>
+        <h2>
+          全部用户 <span class="count-label">{{ total }}</span>
+        </h2>
         <div class="search-controls">
           <ElInput
             v-model="query"
@@ -146,13 +214,24 @@ onMounted(load)
             maxlength="100"
             clearable
           />
-          <ElButton native-type="submit" :loading="loading">搜索</ElButton>
+          <ElButton native-type="submit" :loading="loading" :disabled="saving"
+            >搜索</ElButton
+          >
         </div>
+        <ElButton
+          v-if="canEdit"
+          type="primary"
+          :disabled="loading || saving"
+          @click="open('create')"
+          >创建用户</ElButton
+        >
       </form>
       <p v-if="loading" class="loading-label" role="status">正在加载用户…</p>
       <div class="table-scroll">
         <table class="users-table">
-          <caption class="sr-only">工作空间用户列表</caption>
+          <caption class="sr-only">
+            工作空间用户列表
+          </caption>
           <thead>
             <tr>
               <th scope="col">用户</th>
@@ -166,44 +245,65 @@ onMounted(load)
             <tr v-for="user in users" :key="user.id">
               <td>
                 <div class="user-cell">
-                  <strong>{{ user.displayName }}</strong>
-                  <small>{{ user.email || user.username }}</small>
+                  <strong>{{ user.displayName }}</strong
+                  ><small>{{ user.email || user.username }}</small
+                  ><small v-if="user.superAdmin">固定登录名：admin</small>
                 </div>
               </td>
               <td>
                 <div class="tag-list">
-                  <ElTag v-for="role in user.roles" :key="role" effect="plain">
-                    {{ roleLabel(role) }}
-                  </ElTag>
+                  <ElTag
+                    v-for="role in user.roles"
+                    :key="role"
+                    effect="plain"
+                    >{{ roleLabel(role) }}</ElTag
+                  >
                 </div>
               </td>
               <td>
-                <ElTag :type="user.enabled ? 'success' : 'info'" effect="light">
-                  {{ user.enabled ? '正常' : '已禁用' }}
-                </ElTag>
+                <ElTag
+                  :type="user.enabled ? 'success' : 'danger'"
+                  effect="light"
+                  >{{ user.enabled ? '正常' : '已封禁' }}</ElTag
+                >
               </td>
               <td>
                 {{ new Date(user.createdAt).toLocaleDateString('zh-CN') }}
               </td>
               <td v-if="canEdit">
-                <div class="row-actions">
+                <div v-if="manageable(user)" class="row-actions">
                   <ElButton
                     link
                     type="primary"
                     :disabled="saving || loading"
-                    @click="editRoles(user)"
+                    @click="open('access', user)"
+                    >角色与权限</ElButton
                   >
-                    设置角色
-                  </ElButton>
+                  <ElButton
+                    link
+                    type="primary"
+                    :disabled="saving || loading"
+                    @click="open('password', user)"
+                    >重置密码</ElButton
+                  >
                   <ElButton
                     link
                     :type="user.enabled ? 'danger' : 'primary'"
                     :disabled="saving || loading"
-                    @click="changeStatus(user)"
+                    @click="act(user, 'status')"
+                    >{{ user.enabled ? '封禁' : '解封' }}</ElButton
                   >
-                    {{ user.enabled ? '禁用' : '启用' }}
-                  </ElButton>
+                  <ElButton
+                    link
+                    type="danger"
+                    :disabled="saving || loading"
+                    @click="act(user, 'delete')"
+                    >删除</ElButton
+                  >
                 </div>
+                <span v-else class="muted">{{
+                  user.superAdmin ? '内置账号，受保护' : '仅超级管理员可管理'
+                }}</span>
               </td>
             </tr>
           </tbody>
@@ -222,22 +322,28 @@ onMounted(load)
           :total="total"
           :page-size="20"
           layout="prev, pager, next"
-          :disabled="loading"
+          :disabled="loading || saving"
           @current-change="load"
         />
       </div>
     </section>
     <ElDialog
       v-model="dialogOpen"
-      title="设置用户角色"
-      width="min(440px, 92vw)"
+      :title="
+        mode === 'create'
+          ? '创建用户'
+          : mode === 'password'
+            ? '重置用户密码'
+            : '用户角色与权限'
+      "
+      width="min(520px, 92vw)"
       :close-on-click-modal="!saving"
       :close-on-press-escape="!saving"
       :show-close="!saving"
     >
-      <p class="description">
-        {{ editingUser?.displayName }} ·
-        {{ editingUser?.email || editingUser?.username }}
+      <p v-if="editingUser" class="description">
+        {{ editingUser.displayName }} ·
+        {{ editingUser.email || editingUser.username }}
       </p>
       <ElAlert
         v-if="dialogError"
@@ -246,24 +352,88 @@ onMounted(load)
         :closable="false"
         class="page-alert"
       />
-      <fieldset class="checkbox-stack" :disabled="saving">
-        <legend class="sr-only">用户角色</legend>
-        <label v-for="role in roles" :key="role.id" class="checkbox-option">
-          <input v-model="selectedRoleIds" type="checkbox" :value="role.id" />
-          <span>{{ role.name }}</span>
-        </label>
-      </fieldset>
-      <template #footer>
-        <ElButton :disabled="saving" @click="dialogOpen = false">取消</ElButton>
-        <ElButton
-          type="primary"
-          :loading="saving"
-          :disabled="selectedRoleIds.length === 0"
-          @click="saveRoles"
-        >
-          保存角色
-        </ElButton>
-      </template>
+      <UserAccessEditor
+        v-if="mode === 'access' && editingUser"
+        :key="editingUser.id"
+        :user="editingUser"
+        @saved="accessSaved"
+        @busy="saving = $event"
+      />
+      <form
+        v-else
+        class="account-form dialog-form"
+        :aria-label="mode === 'create' ? '创建用户' : '重置用户密码'"
+        @submit.prevent="submit"
+      >
+        <template v-if="mode === 'create'">
+          <label
+            >显示名称<input
+              v-model="form.displayName"
+              required
+              minlength="2"
+              maxlength="40"
+              autocomplete="off"
+              :disabled="saving"
+          /></label>
+          <label
+            >邮箱<input
+              v-model="form.email"
+              required
+              type="email"
+              maxlength="254"
+              autocomplete="off"
+              :disabled="saving"
+          /></label>
+          <fieldset class="checkbox-stack" :disabled="saving">
+            <legend>初始角色</legend>
+            <label
+              v-for="role in assignableRoles"
+              :key="role.id"
+              class="checkbox-option"
+            >
+              <input
+                v-model="form.roleIds"
+                type="checkbox"
+                :value="role.id"
+              /><span>{{ role.name }}</span>
+            </label>
+          </fieldset>
+        </template>
+        <p v-if="mode === 'password'" class="muted">
+          重置后该用户的所有已有登录都会失效，请将新密码告知本人。
+        </p>
+        <label
+          >{{ mode === 'create' ? '初始密码' : '新密码'
+          }}<input
+            v-model="form.password"
+            type="password"
+            required
+            minlength="12"
+            maxlength="128"
+            autocomplete="new-password"
+            :disabled="saving"
+        /></label>
+        <label
+          >确认密码<input
+            v-model="form.confirmation"
+            type="password"
+            required
+            minlength="12"
+            maxlength="128"
+            autocomplete="new-password"
+            :disabled="saving"
+        /></label>
+        <div class="form-actions">
+          <ElButton :disabled="saving" @click="mode = null">取消</ElButton>
+          <ElButton
+            type="primary"
+            native-type="submit"
+            :loading="saving"
+            :disabled="mode === 'create' && !form.roleIds.length"
+            >{{ mode === 'create' ? '确认创建' : '确认重置' }}</ElButton
+          >
+        </div>
+      </form>
     </ElDialog>
   </AppShell>
 </template>

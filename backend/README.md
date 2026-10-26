@@ -3,6 +3,8 @@
 Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.8.2、MyBatis-Plus 和 PostgreSQL。
 已实现邮箱注册、账号密码登录、数据库持久化会话和角色权限管理。
 
+已支持个人资料/密码维护、单用户授权、管理员创建/重置密码/封禁/删除用户，以及固定内置超级管理员，见 [用户模块说明](../docs/development/user-module.md)。
+
 ## 本地启动
 
 需要 JDK 21 和可连接的 PostgreSQL。首次构建需联网下载 Gradle 和依赖。
@@ -33,7 +35,7 @@ bash ./gradlew bootRun
 
 ## 初始管理员
 
-管理员登录名和显示名称默认为 `admin`，只有设置初始密码才创建账号。
+内置超级管理员登录名固定为 `admin`，每次启动确认其存在且启用。全新环境必须显式提供初始密码，否则拒绝启动；已有账号不会被重置。
 
 ```powershell
 $env:APP_BOOTSTRAP_ADMIN_USERNAME = 'admin'
@@ -43,7 +45,7 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 ```
 
 密码长度为 12–128 字符。普通用户用邮箱注册，永远只获得 USER 角色。
-管理员创建后可移除初始密码配置；重启不会覆盖已有密码，也不会提升同名普通账号。
+管理员创建后可移除初始密码配置；重启不会覆盖已有密码，也不会提升同名普通账号。V3 将现有内置 ADMIN 账号升级为 SUPER_ADMIN，保留原密码。只有 admin 可以管理其他管理员，账号本身不可被删除、封禁、改名或更改授权；自己的资料和密码通过个人主页维护。
 
 ## 环境配置
 
@@ -54,7 +56,7 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 | `SPRING_PROFILES_ACTIVE` | 默认 dev，生产使用 prod |
 | `SERVER_PORT` | 默认 8080 |
 | `SESSION_COOKIE_SECURE` | 开发默认 false；prod profile 强制 true |
-| `APP_BOOTSTRAP_ADMIN_USERNAME` | 初始管理员登录名，默认 admin |
+| `APP_BOOTSTRAP_ADMIN_USERNAME` | 内置超级管理员登录名，仅允许 admin |
 | `APP_BOOTSTRAP_ADMIN_PASSWORD` | 显式设置后才创建管理员 |
 | `APP_BOOTSTRAP_ADMIN_DISPLAY_NAME` | 管理员显示名称，默认 admin |
 
@@ -78,7 +80,7 @@ $env:TEST_DATABASE_PASSWORD = 'your-test-database-password'
 未设置 `TEST_DATABASE_URL` 时，数据库集成测试跳过；不能把跳过视为认证流程通过。
 CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测试。
 
-覆盖注册重复/哈希、登录错误和会话轮换、CSRF、权限越权、已有会话上的授权撤销、禁用后的会话删除、最后管理员保护和参数校验。
+覆盖注册重复/哈希、登录错误和会话轮换、CSRF、权限越权、已有会话上的授权撤销、封禁后的会话删除、超级管理员保护、管理员层级、自助资料与密码维护和参数校验。最新验证状态见用户模块说明，不将未执行的数据库用例记为通过。
 报告位于 `build/reports/tests/test/index.html`。构建输出位于 `build/libs/`。
 
 Windows 的 `start.bat` 和 `test.bat` 支持额外 Gradle 参数并保留退出码，例如：

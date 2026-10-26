@@ -88,23 +88,25 @@ onMounted(load)
         <div class="card-heading">
           <h2>{{ role.name }}</h2>
           <ElTag
-            :type="role.code === 'ADMIN' ? 'warning' : 'info'"
+            :type="role.code !== 'USER' ? 'warning' : 'info'"
             effect="plain"
           >
-            {{ role.code === 'ADMIN' ? '固定权限' : '可配置' }}
+            {{ role.code !== 'USER' ? '固定权限' : '可配置' }}
           </ElTag>
         </div>
         <p class="description">
           {{
-            role.code === 'ADMIN'
-              ? '负责管理用户和权限，保留全部管理能力。'
+            role.code !== 'USER'
+              ? role.code === 'SUPER_ADMIN'
+                ? '仅内置 admin 持有，始终拥有全部权限并管理其他管理员。'
+                : '管理普通用户；此角色的分配和管理员账号由超级管理员维护。'
               : '新注册用户默认获得此角色。授权将影响所有持有该角色的用户。'
           }}
         </p>
         <fieldset
           class="checkbox-stack"
           :disabled="
-            role.code === 'ADMIN' ||
+            role.code !== 'USER' ||
             !auth.can('roles:write') ||
             loading ||
             savingId !== null
@@ -125,7 +127,7 @@ onMounted(load)
           </label>
         </fieldset>
         <ElButton
-          v-if="role.code !== 'ADMIN' && auth.can('roles:write')"
+          v-if="role.code === 'USER' && auth.can('roles:write')"
           class="role-save"
           type="primary"
           :loading="savingId === role.id"
