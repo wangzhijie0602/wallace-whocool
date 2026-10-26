@@ -554,6 +554,68 @@ fieldset.checkbox-stack {
   margin-bottom: 12px;
   font-size: 13px;
 }
+
+/* 满意堡账号管理 */
+.manyibao-search {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+}
+.manyibao-empty {
+  padding: 36px 24px 56px;
+  text-align: center;
+}
+.manyibao-table {
+  table-layout: fixed;
+  min-width: 1000px;
+}
+.manyibao-table th:nth-child(1) {
+  width: 20%;
+}
+.manyibao-table th:nth-child(2) {
+  width: 11%;
+}
+.manyibao-table th:nth-child(3) {
+  width: 25%;
+}
+.manyibao-table th:nth-child(4) {
+  width: 19%;
+}
+.manyibao-table th:nth-child(5) {
+  width: 25%;
+}
+.manyibao-username,
+.manyibao-remark {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.manyibao-form textarea,
+.manyibao-secret-label input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #d8e0d6;
+  border-radius: 8px;
+  color: #203c37;
+  font: inherit;
+  resize: vertical;
+}
+.manyibao-form textarea:focus-visible {
+  outline: 2px solid #aec8b9;
+  outline-offset: 2px;
+}
+.manyibao-form label.checkbox-option {
+  display: flex;
+}
+.manyibao-form label.checkbox-option input {
+  width: 16px;
+  height: 16px;
+}
+.manyibao-secret-label {
+  display: grid;
+  gap: 12px;
+}
+.main-nav {
+  flex-wrap: wrap;
+}
 @media (max-width: 760px) {
   .profile-layout {
     grid-template-columns: minmax(0, 1fr);

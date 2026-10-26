@@ -59,6 +59,8 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 | `APP_BOOTSTRAP_ADMIN_USERNAME` | 内置超级管理员登录名，仅允许 admin |
 | `APP_BOOTSTRAP_ADMIN_PASSWORD` | 显式设置后才创建管理员 |
 | `APP_BOOTSTRAP_ADMIN_DISPLAY_NAME` | 管理员显示名称，默认 admin |
+| `MANYIBAO_ENCRYPTION_KEY` | 满意堡密码加密密钥，Base64 编码的 32 字节；可使用独立密钥文件替代 |
+| `MANYIBAO_KEY_FILE` | 默认 `./manyibao-accounts.key`，首次启动生成，后续复用；备份数据库时一并备份 |
 
 本地文件支持相同的 Spring 配置项；当前本地连接使用环境变量占位符，显式设置环境变量可覆盖本机默认值。
 示例数据库名和账号统一使用 `wallace-whocool`；已有环境的本地配置或环境变量应填写实际数据库名和账号。

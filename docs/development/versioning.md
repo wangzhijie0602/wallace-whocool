@@ -6,7 +6,7 @@
 
 产品版本代表一套经过验证的前后端组合，用于交付、发布说明和整体回滚。
 组件版本只在组件自身发生变化时递增；仅修改前端时，不必为了保持数字相同而升级后端。
-当前产品预发布版本为 `0.3.0-alpha.1`，已包含个人主页、账号自助维护、管理员用户维护和固定超级管理员；首次工程版本 `0.1.0-alpha.1` 保留在更新记录中。
+当前产品预发布版本为 `0.4.0-alpha.1`，在账号与权限功能基础上新增每位用户独立的满意堡账号、密码和备注管理；历史版本保留在更新记录中。
 
 ## 版本来源
 
@@ -56,9 +56,9 @@ pnpm --dir frontend build
 检查脚本会验证版本格式、清单与组件版本一致性，并支持校验产品或组件标签：
 
 ```powershell
-node scripts/check-versions.mjs --tag v0.3.0-alpha.1
-node scripts/check-versions.mjs --tag backend/v0.3.0-alpha.1
-node scripts/check-versions.mjs --tag frontend/v0.3.0-alpha.1
+node scripts/check-versions.mjs --tag v0.4.0-alpha.1
+node scripts/check-versions.mjs --tag backend/v0.4.0-alpha.1
+node scripts/check-versions.mjs --tag frontend/v0.4.0-alpha.1
 ```
 
 ## 发布步骤

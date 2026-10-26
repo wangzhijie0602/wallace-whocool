@@ -48,9 +48,11 @@
 
 本版用户模块包含个人主页、账号自助维护、管理员创建/重置密码/封禁/删除用户，以及受保护的内置超级管理员，见 [用户模块说明与验证状态](docs/development/user-module.md)。
 
+新增满意堡账号管理：每位用户可维护多个自己的满意堡账号、密码与备注，支持搜索和分页，详见 [满意堡账号管理](docs/development/manyibao-accounts.md)。
+
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品预发布版本为 `0.3.0-alpha.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品预发布版本为 `0.4.0-alpha.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 

@@ -68,6 +68,7 @@ class WallaceWhocoolApplicationTests {
         properties.add("spring.flyway.default-schema", () -> SCHEMA);
         properties.add("spring.flyway.schemas", () -> SCHEMA);
         properties.add("app.bootstrap-admin.password", () -> PASSWORD);
+        properties.add("app.manyibao.encryption-key", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
         properties.add("server.servlet.session.cookie.secure", () -> false);
     }
 
@@ -404,6 +405,84 @@ class WallaceWhocoolApplicationTests {
             member.login("stale@example.com");
             jdbc.update("UPDATE app_users SET credential_version = credential_version + 1 WHERE id = ?", id);
             assertThat(member.request("GET", "/auth/me", null, false).status()).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void manyibaoAccountsSupportMultipleEntriesAndPasswordChangesWithoutLeakingSecrets() throws Exception {
+        long owner = createAccount("stores@example.com", userRoleId);
+        try (Browser browser = new Browser()) {
+            browser.login("stores@example.com");
+            String path = "/manyibao-accounts";
+            var first = browser.request("POST", path, Map.of("username", " shop_1 ", "password", " legacy-secret ", "remark", "第一家门店"), true);
+            assertThat(first.status()).isEqualTo(201);
+            assertThat(first.raw()).doesNotContain("password", "ciphertext", "legacy-secret", "ownerId");
+            long id = first.body().path("id").asLong();
+            assertThat(first.body().path("username").asString()).isEqualTo("shop_1");
+            String encrypted = jdbc.queryForObject("SELECT password_ciphertext FROM manyibao_accounts WHERE id = ?", String.class, id);
+            assertThat(encrypted).startsWith("v1:").doesNotContain("legacy-secret");
+            assertThat(jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id = ?", Long.class, id)).isEqualTo(owner);
+            assertThat(browser.request("POST", path, Map.of("username", "shop-2", "password", "secret2", "ownerId", adminId), true).status()).isEqualTo(201);
+            var list = browser.request("GET", path, null, false);
+            assertThat(list.body().path("total").asLong()).isEqualTo(2);
+            assertThat(list.raw()).doesNotContain("password", "ciphertext", "legacy-secret");
+            assertThat(browser.request("GET", path + "?query=shop_1", null, false).body().path("total").asLong()).isEqualTo(1);
+            assertThat(browser.request("GET", path + "?query=%25", null, false).body().path("total").asLong()).isZero();
+            assertThat(browser.request("GET", path + "?size=1&page=2", null, false).body().path("items").size()).isEqualTo(1);
+            assertThat(browser.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo(" legacy-secret ");
+            assertThat(browser.request("PUT", path + "/" + id, Map.of("username", "renamed", "password", "", "remark", "更新备注"), true).status()).isEqualTo(200);
+            assertThat(browser.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo(" legacy-secret ");
+            browser.request("PUT", path + "/" + id, Map.of("username", "renamed", "password", "new-secret", "remark", ""), true);
+            assertThat(browser.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo("new-secret");
+            assertThat(browser.request("POST", path, Map.of("username", "renamed", "password", "x"), true).status()).isEqualTo(409);
+            assertThat(browser.request("DELETE", path + "/" + id, null, true).status()).isEqualTo(204);
+            assertThat(browser.request("POST", path + "/" + id + "/password", null, true).status()).isEqualTo(404);
+            assertThat(browser.request("GET", path, null, false).body().path("total").asLong()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void manyibaoAccountsArePrivateEvenFromSuperAdminAndCascadeWithTheirOwner() throws Exception {
+        long owner = createAccount("private@example.com", userRoleId);
+        createAccount("other@example.com", userRoleId);
+        try (Browser member = new Browser(); Browser other = new Browser(); Browser admin = new Browser()) {
+            member.login("private@example.com");
+            other.login("other@example.com");
+            admin.login("admin");
+            String path = "/manyibao-accounts";
+            long id = member.request("POST", path, Map.of("username", "shared-name", "password", "own-secret"), true).body().path("id").asLong();
+            for (Browser intruder : List.of(other, admin)) {
+                assertThat(intruder.request("GET", path, null, false).body().path("total").asLong()).isZero();
+                assertThat(intruder.request("POST", path + "/" + id + "/password", null, true).status()).isEqualTo(404);
+                assertThat(intruder.request("PUT", path + "/" + id, Map.of("username", "stolen", "password", "bad"), true).status()).isEqualTo(404);
+                assertThat(intruder.request("DELETE", path + "/" + id, null, true).status()).isEqualTo(404);
+            }
+            assertThat(other.request("POST", path, Map.of("username", "shared-name", "password", "other-secret"), true).status()).isEqualTo(201);
+            assertThat(member.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo("own-secret");
+            assertThat(admin.request("DELETE", "/admin/users/" + owner, null, true).status()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM manyibao_accounts WHERE owner_id = ?", Long.class, owner)).isZero();
+            assertThat(other.request("GET", path, null, false).body().path("total").asLong()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void manyibaoEndpointsRequireAuthenticationCsrfAndValidInput() throws Exception {
+        createAccount("validation@example.com", userRoleId);
+        try (Browser browser = new Browser()) {
+            String path = "/manyibao-accounts";
+            assertThat(browser.request("GET", path, null, false).status()).isEqualTo(401);
+            browser.login("validation@example.com");
+            assertThat(browser.request("POST", path, Map.of("username", "test", "password", "secret"), false).status()).isEqualTo(403);
+            assertThat(browser.request("POST", path, Map.of("username", "test", "password", ""), true).status()).isEqualTo(400);
+            assertThat(browser.request("POST", path, Map.of("username", "  ", "password", "secret"), true).status()).isEqualTo(400);
+            assertThat(browser.request("POST", path, Map.of("username", "x".repeat(257), "password", "secret"), true).status()).isEqualTo(400);
+            assertThat(browser.request("POST", path, Map.of("username", "test", "password", "x".repeat(4097)), true).status()).isEqualTo(400);
+            assertThat(browser.request("POST", path, Map.of("username", "test", "password", "secret", "remark", "x".repeat(2001)), true).status()).isEqualTo(400);
+            assertThat(browser.request("POST", path, Map.of("username", "test", "password", "secret", "remark", "bad\u0000value"), true).status()).isEqualTo(400);
+            long id = browser.request("POST", path, Map.of("username", "test", "password", "secret"), true).body().path("id").asLong();
+            assertThat(browser.request("POST", path + "/" + id + "/password", null, false).status()).isEqualTo(403);
+            assertThat(browser.request("GET", path + "?size=101", null, false).status()).isEqualTo(400);
+            assertThat(browser.request("GET", path + "?page=0", null, false).status()).isEqualTo(400);
         }
     }
 

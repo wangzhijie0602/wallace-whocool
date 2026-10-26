@@ -25,5 +25,9 @@ public final class ValidationLimits {
     public static final int USER_ROLES_MAX_COUNT = 20;
     public static final int ROLE_PERMISSIONS_MAX_COUNT = 100;
 
+    public static final int MANYIBAO_USERNAME_MAX_LENGTH = 256;
+    public static final int MANYIBAO_PASSWORD_MAX_LENGTH = 4096;
+    public static final int MANYIBAO_REMARK_MAX_LENGTH = 2000;
+
     private ValidationLimits() { }
 }

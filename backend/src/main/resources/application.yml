@@ -39,6 +39,9 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 app:
+  manyibao:
+    encryption-key: ${MANYIBAO_ENCRYPTION_KEY:}
+    key-file: ${MANYIBAO_KEY_FILE:./manyibao-accounts.key}
   bootstrap-admin:
     username: ${APP_BOOTSTRAP_ADMIN_USERNAME:admin}
     password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}

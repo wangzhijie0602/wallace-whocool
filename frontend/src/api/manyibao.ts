@@ -1,0 +1,32 @@
+import { http } from './http'
+
+export interface ManyibaoAccount {
+  id: number
+  username: string
+  remark: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ManyibaoAccountInput {
+  username: string
+  password: string
+  remark: string
+}
+
+export const manyibaoApi = {
+  list: (page: number, query: string) =>
+    http.get<{ items: ManyibaoAccount[]; total: number }>(
+      '/manyibao-accounts',
+      {
+        params: { page, size: 20, query },
+      },
+    ),
+  create: (body: ManyibaoAccountInput) =>
+    http.post<ManyibaoAccount>('/manyibao-accounts', body),
+  update: (id: number, body: ManyibaoAccountInput) =>
+    http.put<ManyibaoAccount>(`/manyibao-accounts/${id}`, body),
+  password: (id: number) =>
+    http.post<{ password: string }>(`/manyibao-accounts/${id}/password`),
+  delete: (id: number) => http.delete<void>(`/manyibao-accounts/${id}`),
+}

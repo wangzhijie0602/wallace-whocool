@@ -5,6 +5,8 @@ Vue 3 + TypeScript + Vite 前端基础工程，已接入 Vue Router、Pinia、El
 
 已支持右上角个人主页入口、资料与密码维护、单用户授权及管理员用户维护，规则和验证状态见 [用户模块说明](../docs/development/user-module.md)。
 
+所有登录用户均可通过“满意堡账号”管理自己的多个业务账号、密码及备注，见 [满意堡账号管理](../docs/development/manyibao-accounts.md)。
+
 ## 环境与启动
 
 - Node.js 24.15 或更高版本，当前构建使用 Node.js 24。

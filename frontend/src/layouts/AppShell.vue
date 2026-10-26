@@ -36,6 +36,9 @@ async function logout() {
       </RouterLink>
       <nav class="main-nav" aria-label="主导航">
         <RouterLink to="/" exact-active-class="active">概览</RouterLink>
+        <RouterLink to="/manyibao-accounts" active-class="active"
+          >满意堡账号</RouterLink
+        >
         <RouterLink
           v-if="auth.can('users:read')"
           to="/users"

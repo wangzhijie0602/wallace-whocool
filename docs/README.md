@@ -1,5 +1,7 @@
 # 项目文档
 
+- [满意堡账号管理](development/manyibao-accounts.md)
+
 - [用户模块扩展与当前验证状态](development/user-module.md)
 
 - [项目目录与约定](project-structure.md)

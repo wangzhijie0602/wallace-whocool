@@ -71,6 +71,25 @@ class UserModuleMigrationTests {
         }
     }
 
+    @Test
+    void upgradeFromV3AddsPrivateAccountsWithoutChangingExistingUsers() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("3");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                jdbc.update("INSERT INTO app_users (id, username, display_name, password_hash) VALUES (701, 'existing@example.com', '已有账号', 'unchanged-hash')");
+                database.migrate("4");
+                assertThat(jdbc.queryForObject("SELECT password_hash FROM app_users WHERE id = 701", String.class)).isEqualTo("unchanged-hash");
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM manyibao_accounts", Long.class)).isZero();
+                jdbc.update("INSERT INTO manyibao_accounts (owner_id, username, password_ciphertext) VALUES (701, 'store', 'encrypted')");
+                assertThatThrownBy(() -> jdbc.update("INSERT INTO manyibao_accounts (owner_id, username, password_ciphertext) VALUES (701, 'store', 'other')"))
+                        .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+                jdbc.update("DELETE FROM app_users WHERE id = 701");
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM manyibao_accounts", Long.class)).isZero();
+            }
+        }
+    }
+
     private static class IsolatedDatabase implements AutoCloseable {
         private final String schema = "user_migration_it_" + UUID.randomUUID().toString().replace("-", "");
         private final String url;
