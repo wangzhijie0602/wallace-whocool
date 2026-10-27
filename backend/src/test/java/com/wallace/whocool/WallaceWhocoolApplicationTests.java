@@ -684,6 +684,143 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    @Test
+    void catalogAllowsOnlyBuiltinAdminEvenWhenOtherUsersHaveManagementPermissions() throws Exception {
+        createAccount("catalog-manager@example.com",adminRoleId);
+        createAccount("catalog-member@example.com",userRoleId);
+        try (Browser anonymous=new Browser(); Browser manager=new Browser(); Browser member=new Browser(); Browser admin=new Browser()) {
+            assertThat(anonymous.request("GET","/admin/catalog/tables",null,false).status()).isEqualTo(401);
+            assertThat(manager.login("catalog-manager@example.com").status()).isEqualTo(200);
+            assertThat(member.login("catalog-member@example.com").status()).isEqualTo(200);
+            var payload=Map.of("values",Map.of("code","TEST-CATALOG","name","越权","status",""));
+            for (Browser denied:List.of(manager,member)) {
+                assertThat(denied.request("GET","/admin/catalog/tables",null,false).status()).isEqualTo(403);
+                assertThat(denied.request("GET","/admin/catalog/recipes/010100001",null,false).status()).isEqualTo(403);
+                assertThat(denied.request("PUT","/admin/catalog/recipes/010100001",Map.of("version","x","lines",List.of()),true).status()).isEqualTo(403);
+                for (String table:List.of("catalog_products","catalog_materials","catalog_recipe_lines","catalog_delivery_options","catalog_supplier_materials","catalog_imports","catalog_source_rows","catalog_import_issues")) {
+                    assertThat(denied.request("GET","/admin/catalog/"+table,null,false).status()).isEqualTo(403);
+                }
+                for (String method:List.of("POST","PUT","DELETE"))
+                    assertThat(denied.request(method,"/admin/catalog/catalog_products",payload,true).status()).isEqualTo(403);
+            }
+            assertThat(admin.login("admin").status()).isEqualTo(200);
+            assertThat(admin.request("GET","/admin/catalog/tables",null,false).body().size()).isEqualTo(5);
+            assertThat(admin.request("GET","/admin/catalog/app_users",null,false).status()).isEqualTo(404);
+            assertThat(admin.request("GET","/admin/catalog/catalog_products?page=0",null,false).status()).isEqualTo(400);
+            assertThat(admin.request("POST","/admin/catalog/catalog_products",payload,false).status()).isEqualTo(403);
+            for (String table:List.of("catalog_imports","catalog_source_rows","catalog_import_issues","catalog_ledger_materials")) {
+                assertThat(admin.request("GET","/admin/catalog/"+table,null,false).status()).isEqualTo(404);
+                for (String method:List.of("POST","PUT","DELETE"))
+                    assertThat(admin.request(method,"/admin/catalog/"+table,payload,true).status()).isEqualTo(404);
+            }
+        }
+    }
+
+    @Test
+    void catalogCrudPreservesCodesDecimalsAndReferencesAndRejectsStaleEdits() throws Exception {
+        String product="000-CATALOG-P",material="000-CATALOG-M";
+        try (Browser admin=new Browser()) {
+            admin.login("admin");
+            var productValues=Map.of("code",product,"name","测试商品","status","");
+            var materialValues=Map.of("code",material,"name","测试物料","standard_unit","克");
+            assertThat(admin.request("POST","/admin/catalog/catalog_products",Map.of("values",productValues),true).status()).isEqualTo(201);
+            assertThat(admin.request("POST","/admin/catalog/catalog_products",Map.of("values",productValues),true).status()).isEqualTo(409);
+            assertThat(admin.request("POST","/admin/catalog/catalog_materials",Map.of("values",materialValues),true).status()).isEqualTo(201);
+            var recipeValues=Map.of("product_code",product,"material_code",material,"quantity","16.50000001");
+            assertThat(admin.request("POST","/admin/catalog/catalog_recipe_lines",Map.of("values",recipeValues),true).status()).isEqualTo(201);
+            var badRecipe=new java.util.HashMap<>(recipeValues);badRecipe.put("quantity","-1");
+            assertThat(admin.request("POST","/admin/catalog/catalog_recipe_lines",Map.of("values",badRecipe),true).status()).isEqualTo(400);
+            badRecipe.put("quantity","1");badRecipe.put("product_code","missing-catalog-product");
+            assertThat(admin.request("POST","/admin/catalog/catalog_recipe_lines",Map.of("values",badRecipe),true).status()).isEqualTo(409);
+            var deliveryValues=Map.of("material_code",material,"delivery_code","D-TEST","delivery_name","测试配送","specification","25.125克/袋","delivery_unit","袋","conversion_factor","25.125","conversion_unit","克");
+            assertThat(admin.request("POST","/admin/catalog/catalog_delivery_options",Map.of("values",deliveryValues),true).status()).isEqualTo(201);
+            assertThat(admin.request("POST","/admin/catalog/catalog_delivery_options",Map.of("values",deliveryValues),true).status()).isEqualTo(409);
+            var grouped=admin.request("GET","/admin/catalog/catalog_recipe_lines?query="+product,null,false);
+            assertThat(grouped.body().path("items").get(0).path("recipe_summary").asString()).contains("测试物料 × 16.50000001 克");
+            var recipe=admin.request("GET","/admin/catalog/recipes/"+product,null,false).body().path("lines").get(0);
+            assertThat(recipe.path("quantity").asString()).isEqualTo("16.50000001");
+            var original=admin.request("GET","/admin/catalog/catalog_products?query="+product,null,false).body().path("items").get(0);
+            assertThat(original.path("code").asString()).isEqualTo(product);
+            assertThat(admin.request("GET","/admin/catalog/catalog_products?query="+product,null,false).raw()).doesNotContain("\"import_id\"","\"source_row\"");
+            assertThat(admin.request("GET","/admin/catalog/catalog_materials?query="+material,null,false).raw()).doesNotContain("\"import_id\"","\"source_row\"");
+            var key=Map.of("code",product);
+            var edit=Map.of("keys",key,"version",original.path("version").asString(),"values",Map.of("name","修改后商品","status","_已下架"));
+            assertThat(admin.request("PUT","/admin/catalog/catalog_products",edit,true).status()).isEqualTo(204);
+            assertThat(admin.request("PUT","/admin/catalog/catalog_products",edit,true).status()).isEqualTo(409);
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_products",edit,true).status()).isEqualTo(409);
+            var current=admin.request("GET","/admin/catalog/catalog_products?query="+product,null,false).body().path("items").get(0);
+            var delete=Map.of("keys",key,"version",current.path("version").asString());
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_products",delete,true).status()).isEqualTo(409);
+            var recipeVersion=admin.request("GET","/admin/catalog/recipes/"+product,null,false).body().path("version").asString();
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+product,Map.of("version",recipeVersion,"lines",List.of()),true).status()).isEqualTo(204);
+            var delivery=admin.request("GET","/admin/catalog/catalog_delivery_options?query="+material,null,false).body().path("items").get(0);
+            assertThat(admin.request("GET","/admin/catalog/catalog_delivery_options?query="+material,null,false).raw()).doesNotContain("\"import_id\"","\"source_row\"","\"inventory_name\"","\"inventory_unit\"");
+            assertThat(delivery.path("conversion_factor").asString()).isEqualTo("25.125");
+            assertThat(delivery.path("delivery_code").asString()).isEqualTo("D-TEST");
+            assertThat(delivery.path("id").isMissingNode()).isTrue();
+            var deliveryEditValues=new java.util.HashMap<>(deliveryValues);deliveryEditValues.remove("delivery_code");deliveryEditValues.put("conversion_factor","26.125");
+            var deliveryEdit=Map.of("keys",Map.of("delivery_code","D-TEST"),"version",delivery.path("version").asString(),"values",deliveryEditValues);
+            assertThat(admin.request("PUT","/admin/catalog/catalog_delivery_options",deliveryEdit,true).status()).isEqualTo(204);
+            assertThat(admin.request("PUT","/admin/catalog/catalog_delivery_options",deliveryEdit,true).status()).isEqualTo(409);
+            var latestDelivery=admin.request("GET","/admin/catalog/catalog_delivery_options?query=D-TEST",null,false).body().path("items").get(0);
+            assertThat(latestDelivery.path("conversion_factor").asString()).isEqualTo("26.125");
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_delivery_options",Map.of("keys",Map.of("delivery_code","D-TEST"),"version",latestDelivery.path("version").asString()),true).status()).isEqualTo(204);
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_products",delete,true).status()).isEqualTo(204);
+            var m=admin.request("GET","/admin/catalog/catalog_materials?query="+material,null,false).body().path("items").get(0);
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_materials",Map.of("keys",Map.of("code",material),"version",m.path("version").asString()),true).status()).isEqualTo(204);
+            var ledgerValues=Map.of("manyibao_material_id","000-CATALOG-L","material_name","测试台账物料","supplier_name","测试供应商","contact_phone","010-12345678","storage_condition","冷冻");
+            var invalidStorage=new java.util.HashMap<>(ledgerValues);invalidStorage.put("storage_condition","冷藏");
+            assertThat(admin.request("POST","/admin/catalog/catalog_supplier_materials",Map.of("values",invalidStorage),true).status()).isEqualTo(400);
+            invalidStorage.put("storage_condition","");
+            assertThat(admin.request("POST","/admin/catalog/catalog_supplier_materials",Map.of("values",invalidStorage),true).status()).isEqualTo(400);
+            assertThat(admin.request("POST","/admin/catalog/catalog_supplier_materials",Map.of("values",ledgerValues),true).status()).isEqualTo(201);
+            var l=admin.request("GET","/admin/catalog/catalog_supplier_materials?query=000-CATALOG-L",null,false).body().path("items").get(0);
+            assertThat(l.path("contact_phone").asString()).isEqualTo("010-12345678");
+            var ledgerEdit=new java.util.HashMap<>(ledgerValues);ledgerEdit.remove("manyibao_material_id");ledgerEdit.put("storage_condition","冷藏");
+            var ledgerKey=Map.of("manyibao_material_id","000-CATALOG-L");
+            assertThat(admin.request("PUT","/admin/catalog/catalog_supplier_materials",Map.of("keys",ledgerKey,"version",l.path("version").asString(),"values",ledgerEdit),true).status()).isEqualTo(400);
+            ledgerEdit.put("storage_condition","常温");
+            assertThat(admin.request("PUT","/admin/catalog/catalog_supplier_materials",Map.of("keys",ledgerKey,"version",l.path("version").asString(),"values",ledgerEdit),true).status()).isEqualTo(204);
+            var latestLedger=admin.request("GET","/admin/catalog/catalog_supplier_materials?query=000-CATALOG-L",null,false).body().path("items").get(0);
+            assertThat(latestLedger.path("storage_condition").asString()).isEqualTo("常温");
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_supplier_materials",Map.of("keys",ledgerKey,"version",latestLedger.path("version").asString()),true).status()).isEqualTo(204);
+        }
+    }
+
+    @Test
+    void catalogRecipeEditorDerivesStatusAndRejectsStaleOrInvalidWholeRecipeWrites() throws Exception {
+        String code="000-CATALOG-BULK";
+        try(Browser admin=new Browser()) {
+            admin.login("admin");
+            assertThat(admin.request("POST","/admin/catalog/catalog_products",Map.of("values",Map.of("code",code,"name","整份配方测试","status","")),true).status()).isEqualTo(201);
+            var product=admin.request("GET","/admin/catalog/catalog_products?query="+code,null,false).body().path("items").get(0);
+            assertThat(product.path("status").asString()).isEqualTo("未记录");
+            var before=admin.request("GET","/admin/catalog/recipes/"+code,null,false).body();
+            var lines=List.of(Map.of("materialCode","11003","quantity","1"),Map.of("materialCode","21004","quantity","16.5"));
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",before.path("version").asString(),"lines",lines),false).status()).isEqualTo(403);
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",before.path("version").asString(),"lines",lines),true).status()).isEqualTo(204);
+            product=admin.request("GET","/admin/catalog/catalog_products?query="+code,null,false).body().path("items").get(0);
+            assertThat(product.path("status").asString()).isEqualTo("已记录");
+            assertThat(product.path("recipe_line_count").asString()).isEqualTo("2");
+            assertThat(product.path("recipe_summary").asString()).contains("腿肉 × 1 片","沙拉酱（香甜味） × 16.5 克");
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",before.path("version").asString(),"lines",List.of()),true).status()).isEqualTo(409);
+            var current=admin.request("GET","/admin/catalog/recipes/"+code,null,false).body();
+            var invalid=List.of(Map.of("materialCode","unknown-material","quantity","1"));
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",current.path("version").asString(),"lines",invalid),true).status()).isEqualTo(409);
+            var still=admin.request("GET","/admin/catalog/recipes/"+code,null,false).body();
+            assertThat(still.path("lines").toString()).isEqualTo(current.path("lines").toString());
+            assertThat(still.path("version").asString()).isEqualTo(current.path("version").asString());
+            var edited=List.of(Map.of("id",current.path("lines").get(0).path("id").asString(),"materialCode","11003","quantity","2.25"));
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",current.path("version").asString(),"lines",edited),true).status()).isEqualTo(204);
+            var changed=admin.request("GET","/admin/catalog/recipes/"+code,null,false).body();
+            assertThat(changed.path("lines").get(0).path("id").asString()).isEqualTo(current.path("lines").get(0).path("id").asString());
+            assertThat(changed.path("lines").get(0).path("quantity").asString()).isEqualTo("2.25");
+            assertThat(admin.request("PUT","/admin/catalog/catalog_products",Map.of("keys",Map.of("code",code),"version",product.path("version").asString(),"values",Map.of("name","整份配方测试","status","未记录")),true).status()).isEqualTo(400);
+            assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",changed.path("version").asString(),"lines",List.of()),true).status()).isEqualTo(204);
+            assertThat(admin.request("GET","/admin/catalog/catalog_products?query="+code,null,false).body().path("items").get(0).path("status").asString()).isEqualTo("未记录");
+        }
+    }
+
     private void configureInventoryGateway() {
         when(inventoryGateway.recent(any(),anyString())).thenAnswer(call -> List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())));
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenAnswer(call -> {

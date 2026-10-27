@@ -5,6 +5,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/catalog',
+      name: 'catalog',
+      component: () => import('../views/CatalogView.vue'),
+      meta: { requiresAuth: true, catalogAdminOnly: true },
+    },
+    {
       path: '/inventory/accounts/:accountId(\\d+)/ledgers/:ledgerId([a-f0-9-]{36})',
       name: 'inventory-ledger',
       component: () => import('../views/InventoryLedgerView.vue'),
@@ -73,6 +79,7 @@ router.beforeEach(async (to) => {
       : { name: 'login', query: { unavailable: '1' } }
   }
   if (to.meta.requiresAuth && !auth.loggedIn) return { name: 'login' }
+  if (to.meta.catalogAdminOnly && !auth.catalogAdmin) return { name: 'home' }
   if (typeof to.meta.permission === 'string' && !auth.can(to.meta.permission))
     return { name: 'home' }
   if (to.meta.guestOnly && auth.loggedIn) return { name: 'home' }
@@ -89,8 +96,8 @@ async function refreshRouteAccess() {
     if (!auth.loggedIn) {
       await router.replace({ name: 'login' })
     } else if (
-      typeof current.meta.permission === 'string' &&
-      !auth.can(current.meta.permission)
+      (current.meta.catalogAdminOnly && !auth.catalogAdmin) ||
+      (typeof current.meta.permission === 'string' && !auth.can(current.meta.permission))
     ) {
       await router.replace({ name: 'home' })
     }

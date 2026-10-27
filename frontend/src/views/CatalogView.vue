@@ -1,0 +1,288 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import axios from 'axios'
+import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus'
+import CatalogRecipeEditor from '../components/CatalogRecipeEditor.vue'
+import AppShell from '../layouts/AppShell.vue'
+import { catalogApi, type CatalogChoice, type CatalogRow, type CatalogTable } from '../api/catalog'
+import { errorMessage } from '../api/errors'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const router = useRouter()
+const tables = ref<CatalogTable[]>([])
+const activeName = ref('catalog_products')
+const active = computed(() => tables.value.find(table => table.name === activeName.value))
+const rows = ref<CatalogRow[]>([])
+const total = ref(0)
+const page = ref(1)
+const search = ref('')
+const appliedSearch = ref('')
+const loading = ref(false)
+const busy = ref(false)
+const error = ref('')
+const formError = ref('')
+const dialog = ref(false)
+const selected = ref<CatalogRow | null>(null)
+const form = ref<Record<string, string>>({})
+const commonUnits = ['个', '只', '片', '块', '份', '对', '串', '张', '支', '根', '条', '粒', '套', '包', '袋', '盒', '箱', '件', '瓶', '桶', '罐', '杯', '卷', '本', '双', '克', '千克', 'kg', '毫克', '毫升', '升']
+const unitFields = ['standard_unit', 'delivery_unit', 'conversion_unit']
+const unitOptions = (field: string) => [...new Set([...(form.value[field] ? [form.value[field]] : []), ...commonUnits])]
+const statuses = ref<string[]>([])
+const statusLabel = (status: string) => status.replace(/^_/, '')
+const deliveryMaterials = ref<CatalogChoice[]>([])
+const chosenDeliveryMaterial = ref<CatalogChoice | null>(null)
+const deliveryMaterialsLoading = ref(false)
+let materialSearchId = 0
+const deliveryMaterialOptions = computed(() => [...new Map([
+  ...(chosenDeliveryMaterial.value ? [chosenDeliveryMaterial.value] : []),
+  ...deliveryMaterials.value,
+].map(item => [item.code, item])).values()])
+const recipeDialog = ref(false), recipeProduct = ref('')
+const isRecipe = computed(() => activeName.value === 'catalog_recipe_lines')
+const shownFields = computed(() => {
+  if (isRecipe.value) return [
+    { name: 'product_name', label: '商品名称', type: 'text' },
+    { name: 'recipe_summary', label: '物料消耗', type: 'text' },
+  ]
+  const fields = (active.value?.fields || []).filter(field => !['id', 'notes', 'import_id', 'source_row'].includes(field.name))
+  return activeName.value === 'catalog_delivery_options'
+    ? [...fields.filter(field => field.name !== 'material_code'), ...fields.filter(field => field.name === 'material_code')]
+    : fields
+})
+const sections = [
+  ['catalog_products', '商品'], ['catalog_materials', '物料'], ['catalog_recipe_lines', '配方'],
+  ['catalog_delivery_options', '配送'], ['catalog_supplier_materials', '供应商'],
+] as const
+let requestId = 0
+const mobileQuery = window.matchMedia('(max-width: 700px)')
+const compact = ref(mobileQuery.matches)
+const updateCompact = () => { compact.value = mobileQuery.matches }
+const formFields = computed(() => active.value?.fields.filter(field => field.editable && (!selected.value || !active.value?.keys.includes(field.name))) || [])
+const lockedFields = computed(() => selected.value && !active.value?.generatedKey
+  ? active.value?.fields.filter(field => active.value?.keys.includes(field.name)) || []
+  : [])
+
+async function failure(cause: unknown) {
+  if (axios.isAxiosError(cause) && cause.response?.status === 403) {
+    rows.value = []
+    dialog.value = false
+    await auth.refresh().catch(() => undefined)
+    await router.replace({ name: 'home' })
+  }
+  return errorMessage(cause)
+}
+
+async function load() {
+  const id = ++requestId
+  const name = activeName.value
+  loading.value = true
+  error.value = ''
+  rows.value = []
+  try {
+    const result = await catalogApi.list(name, page.value, appliedSearch.value)
+    if (id !== requestId || !auth.catalogAdmin) return
+    rows.value = result.data.items
+    total.value = result.data.total
+    if (page.value > 1 && rows.value.length === 0) {
+      page.value = Math.max(1, Math.ceil(total.value / 20))
+      await load()
+    }
+  } catch (cause) {
+    if (id === requestId) { total.value = 0; error.value = await failure(cause) }
+  } finally {
+    if (id === requestId) loading.value = false
+  }
+}
+
+function switchTable(table: CatalogTable) {
+  if (busy.value || table.name === activeName.value) return
+  activeName.value = table.name
+  page.value = 1
+  total.value = 0
+  search.value = ''
+  appliedSearch.value = ''
+  void load()
+}
+function find() { appliedSearch.value = search.value; page.value = 1; void load() }
+async function searchDeliveryMaterials(query = '', currentCode = '') {
+  const id = ++materialSearchId
+  deliveryMaterialsLoading.value = true
+  try {
+    const result = (await catalogApi.choices('materials', query)).data
+    let current = result.find(item => item.code === currentCode)
+    if (currentCode && !current) current = (await catalogApi.choices('materials', currentCode)).data.find(item => item.code === currentCode)
+    if (id !== materialSearchId || !dialog.value || activeName.value !== 'catalog_delivery_options') return
+    deliveryMaterials.value = result
+    if (current) chosenDeliveryMaterial.value = current
+  } catch (cause) { if (id === materialSearchId) formError.value = await failure(cause) }
+  finally { if (id === materialSearchId) deliveryMaterialsLoading.value = false }
+}
+function selectDeliveryMaterial(code: string) {
+  chosenDeliveryMaterial.value = deliveryMaterialOptions.value.find(item => item.code === code) || null
+}
+function open(row: CatalogRow | null) {
+  if (isRecipe.value) { recipeProduct.value = row?.product_code || ''; recipeDialog.value = true; return }
+  selected.value = row
+  formError.value = ''
+  form.value = Object.fromEntries((active.value?.fields || []).filter(field => field.editable).map(field => [field.name, row?.[field.name] ?? '']))
+  if (activeName.value === 'catalog_products') form.value.status = row?.status_override || 'AUTO'
+  dialog.value = true
+  materialSearchId++
+  deliveryMaterials.value = []
+  chosenDeliveryMaterial.value = null
+  if (activeName.value === 'catalog_delivery_options') void searchDeliveryMaterials('', row?.material_code || '')
+}
+function credentials(row: CatalogRow) {
+  return { keys: Object.fromEntries((active.value?.keys || []).map(key => [key, row[key] ?? null])), version: row.version }
+}
+async function save() {
+  if (!active.value || busy.value) return
+  for (const field of formFields.value) {
+    if (field.required && !form.value[field.name]?.trim()) { formError.value = `请填写${field.label}`; return }
+  }
+  busy.value = true
+  formError.value = ''
+  try {
+    const values = Object.fromEntries(formFields.value.map(field => [field.name, field.name === 'status' && form.value[field.name] === 'AUTO' ? null : form.value[field.name] || null]))
+    if (selected.value) await catalogApi.update(activeName.value, { ...credentials(selected.value), values })
+    else await catalogApi.create(activeName.value, { values })
+    dialog.value = false
+    ElMessage.success('资料已保存')
+    await load()
+  } catch (cause) { formError.value = await failure(cause) }
+  finally { busy.value = false }
+}
+async function remove(row: CatalogRow) {
+  if (!active.value || busy.value) return
+  const label = row.product_name || row.name || row.material_name || row.delivery_name || active.value.keys.map(key => row[key]).join(' / ')
+  try {
+    await ElMessageBox.confirm(`确定删除“${label}”吗？删除后将影响后续要货计算；有关联配方或配送规格的资料需先处理关联记录。`, '删除资料', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' })
+  } catch { return }
+  busy.value = true
+  try {
+    if (isRecipe.value) await catalogApi.saveRecipe(row.product_code || '', row.recipe_version || '', [])
+    else await catalogApi.remove(activeName.value, credentials(row))
+    ElMessage.success('资料已删除'); await load()
+  }
+  catch (cause) { error.value = await failure(cause) }
+  finally { busy.value = false }
+}
+function formatted(value: string | null | undefined, type: string) {
+  if (value == null) return '—'
+  if (type === 'json') { try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value } }
+  return value
+}
+watch(() => auth.catalogAdmin, allowed => { if (!allowed) { requestId++; rows.value = []; dialog.value = false; recipeDialog.value = false; void router.replace({ name: 'home' }) } })
+async function initialize() {
+  if (!auth.catalogAdmin) return
+  loading.value = true
+  try {
+    const [tableResult, statusResult] = await Promise.all([catalogApi.tables(), catalogApi.statuses()])
+    tables.value = sections.flatMap(([name, label]) => {
+      const table = tableResult.data.find(item => item.name === name)
+      return table ? [{ ...table, label, fields: table.fields }] : []
+    })
+    statuses.value = statusResult.data
+    await load()
+  }
+  catch (cause) { error.value = await failure(cause); loading.value = false }
+}
+onMounted(() => { mobileQuery.addEventListener('change', updateCompact); void initialize() })
+onUnmounted(() => { requestId++; mobileQuery.removeEventListener('change', updateCompact) })
+watch(dialog, opened => { if (!opened) { materialSearchId++; deliveryMaterialsLoading.value = false } })
+</script>
+
+<template>
+  <AppShell wide>
+    <template v-if="auth.catalogAdmin">
+      <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
+      <nav class="catalog-tabs" aria-label="资料分类">
+        <button v-for="table in tables" :key="table.name" :class="{ selected: activeName === table.name }" :aria-current="activeName === table.name ? 'page' : undefined" :disabled="busy" @click="switchTable(table)">{{ table.label }}</button>
+      </nav>
+      <section class="surface catalog-surface" :aria-label="active?.label || '货物资料'" :aria-busy="loading">
+        <form class="catalog-toolbar" @submit.prevent="find">
+          <ElInput v-model="search" aria-label="搜索资料" placeholder="搜索编码、名称或其他字段" clearable :maxlength="200" :disabled="busy" />
+          <ElButton native-type="submit" :disabled="busy || !active" :loading="loading">搜索</ElButton>
+          <ElButton :disabled="busy || loading" @click="active ? load() : initialize()">刷新</ElButton>
+          <span class="catalog-count">共 {{ total }} {{ isRecipe ? '个商品' : '条' }}</span>
+          <ElButton v-if="active?.editable" type="primary" :disabled="busy || loading" @click="open(null)">{{ isRecipe ? '新增配方' : `新增${active.label}` }}</ElButton>
+        </form>
+        <ElTable :data="rows" stripe border :empty-text="loading ? '正在加载资料…' : '暂无符合条件的资料'" max-height="580" class="catalog-table">
+          <ElTableColumn v-for="field in shownFields" :key="field.name" :prop="field.name" :label="field.label" :min-width="field.name === 'recipe_summary' ? 500 : field.type === 'json' || ['specification', 'message'].includes(field.name) ? 260 : 150" :show-overflow-tooltip="field.name !== 'recipe_summary'">
+            <template #default="scope">
+              <template v-if="activeName === 'catalog_products' && field.name === 'status'">
+                {{ statusLabel(scope.row.status) }}
+                <ElTooltip v-if="Number(scope.row.recipe_line_count) > 0" placement="top" :trigger="['hover', 'focus']">
+                  <template #content><div class="recipe-hover">{{ scope.row.recipe_summary?.replaceAll('；', '\n') }}</div></template>
+                  <span class="recipe-count" tabindex="0" :aria-label="`${scope.row.recipe_line_count} 条配方明细`">{{ scope.row.recipe_line_count }}</span>
+                </ElTooltip>
+              </template>
+              <span v-else :class="{ 'recipe-summary': field.name === 'recipe_summary' }">{{ scope.row[field.name] ?? '—' }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="active" label="操作" :fixed="compact ? undefined : 'right'" :width="active.editable ? 156 : 80">
+            <template #default="scope">
+              <ElButton link type="primary" :disabled="busy" @click="open(scope.row)">{{ active.editable ? '编辑' : '查看' }}</ElButton>
+              <ElButton v-if="active.editable" link type="danger" :disabled="busy" @click="remove(scope.row)">删除</ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+        <div class="catalog-pagination"><ElPagination v-model:current-page="page" :page-size="20" :total="total" layout="prev, pager, next" :pager-count="5" :disabled="loading || busy" @current-change="load" /></div>
+      </section>
+      <ElDialog v-model="dialog" :title="`${active?.editable ? (selected ? '编辑' : '新增') : '查看'}${active?.label || ''}`" width="640px" class="catalog-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
+        <template v-if="active?.editable">
+          <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="page-alert" />
+          <ElForm label-position="top" @submit.prevent="save">
+            <ElFormItem v-for="field in lockedFields" :key="field.name" :label="field.label" :required="field.required" :for="`catalog-${field.name}`">
+              <ElInput :id="`catalog-${field.name}`" :model-value="selected?.[field.name] ?? ''" :aria-label="field.label" disabled />
+            </ElFormItem>
+            <ElFormItem v-for="field in formFields" :key="field.name" :label="field.label" :required="field.required" :for="`catalog-${field.name}`">
+              <ElSelect v-if="activeName === 'catalog_delivery_options' && field.name === 'material_code'" :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="物料编码" filterable remote :remote-method="query => searchDeliveryMaterials(query)" :loading="deliveryMaterialsLoading" :disabled="busy" placeholder="输入物料名称或编码搜索" style="width:100%" @change="selectDeliveryMaterial">
+                <ElOption v-for="material in deliveryMaterialOptions" :key="material.code" :label="`${material.name}（${material.code}）`" :value="material.code" />
+              </ElSelect>
+              <ElSelect v-else-if="unitFields.includes(field.name)" :id="`catalog-${field.name}`" v-model="form[field.name]" :aria-label="field.label" filterable allow-create default-first-option clearable :reserve-keyword="false" :disabled="busy" placeholder="选择或输入单位" style="width:100%">
+                <ElOption v-for="unit in unitOptions(field.name)" :key="unit" :label="unit" :value="unit" />
+              </ElSelect>
+              <ElSelect v-else-if="activeName === 'catalog_supplier_materials' && field.name === 'storage_condition'" :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="保存条件" :disabled="busy" placeholder="请选择保存条件" style="width:100%">
+                <ElOption label="常温" value="常温" />
+                <ElOption label="冷冻" value="冷冻" />
+              </ElSelect>
+              <ElSelect v-else-if="field.type === 'status'" :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="状态" :disabled="busy" style="width:100%">
+                <ElOption :label="`自动：${Number(selected?.recipe_line_count) > 0 ? '已记录' : '未记录'}`" value="AUTO" />
+                <ElOption v-for="status in statuses" :key="status" :label="statusLabel(status)" :value="status" />
+              </ElSelect>
+              <ElInput v-else :id="`catalog-${field.name}`" v-model="form[field.name]" :aria-label="field.label" :disabled="busy" :maxlength="4000" :type="field.name === 'specification' ? 'textarea' : 'text'" :rows="3" :inputmode="field.type === 'decimal' ? 'decimal' : 'text'" />
+            </ElFormItem>
+          </ElForm>
+        </template>
+        <dl v-else class="catalog-details"><template v-for="field in shownFields" :key="field.name"><dt>{{ field.label }}</dt><dd><pre>{{ formatted(selected?.[field.name], field.type) }}</pre></dd></template></dl>
+        <template #footer><ElButton :disabled="busy" @click="dialog = false">{{ active?.editable ? '取消' : '关闭' }}</ElButton><ElButton v-if="active?.editable" type="primary" :loading="busy" @click="save">保存</ElButton></template>
+      </ElDialog>
+      <CatalogRecipeEditor v-model="recipeDialog" :product-code="recipeProduct" @saved="ElMessage.success('配方已保存'); load()" />
+    </template>
+  </AppShell>
+</template>
+
+<style scoped>
+.catalog-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 16px 0; }
+.catalog-tabs button { border: 1px solid #dce5de; border-radius: 9px; background: #fff; color: #526b60; padding: 11px 17px; font: inherit; white-space: nowrap; cursor: pointer; }
+.catalog-tabs button.selected { color: #fff; background: #25675a; border-color: #25675a; }
+.catalog-surface { padding: 24px; min-width: 0; }
+.catalog-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+.catalog-toolbar > .el-input { width: min(330px,100%); }
+.catalog-count { color: #75827b; font-size: 13px; margin-right: auto; }
+.catalog-pagination { display: flex; justify-content: flex-end; padding-top: 20px; }
+.catalog-details { margin: 0; }
+.catalog-details dt { font-weight: 600; margin: 18px 0 6px; }
+.catalog-details dd { margin: 0; }
+.catalog-details pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f6f2; padding: 12px; border-radius: 6px; font: inherit; }
+.recipe-count { display:inline-block; margin-left:8px; padding:1px 9px; border-radius:12px; color:#25675a; background:#e8f2ed; cursor:help; font-weight:600; }
+.recipe-summary { white-space:normal; line-height:1.8; }
+.recipe-hover { max-width:480px; white-space:pre-wrap; line-height:1.8; }
+@media(max-width: 700px) { .catalog-surface { padding: 14px; } .catalog-toolbar > .el-input { width: 100%; } }
+</style>
+<style>
+.catalog-dialog { max-width: calc(100vw - 28px); }
+</style>

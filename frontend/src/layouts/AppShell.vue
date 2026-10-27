@@ -56,6 +56,7 @@ async function logout() {
         >
           权限管理
         </RouterLink>
+        <RouterLink v-if="auth.catalogAdmin" to="/catalog" active-class="active">货物资料</RouterLink>
       </nav>
       <div class="header-account">
         <RouterLink

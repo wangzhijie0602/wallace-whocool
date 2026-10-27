@@ -52,6 +52,8 @@
 
 新增盘点与网页台账：由 Java 服务端获取满意堡盘点单和明细，在网页单元格中填写、计算并保存台账；每个满意堡账号的数据独立，详见 [盘点模块](docs/development/inventory.md)。
 
+要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，来源为 `database.xlsx`，详见 [货物数据库](docs/development/goods-catalog.md)。
+
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
 当前产品预发布版本为 `0.5.0-alpha.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。

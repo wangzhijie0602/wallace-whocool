@@ -1,0 +1,105 @@
+{
+  "source_filename": "database.xlsx",
+  "source_sha256": "63e52572b168c30dbd8c57ee42f9d4708a0e2dc5eb2114d490e5ba3e6f78d4fe",
+  "sheet_counts": {
+    "配方总览": 319,
+    "配方明细": 425,
+    "商品表": 319,
+    "物料表": 132,
+    "配送表": 94,
+    "台账表": 301
+  },
+  "raw_row_count": 1590,
+  "products_with_recipes": 174,
+  "products_without_recipes": 145,
+  "delivery_options_with_unit_issues": 4,
+  "delivery_materials_with_multiple_options": [
+    "11007",
+    "12017",
+    "23014",
+    "23033",
+    "24001",
+    "23095",
+    "281353"
+  ],
+  "issues": [
+    {
+      "sheet": "配送表",
+      "row": 13,
+      "code": "UNIT_MISMATCH",
+      "message": "物料 12017：标准单位=块，货盘单位=块，换算单位=个；确认前不可直接换算"
+    },
+    {
+      "sheet": "配送表",
+      "row": 37,
+      "code": "UNIT_MISMATCH",
+      "message": "物料 23021：标准单位=套，货盘单位=套，换算单位=个；确认前不可直接换算"
+    },
+    {
+      "sheet": "配送表",
+      "row": 50,
+      "code": "UNIT_MISMATCH",
+      "message": "物料 24001：标准单位=个，货盘单位=个，换算单位=条；确认前不可直接换算"
+    },
+    {
+      "sheet": "配送表",
+      "row": 97,
+      "code": "UNIT_MISMATCH",
+      "message": "物料 13143：标准单位=个，货盘单位=片，换算单位=片；确认前不可直接换算"
+    },
+    {
+      "sheet": "商品表",
+      "row": 285,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000008（柚柚油柑风味气泡美式）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 287,
+      "code": "RECIPE_MISSING",
+      "message": "商品 011500001（柚柚油柑风味美式）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 291,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000013（清甜蜜瓜风味拿铁）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 292,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000014（脆甜红苹果风味拿铁）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 293,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000015（冰镇西瓜风味拿铁）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 294,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000016（柚柚油柑风味气泡饮）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 303,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000032（红苹果乳酸菌风味美式）尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 307,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000036（柚柚油柑风味气泡饮（联名杯送完为止））尚无配方；用量不可按零处理"
+    },
+    {
+      "sheet": "商品表",
+      "row": 323,
+      "code": "RECIPE_MISSING",
+      "message": "商品 0115000054（桂花米酿风味热拿铁）尚无配方；用量不可按零处理"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ export const useAuthStore = defineStore('auth', () => {
   const sessionChecked = ref(false)
   const sessionError = ref('')
   const loggedIn = computed(() => user.value !== null)
+  const catalogAdmin = computed(() => user.value?.username === 'admin' && user.value.enabled && user.value.superAdmin)
   const can = (permission: string) =>
     user.value?.permissions.includes(permission) ?? false
 
@@ -76,6 +77,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     loggedIn,
+    catalogAdmin,
     sessionChecked,
     sessionError,
     can,

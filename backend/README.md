@@ -7,6 +7,8 @@ Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.8.2、MyBati
 
 盘点模块使用 JDK HttpClient 对满意堡执行只读查询，通过 V5 保存按业务账号隔离的盘点与网页台账，V6 增加台账自定义名称；使用 BigDecimal 计算，不依赖 Python。接口和边界见 [盘点模块](../docs/development/inventory.md)。
 
+V7/V8 增加并导入共享货物资料，涵盖商品、物料、配方、配送规格和供应商台账；后续要货计算可使用数据库查询视图，见 [货物基础数据库](../docs/development/goods-catalog.md)。
+
 ## 本地启动
 
 需要 JDK 21 和可连接的 PostgreSQL。首次构建需联网下载 Gradle 和依赖。

@@ -1,5 +1,7 @@
 # 项目文档
 
+- [货物基础数据库与导入说明](development/goods-catalog.md)
+
 - [盘点与网页台账](development/inventory.md)
 
 - [满意堡账号管理](development/manyibao-accounts.md)
