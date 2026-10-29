@@ -67,6 +67,8 @@ class WallaceWhocoolApplicationTests {
     @Autowired private ManyibaoAccountMapper businessAccounts;
     @Autowired private ManyibaoPasswordCipher businessCipher;
     @Autowired private com.wallace.whocool.mapper.DemandMapper demandDocuments;
+    @Autowired private com.wallace.whocool.service.DemandSupplierService demandSuppliers;
+    @Autowired private com.wallace.whocool.service.InventoryService inventories;
     @MockitoBean private InventoryGateway inventoryGateway;
     @MockitoBean private com.wallace.whocool.service.DemandGateway demandGateway;
     private long adminId;
@@ -969,9 +971,10 @@ class WallaceWhocoolApplicationTests {
             assertThat(jdbc.queryForObject("SELECT detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account)).isEqualTo(before);
             // 普通用户上报全部未匹配项，服务端从缓存提取四项资料，并按编码去重。
             var selection=Map.of("deliveryIds",List.of("9001","9002","9003"));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'delivery_code'='D-CACHE'",Integer.class)).isEqualTo(1);
             var report=owner.request("POST",base+"/report-unmatched",selection,true);
             assertThat(report.status()).isEqualTo(200);
-            assertThat(report.body().path("reportedCount").asInt()).isEqualTo(1);
+            assertThat(report.body().path("reportedCount").asInt()).isZero();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_options WHERE delivery_code='D-CACHE'",Integer.class)).isZero();
             var draft=jdbc.queryForMap("SELECT data->>'delivery_name' AS delivery_name,data->>'specification' AS specification,data->>'delivery_unit' AS delivery_unit,data->>'material_code' AS material_code,data->>'conversion_factor' AS conversion_factor,data->>'conversion_unit' AS conversion_unit FROM catalog_pending_items WHERE data->>'delivery_code'='D-CACHE'");
             assertThat(draft.get("delivery_name")).isEqualTo("测试货物");
@@ -1081,7 +1084,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
             assertThat(owner.request("POST",base+"/summary",selected,true).body().path("goods").get(0).path("mapping").path("status").asString()).startsWith("配送单位不一致：");
             var first=owner.request("POST",base+"/report-unmatched",selected,true);
-            assertThat(first.status()).isEqualTo(200);assertThat(first.body().path("reportedCount").asInt()).isEqualTo(1);
+            assertThat(first.status()).isEqualTo(200);assertThat(first.body().path("reportedCount").asInt()).isZero();
             var stored=jdbc.queryForMap("SELECT action,base_version,data->>'delivery_unit' AS unit,data->>'material_code' AS material,data->>'conversion_factor' AS factor,data->>'conversion_unit' AS conversion_unit FROM catalog_pending_items WHERE data->>'delivery_code'='D-UNIT-REPORT'");
             assertThat(stored.get("action")).isEqualTo("create");assertThat(stored.get("base_version")).isNull();
             assertThat(stored.get("unit")).isEqualTo("包");assertThat(stored.get("material")).isEqualTo("11003");
@@ -1114,6 +1117,54 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    @Test
+    void demandSupplierCandidatesUseMaterialIdDeduplicateAndRequireAdminCompletion() throws Exception {
+        var account=businessAccounts.create(adminId,"supplier-fixture",businessCipher.encrypt(adminId,"supplier-fixture","secret"),"");
+        String id="SUPPLIER-"+UUID.randomUUID();String existing=id+"-KNOWN";
+        jdbc.update("INSERT INTO catalog_supplier_materials(manyibao_material_id,material_name,storage_condition) VALUES(?, '已有物料', '常温')",existing);
+        var info=demandDelivery("14001","","101");
+        var line=new com.wallace.whocool.vo.DemandModels.Line("line-id","delivery-code","供应商候选物料","规格","箱",BigDecimal.ONE,null,null,null,id,"明细供应商");
+        var known=new com.wallace.whocool.vo.DemandModels.Line("other-line","other-code","已有物料","","箱",BigDecimal.ONE,null,null,null,existing,"");
+        var legacy=new com.wallace.whocool.vo.DemandModels.Line("legacy-line","legacy-code","无物料ID","","箱",BigDecimal.ONE,null,null,null);
+        var source=new com.wallace.whocool.vo.DemandModels.Source(info,java.time.OffsetDateTime.now(),true,List.of(line,line,known,legacy));
+        try {
+            // 读取永久缓存进行首次汇总即自动生成候选，无需调用上报接口。
+            demandDocuments.upsert(adminId,account.id(),info);
+            demandDocuments.cache(adminId,account.id(),info.id(),JSON.writeValueAsString(new com.wallace.whocool.vo.DemandModels.Detail(info,source.lines())));
+            try(Browser admin=new Browser()) {
+                admin.login("admin");
+                String path="/manyibao-accounts/"+account.id()+"/demand/summary";
+                assertThat(admin.request("POST",path,Map.of("deliveryIds",List.of(info.id())),true).status()).isEqualTo(200);
+                assertThat(admin.request("POST",path,Map.of("deliveryIds",List.of(info.id())),true).status()).isEqualTo(200);
+            }
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'manyibao_material_id' LIKE ?",Integer.class,id+"%")).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_supplier_materials WHERE manyibao_material_id=?",Integer.class,id)).isZero();
+            var data=jdbc.queryForMap("SELECT data->>'supplier_name' supplier,data->>'contact_phone' phone,data->>'storage_condition' storage FROM catalog_pending_items WHERE data->>'manyibao_material_id'=?",id);
+            assertThat(data.get("supplier")).isEqualTo("明细供应商");assertThat(data.get("phone")).isNull();assertThat(data.get("storage")).isNull();
+            jdbc.update("UPDATE catalog_pending_items SET data=jsonb_set(data,'{supplier_name}','\"人工修订\"') WHERE data->>'manyibao_material_id'=?",id);
+            demandSuppliers.stage(account,List.of(source));
+            assertThat(jdbc.queryForObject("SELECT data->>'supplier_name' FROM catalog_pending_items WHERE data->>'manyibao_material_id'=?",String.class,id)).isEqualTo("人工修订");
+            createAccount("supplier-reader@example.com",userRoleId);
+            try(Browser admin=new Browser();Browser reader=new Browser()) {
+                admin.login("admin");reader.login("supplier-reader@example.com");
+                var page=admin.request("GET","/admin/catalog/pending?query="+id,null,false);
+                assertThat(page.status()).isEqualTo(200);var row=page.body().path("items").get(0);
+                assertThat(row.path("source_type").asString()).isEqualTo("demand_supplier");
+                assertThat(row.path("source_label").asString()).startsWith("要货：");
+                var values=Map.of("manyibao_material_id",id,"material_name","供应商候选物料","supplier_name","人工修订","contact_phone","13800138000","storage_condition","冷冻");
+                var request=Map.of("version",row.path("version").asString(),"values",values);
+                String path="/admin/catalog/pending/"+row.path("id").asString()+"/complete";
+                assertThat(reader.request("POST",path,request,true).status()).isEqualTo(403);
+                assertThat(admin.request("POST",path,request,true).status()).isEqualTo(204);
+                demandSuppliers.stage(account,List.of(source));
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'manyibao_material_id'=?",Integer.class,id)).isZero();
+                assertThat(jdbc.queryForObject("SELECT storage_condition FROM catalog_supplier_materials WHERE manyibao_material_id=?",String.class,id)).isEqualTo("冷冻");
+            }
+        } finally {
+            jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'manyibao_material_id' LIKE ?",id+"%");
+            jdbc.update("DELETE FROM catalog_supplier_materials WHERE manyibao_material_id IN (?,?)",id,existing);
+        }
+    }
     private com.wallace.whocool.vo.DemandModels.Delivery demandDelivery(String id,String order,String store) {
         return new com.wallace.whocool.vo.DemandModels.Delivery(id,store,"门店"+store,"PS"+id,order,LocalDate.of(2026,10,27),"9","供应商","YQS");
     }
@@ -1121,6 +1172,36 @@ class WallaceWhocoolApplicationTests {
         return new com.wallace.whocool.vo.DemandModels.Detail(info,List.of(new com.wallace.whocool.vo.DemandModels.Line("L"+info.id(),"D-CACHE","测试货物","规格","箱",new BigDecimal(quantity),null,null,null)));
     }
 
+    @Test
+    void fullRepliesStayInExistingCachesAndLedgersKeepTheirOwnSnapshot() throws Exception {
+        var account=businessAccounts.create(adminId,"store-a",businessCipher.encrypt(adminId,"store-a","secret"),"");
+        String raw="{\"code\":200,\"data\":{\"unknown\":[null,{\"materialId\":12345}],\"exact\":0.12345678901234567890},\"msg\":\"完整回复\"}";
+        configureInventoryGateway();
+        var listed=inventories.synchronize(adminId,account.id()).getFirst();
+        var rows=List.of(new InventoryModels.Material(0,"RAW-MATERIAL","原件物料","克",new BigDecimal("0.12345678"),null,null,null));
+        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(new InventoryModels.Snapshot(inventorySummary("store-a"),rows,raw));
+        inventories.fetchDetail(adminId,account.id(),listed.id());
+        var ledger=inventories.createLedger(adminId,account.id(),listed.id());
+        assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{data,exact}' FROM inventory_documents WHERE id=?",String.class,listed.id())).isEqualTo("0.12345678901234567890");
+        assertThat(jdbc.queryForObject("SELECT raw_source_json#>>'{data,exact}' FROM inventory_ledgers WHERE id=?",String.class,ledger.id())).isEqualTo("0.12345678901234567890");
+        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(new InventoryModels.Snapshot(inventorySummary("store-a"),rows,raw.replace("0.12345678901234567890","9")));
+        inventories.fetchDetail(adminId,account.id(),listed.id());
+        assertThat(jdbc.queryForObject("SELECT raw_source_json#>>'{data,exact}' FROM inventory_ledgers WHERE id=?",String.class,ledger.id())).isEqualTo("0.12345678901234567890");
+        var delivery=demandDelivery("15001","","101");
+        when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30,raw));
+        var detail=demandDetail(delivery,"0.3333");
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(new com.wallace.whocool.vo.DemandModels.Detail(delivery,detail.lines(),raw)));
+        try(Browser admin=new Browser()) {
+            admin.login("admin");String base="/manyibao-accounts/"+account.id()+"/demand";
+            assertThat(admin.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            assertThat(admin.request("POST",base+"/summary",Map.of("deliveryIds",List.of("15001")),true).status()).isEqualTo(200);
+            doThrow(new IllegalStateException("Local cache must not call upstream")).when(demandGateway).demandDetails(any(),anyString(),any());
+            assertThat(admin.request("POST",base+"/summary",Map.of("deliveryIds",List.of("15001")),true).status()).isEqualTo(200);
+        }
+        assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{data,exact}' FROM demand_documents WHERE account_id=? AND remote_id='15001'",String.class,account.id())).isEqualTo("0.12345678901234567890");
+        assertThat(jdbc.queryForObject("SELECT raw_list_json->>'code' FROM demand_documents WHERE account_id=? AND remote_id='15001'",String.class,account.id())).isEqualTo("200");
+        assertThat(jdbc.queryForObject("SELECT to_regclass('manyibao_response_cache')",String.class)).isNull();
+    }
     private void configureInventoryGateway() {
         when(inventoryGateway.recent(any(),anyString())).thenAnswer(call -> List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())));
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenAnswer(call -> {

@@ -12,13 +12,19 @@ import com.wallace.whocool.common.PlainDecimalSerializer;
 public final class InventoryModels {
     private InventoryModels() { }
     public record Summary(String remoteId, String storeId, String storeName, String orgCode,
-                          LocalDate busiDate, String billNo, String status) { }
+                          LocalDate busiDate, String billNo, String status, @com.fasterxml.jackson.annotation.JsonIgnore String rawResponseJson) {
+        public Summary(String remoteId,String storeId,String storeName,String orgCode,LocalDate busiDate,String billNo,String status) {
+            this(remoteId,storeId,storeName,orgCode,busiDate,billNo,status,null);
+        }
+    }
     public record Material(int index, String code, String name, String unit,
                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal factQty,
                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal theryQty,
                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal adjustedQty,
                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal accQty) { }
-    public record Snapshot(Summary info, List<Material> rows) { }
+    public record Snapshot(Summary info, List<Material> rows, @com.fasterxml.jackson.annotation.JsonIgnore String rawResponseJson) {
+        public Snapshot(Summary info,List<Material> rows) {this(info,rows,null);}
+    }
     public record Document(long id, long accountId, String remoteId, String storeId, String storeName,
                            String orgCode, LocalDate busiDate, String billNo, String status,
                            boolean hasDetails, OffsetDateTime fetchedAt, List<LedgerLink> ledgers) { }

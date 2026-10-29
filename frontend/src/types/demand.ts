@@ -16,6 +16,8 @@ export interface DemandPage {
   size: number
 }
 export interface DemandLine {
+  materialId?: string
+  supplierName?: string
   id: string
   code: string
   name: string

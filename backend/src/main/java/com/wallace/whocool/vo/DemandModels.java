@@ -15,8 +15,19 @@ public final class DemandModels {
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal requireQty,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal price,
-            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount) { }
-    public record Detail(Delivery info, List<Line> lines) { }
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount, String materialId, String supplierName) {
+        public Line {
+            materialId=java.util.Objects.requireNonNullElse(materialId,"");
+            supplierName=java.util.Objects.requireNonNullElse(supplierName,"");
+        }
+        public Line(String id,String code,String name,String specification,String unit,BigDecimal quantity,
+                BigDecimal requireQty,BigDecimal price,BigDecimal amount) {
+            this(id,code,name,specification,unit,quantity,requireQty,price,amount,"","");
+        }
+    }
+    public record Detail(Delivery info, List<Line> lines, @com.fasterxml.jackson.annotation.JsonIgnore String rawResponseJson) {
+        public Detail(Delivery info,List<Line> lines) {this(info,lines,null);}
+    }
     public record CachedDetail(Detail detail, OffsetDateTime fetchedAt) { }
     public record Conversion(String deliveryCode, String materialCode, String materialName, String standardUnit,
             String deliveryUnit, BigDecimal conversionFactor, String conversionUnit) { }

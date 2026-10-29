@@ -23,6 +23,8 @@ class DemandDetailClientTests {
             var result=server.client().demandDetails(account(),"password",requested(false));
             assertThat(result).hasSize(2);assertThat(result.getFirst().lines()).hasSize(1);
             assertThat(result.getFirst().lines().getFirst().quantity()).isEqualByComparingTo("2");
+            assertThat(result.getFirst().lines().getFirst().materialId()).isEqualTo("27471");
+            assertThat(result.getFirst().lines().getFirst().supplierName()).isEqualTo("明细供应商");
             assertThat(server.paths).contains(ManyibaoClient.DEMAND_MERGED).doesNotContain(ManyibaoClient.DEMAND_SINGLE);
             assertThat(server.detailBodies).containsExactly("{\"id\":\"1001\"}");
             try(var input=getClass().getResourceAsStream("/manyibao/native-demand-merged-contract.json")) {
@@ -63,6 +65,19 @@ class DemandDetailClientTests {
             }
         }
     }
+    @Test void historicalCacheWithoutSupplierMetadataRemainsReadable() {
+        var line=json.readValue("{\"id\":\"line-id\",\"code\":\"delivery-code\",\"name\":\"货物\",\"quantity\":\"0.3333\"}",DemandModels.Line.class);
+        assertThat(line.materialId()).isEmpty();assertThat(line.supplierName()).isEmpty();
+        assertThat(line.quantity()).isEqualByComparingTo("0.3333");
+    }
+    @Test void completeBusinessReplyIncludesUnknownFieldsForFutureFeatures()throws Exception {
+        try(var server=new Upstream()) {
+            var result=server.client().demandDetails(account(),"password",requested(false));
+            assertThat(result).allSatisfy(detail->assertThat(detail.rawResponseJson()).isEqualTo(server.rawBusinessResponse));
+            assertThat(server.rawBusinessResponse).contains("123456789.123456789","\"opaque\":null","\"unmapped\"");
+            assertThat(json.writeValueAsString(result)).doesNotContain("rawResponseJson","opaque");
+        }
+    }
     @Test void foreignStoresDatesSuppliersChildrenAndConflictingLinesAreRejected()throws Exception{
         for(String failure:List.of("store","date","supplier","child","conflict","number")){
             try(var server=new Upstream()){
@@ -75,7 +90,7 @@ class DemandDetailClientTests {
     class Upstream implements AutoCloseable{
         final HttpServer server;final List<String> paths=new ArrayList<>(),detailBodies=new ArrayList<>();
         final List<Map<String,String>> detailHeaders=new ArrayList<>();
-        String failure="";boolean single,fallback;BigDecimal numericQuantity;
+        String failure="",rawBusinessResponse="";boolean single,fallback;BigDecimal numericQuantity;
         Upstream()throws Exception{
             server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
             server.createContext("/",exchange->{
@@ -102,12 +117,16 @@ class DemandDetailClientTests {
                     else{
                         var first=new HashMap<String,Object>();first.put("id","L1");first.put("billId",failure.equals("child")?"999":"1001");first.put("billNo","PS1001");
                         first.put("materialNum","D1");first.put("materialName","鸡肉");first.put("unitName","箱");first.put("materialDeliveryQty",failure.equals("number")?"invalid":"2");
+                        first.put("materialId",27471);first.put("supplierName","明细供应商");
+                        first.put("unmapped",Map.of("futureField","保留原值"));
                         var duplicate=new HashMap<>(first);if(failure.equals("conflict"))duplicate.put("materialDeliveryQty","3");
                         var second=new HashMap<>(first);second.put("id","L2");second.put("billId","1002");second.put("billNo","PS1002");
                         data=Map.of("info",info,"list",List.of(first,duplicate,second),"mergeInfoList",List.of(Map.of("id","1001","originVoucherNo","PS1001"),Map.of("id","1002","originVoucherNo","PS1002")));
                     }
                 }
-                byte[] response=json.writeValueAsBytes(Map.of("code",200,"data",data));
+                String raw="{ \"code\":200,\"trace\":{\"opaque\":null,\"precision\":123456789.123456789},\"data\":"+json.writeValueAsString(data)+" }";
+                if(path.equals(ManyibaoClient.DEMAND_SINGLE)||path.equals(ManyibaoClient.DEMAND_MERGED))rawBusinessResponse=raw;
+                byte[] response=raw.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200,response.length);exchange.getResponseBody().write(response);exchange.close();
             });server.start();
         }

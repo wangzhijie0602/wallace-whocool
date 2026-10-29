@@ -37,7 +37,13 @@ public interface InventoryMapper {
     @Update("UPDATE inventory_documents SET detail_json=CAST(#{detail} AS jsonb),org_code=#{org},detail_fetched_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
     int detail(@Param("owner") long owner, @Param("account") long account, @Param("id") long id, @Param("org") String org, @Param("detail") String detail);
 
-    @Select(value = "INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,source_json) VALUES(#{id},#{owner},#{account},#{document},CAST(#{source} AS jsonb)) RETURNING " + LEDGER, affectData = true)
+    @Update("UPDATE inventory_documents SET raw_detail_json=CAST(#{raw} AS jsonb) WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
+    int saveRawDetail(@Param("owner") long owner,@Param("account") long account,@Param("id") long id,@Param("raw") String raw);
+
+    @Update("UPDATE inventory_documents SET raw_list_json=CAST(#{raw} AS jsonb) WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
+    int saveRawList(@Param("owner") long owner,@Param("account") long account,@Param("id") long id,@Param("raw") String raw);
+
+    @Select(value = "INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,source_json,raw_source_json) SELECT #{id},#{owner},#{account},#{document},CAST(#{source} AS jsonb),raw_detail_json FROM inventory_documents WHERE id=#{document} AND owner_id=#{owner} AND account_id=#{account} RETURNING " + LEDGER, affectData = true)
     InventoryLedger createLedger(@Param("id") String id, @Param("owner") long owner, @Param("account") long account,
             @Param("document") long document, @Param("source") String source);
     @Select("SELECT " + LEDGER + " FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")

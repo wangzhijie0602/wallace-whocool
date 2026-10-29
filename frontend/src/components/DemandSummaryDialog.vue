@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { demandApi } from '../api/demand'
-import { errorMessage } from '../api/errors'
+import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
 import type { DemandSummary } from '../types/demand'
 import { exportDemandExcel, exportDemandPdf } from '../utils/demand-export'
@@ -9,7 +7,6 @@ import { formatAmount, formatUnitPrice } from '../utils/demand-price'
 const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
-const reporting = ref(false), reported = ref(false), reportError = ref(''), reportMessage = ref('')
 const exporting = ref<'excel' | 'pdf' | null>(null), exportError = ref('')
 async function exportSummary(format: 'excel' | 'pdf') {
   if (!props.summary || exporting.value) return
@@ -20,29 +17,6 @@ async function exportSummary(format: 'excel' | 'pdf') {
   catch { exportError.value = '导出失败，请重试。' }
   finally { exporting.value = null }
 }
-let reportController = new AbortController(), reportGeneration = 0
-const unmatchedCount = computed(() => new Set(props.summary?.goods.filter(row => row.mapping.status === '配送编码未匹配' || row.mapping.status.startsWith('配送单位不一致：')).map(row => `${row.code}\u0000${row.unit}`)).size)
-function resetReport() {
-  reportController.abort(); reportGeneration++
-  reporting.value = false; reported.value = false; reportError.value = ''; reportMessage.value = ''
-}
-async function reportUnmatched() {
-  if (!props.accountId || !props.summary || reporting.value || reported.value || !unmatchedCount.value) return
-  reportController.abort(); reportController = new AbortController()
-  const generation = ++reportGeneration
-  const ids = props.summary.sources.map(source => source.info.id)
-  reporting.value = true; reportError.value = ''; reportMessage.value = ''
-  try {
-    const { data } = await demandApi.reportUnmatched(props.accountId, ids, reportController.signal)
-    if (generation !== reportGeneration) return
-    reported.value = true
-    reportMessage.value = `已上报 ${data.reportedCount} 项，${data.existingCount} 项已存在，无需重复上报。请由管理人员在货物资料的待完善页补充资料后新增对应单位的配送规格。`
-  } catch (cause) {
-    if (generation === reportGeneration) reportError.value = errorMessage(cause)
-  } finally { if (generation === reportGeneration) reporting.value = false }
-}
-watch(() => [props.open, props.accountId, props.summary], resetReport)
-onBeforeUnmount(resetReport)
 const matching = (values: string[]) => values.join(' ').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())
 const goods = computed(() => props.summary?.goods.filter(row => matching([row.code, row.name, row.mapping.materialCode, row.mapping.materialName])) || [])
 const lines = computed(() => props.summary?.sources.flatMap(source => source.lines.map(line => ({ source, line })))
@@ -61,11 +35,8 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
         <div class="summary-actions">
         <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportSummary('excel')">导出 Excel</ElButton>
         <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportSummary('pdf')">导出 PDF</ElButton>
-        <ElButton type="primary" plain :loading="reporting" :disabled="!accountId || !unmatchedCount || reported" @click="reportUnmatched">{{ reported ? '已上报待完善物品' : `上报待完善物品（${unmatchedCount}）` }}</ElButton>
         </div>
         <ElAlert v-if="exportError" :title="exportError" type="error" :closable="false" show-icon />
-        <ElAlert v-if="reportMessage" :title="reportMessage" type="success" :closable="false" show-icon />
-        <ElAlert v-if="reportError" :title="reportError" type="error" :closable="false" show-icon />
       </div>
       <div class="summary-toolbar">
         <div role="tablist" aria-label="货物汇总类型">
@@ -76,11 +47,11 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
       </div>
       <div class="summary-scroll">
         <table v-if="tab === 'goods'" class="summary-table" aria-label="货物汇总">
-          <thead><tr><th>配送编码</th><th class="textual">货物名称</th><th class="textual">规格</th><th class="numeric">配送数量</th><th>配送单位</th><th class="numeric">数量</th><th class="numeric">单价</th><th class="numeric">金额（元）</th></tr></thead>
-          <tbody><tr v-for="row in goods" :key="row.code + ':' + row.unit"><td>{{ row.code }}</td><td class="textual">{{ row.name }}</td><td class="textual">{{ row.specification || '—' }}</td><td class="numeric">{{ number(row.quantity) }}</td><td>{{ row.unit || '—' }}</td><td class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td><td class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td><td class="numeric">{{ row.amount == null ? '-' : formatAmount(row.amount) }}</td></tr></tbody>
+          <thead><tr><th>配送编码</th><th class="textual">货物名称</th><th class="textual">规格</th><th class="numeric">配送数量</th><th>配送单位</th><th class="numeric">数量</th><th class="numeric">单价</th></tr></thead>
+          <tbody><tr v-for="row in goods" :key="row.code + ':' + row.unit"><td>{{ row.code }}</td><td class="textual">{{ row.name }}</td><td class="textual">{{ row.specification || '—' }}</td><td class="numeric">{{ number(row.quantity) }}</td><td>{{ row.unit || '—' }}</td><td class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td><td class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td></tr></tbody>
         </table>
         <table v-else class="summary-table" aria-label="货物来源明细">
-          <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th>货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th><th class="numeric">原始配送单价（元）</th><th class="numeric">金额（元）</th></tr></thead>
+          <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th>货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th><th class="numeric">配送单价</th><th class="numeric">金额（元）</th></tr></thead>
           <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ source.info.billNo }}</small></td><td>{{ source.info.deliverDate }}</td><td>{{ line.code }}</td><td class="textual">{{ line.name }}</td><td class="numeric">{{ number(line.quantity) }}</td><td>{{ line.unit }}</td><td class="numeric">{{ line.price === null ? '-' : number(line.price) }}</td><td class="numeric">{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
         </table>
         <p v-if="(tab === 'goods' && !goods.length) || (tab === 'sources' && !lines.length)" class="summary-empty">暂无对应货物。</p>

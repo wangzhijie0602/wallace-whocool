@@ -80,6 +80,16 @@ class InventoryModuleTests {
             assertThat(upstream.logins.get()).isEqualTo(3);
         }
     }
+    @Test void inventoryListAndDetailKeepTheEntireReplyForCaching() throws Exception {
+        try(var upstream=new FakeUpstream()) {
+            var client=upstream.client();var account=account(11,"store-a","enc");
+            var page=client.page(account,"secret",1);var detail=client.detail(account,"secret","900");
+            assertThat(page.rawResponseJson()).contains("\"records\"","\"code\":200","sensitive-upstream-message");
+            assertThat(page.items().getFirst().rawResponseJson()).isEqualTo(page.rawResponseJson());
+            assertThat(detail.rawResponseJson()).contains("\"info\"","\"list\"","\"factQty\":\"12.5\"");
+            assertThat(json.writeValueAsString(page)).doesNotContain("rawResponseJson");
+        }
+    }
     @Test void transportRejectsWrongStoresBadBusinessResponsesAndRedirects() throws Exception {
         try (var upstream = new FakeUpstream()) {
             upstream.wrongStore=true;

@@ -65,6 +65,8 @@ public class ManyibaoClient {
     private final long intervalMillis;
     private final Map<Long, Session> sessions = new HashMap<>();
     private long nextRequestAt;
+    private String lastRawResponseJson;
+    private record Reply(JsonNode node,String rawJson) {}
 
     private record Session(long owner, String username, String ciphertext, String token, String storeId, Instant expires) {
         @Override public String toString() { return "ManyibaoSession[redacted]"; }
@@ -118,7 +120,7 @@ public class ManyibaoClient {
             if (!ids.add(summary.remoteId())) throw malformed();
             summaries.add(summary);
         }
-        return new PageView<>(summaries, total, page, 10);
+        return new PageView<>(summaries, total, page, 10,lastRawResponseJson);
     }
 
     public synchronized InventoryModels.Snapshot detail(ManyibaoAccount account, String password, String remoteId) {
@@ -139,7 +141,7 @@ public class ManyibaoClient {
                     text(row, "materialName", 256, true), unit, number(row.get("factQty")),
                     number(row.get("theryQty")), number(row.get("adjustedQty")), number(row.get("accQty"))));
         }
-        return new InventoryModels.Snapshot(summary, materials);
+        return new InventoryModels.Snapshot(summary, materials,lastRawResponseJson);
     }
 
     public synchronized PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page) {
@@ -167,7 +169,7 @@ public class ManyibaoClient {
                         text(row, "billType", 128, false)));
             } catch (RuntimeException error) { throw malformedDemand(); }
         }
-        return new PageView<>(items, total, page, 30);
+        return new PageView<>(items, total, page, 30,lastRawResponseJson);
     }
 
     public synchronized List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
@@ -229,14 +231,15 @@ public class ManyibaoClient {
                 JsonNode quantity=row.get("materialDeliveryQty");
                 if (single && (quantity==null || quantity.isNull())) quantity=row.get("materialQty");
                 var line=new DemandModels.Line(lineId,text(row,"materialNum",128,true),text(row,"materialName",256,true),
-                    text(row,"materialModel",512,false),text(row,"unitName",128,false),number(quantity),number(row.get("requireQty")),number(row.get("price")),number(row.get("totalAmount")));
+                    text(row,"materialModel",512,false),text(row,"unitName",128,false),number(quantity),number(row.get("requireQty")),number(row.get("price")),number(row.get("totalAmount")),
+                    text(row,"materialId",128,false),text(row,"supplierName",256,false));
                 var perChild=lines.computeIfAbsent(childId,ignored->new LinkedHashMap<>());
                 var old=perChild.putIfAbsent(lineId,line);
                 if (old!=null && !old.equals(line)) throw malformedDemand();
             }
             if (!lines.containsKey(requested.id())) throw malformedDemand();
             List<DemandModels.Detail> result=new ArrayList<>();
-            for (var entry:lines.entrySet()) result.add(new DemandModels.Detail(children.get(entry.getKey()),List.copyOf(entry.getValue().values())));
+            for (var entry:lines.entrySet()) result.add(new DemandModels.Detail(children.get(entry.getKey()),List.copyOf(entry.getValue().values()),lastRawResponseJson));
             return List.copyOf(result);
         } catch (RuntimeException error) { throw malformedDemand(); }
     }
@@ -265,7 +268,11 @@ public class ManyibaoClient {
     }
 
     private JsonNode authenticated(ManyibaoAccount account, Session session, String path, Object body) {
-        try { return request(path, body, session.token()); }
+        try {
+            var reply=requestReply(path,body,session.token());
+            lastRawResponseJson=reply.rawJson();
+            return reply.node();
+        }
         catch (ApiException error) {
             if (!error.code().equals("MANYIBAO_RATE_LIMITED") && !error.code().equals("MANYIBAO_NETWORK_ERROR")) sessions.remove(account.id());
             throw error;
@@ -276,7 +283,8 @@ public class ManyibaoClient {
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541d41) XWEB/25560";
     private static final String REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/376/page-frame.html";
 
-    private JsonNode request(String path, Object body, String token) {
+    private JsonNode request(String path,Object body,String token) {return requestReply(path,body,token).node();}
+    private Reply requestReply(String path, Object body, String token) {
         if (!ALLOWED.contains(path)) throw new IllegalArgumentException("Unsupported Manyibao endpoint");
         try {
             long wait = nextRequestAt - System.currentTimeMillis();
@@ -308,7 +316,7 @@ public class ManyibaoClient {
             JsonNode decoded = json.readTree(bytes);
             if (!decoded.isObject()) throw malformed();
             if (!"200".equals(decoded.path("code").asString(""))) throw rejected(path);
-            return decoded;
+            return new Reply(decoded,new String(bytes,StandardCharsets.UTF_8));
         } catch (ApiException error) { throw error; }
         catch (InterruptedException error) {
             Thread.currentThread().interrupt();
@@ -388,7 +396,7 @@ public class ManyibaoClient {
         LocalDate day;
         try { day = LocalDate.parse(date.substring(0, 10)); } catch (RuntimeException error) { throw malformed(); }
         return new InventoryModels.Summary(node.path("id").asString(), storeId, text(node, "storeName", 256, true),
-                text(node, "orgCode", 128, detail), day, text(node, "billNo", 128, true), text(node, "auditStatus", 128, false));
+                text(node, "orgCode", 128, detail), day, text(node, "billNo", 128, true), text(node, "auditStatus", 128, false),lastRawResponseJson);
     }
 
     private boolean identifier(JsonNode node) { return node != null && node.asString("").matches("[0-9]{1,32}"); }

@@ -321,6 +321,13 @@ select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px s
 .demand-table th { background: #fafbf9; color: #687d70; font-size: 13px; font-weight: 500; }
 .demand-table td { font-size: 14px; }
 .demand-table th:first-child { width: 48px; }
+.demand-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6), :nth-child(7)) { text-align: center; }
+.demand-table :is(th, td):last-child { text-align: right; padding-right: 24px; }
+.demand-table th { white-space: nowrap; }
+.demand-table :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(6), :nth-child(8)) { white-space: nowrap; }
+.demand-table details { position: relative; display: inline-block; text-align: left; }
+.demand-table details[open] ul { min-width: 180px; }
+.demand-selection > .el-button { margin-left: 0; }
 input[type='checkbox'] { width: 17px; height: 17px; accent-color: #2f7357; cursor: pointer; }
 .demand-selected { background: #edf6ef; }
 .demand-order { font-weight: 600; overflow-wrap: anywhere; max-width: 260px; }

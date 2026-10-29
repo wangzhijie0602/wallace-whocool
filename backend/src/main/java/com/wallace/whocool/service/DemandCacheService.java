@@ -45,6 +45,7 @@ public class DemandCacheService {
                     var saved=documents.upsert(owner,accountId,item.info());
                     if (saved==null) throw DemandService.mismatch();
                     documents.cache(owner,accountId,item.info().id(),json.writeValueAsString(item));
+                    documents.saveRawDetail(owner,accountId,item.info().id(),item.rawResponseJson());
                 }
             });
             var saved=documents.document(owner,accountId,id);

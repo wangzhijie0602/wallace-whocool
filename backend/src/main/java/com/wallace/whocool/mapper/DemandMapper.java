@@ -26,6 +26,10 @@ public interface DemandMapper {
     DemandDocument upsert(@Param("owner") long owner,@Param("account") long account,@Param("item") DemandModels.Delivery item);
     @Update("UPDATE demand_documents SET detail_json=CAST(#{detail} AS jsonb),detail_fetched_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND detail_json IS NULL")
     int cache(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("detail") String detail);
+    @Update("UPDATE demand_documents SET raw_detail_json=CAST(#{raw} AS jsonb) WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL")
+    int saveRawDetail(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("raw") String raw);
+    @Update("UPDATE demand_documents SET raw_list_json=CAST(#{raw} AS jsonb) WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id}")
+    int saveRawList(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("raw") String raw);
     @Select("SELECT delivery_code,material_code,material_name,standard_unit,delivery_unit,conversion_factor,conversion_unit FROM catalog_delivery_conversions")
     List<DemandModels.Conversion> conversions();
 }

@@ -29,7 +29,10 @@ public class DemandService {
         unchanged(account,accounts.find(owner,accountId));
         return transactions.execute(status -> {
             unchanged(account,accounts.lock(owner,accountId));
-            for (var item:result.items()) if (documents.upsert(owner,accountId,item)==null) throw mismatch();
+            for (var item:result.items()) {
+                if (documents.upsert(owner,accountId,item)==null) throw mismatch();
+                if(result.rawResponseJson()!=null)documents.saveRawList(owner,accountId,item.id(),result.rawResponseJson());
+            }
             return result;
         });
     }

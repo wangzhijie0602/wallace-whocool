@@ -282,7 +282,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
       </section>
       <ElDialog v-model="dialog" :title="isPending ? `补充${editor?.label || ''}资料` : `${active?.editable ? (selected ? '编辑' : '新增') : '查看'}${active?.label || ''}`" width="640px" class="catalog-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
         <template v-if="editor?.editable">
-          <ElAlert v-if="isPending && selected?.source_label" :title="selected.source_label" description="以下为盘点原始数据生成的候选资料，请核对名称和标准单位后确认。" type="info" :closable="false" show-icon class="page-alert" />
+          <ElAlert v-if="isPending && selected?.source_label" :title="selected.source_label" :description="selected.source_type === 'demand_supplier' ? '以下为要货明细生成的供应商候选资料，请核对物料和供应商名称，补充联系电话及保存条件后保存。' : '以下为盘点原始数据生成的候选资料，请核对名称和标准单位后确认。'" type="info" :closable="false" show-icon class="page-alert" />
           <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="page-alert" />
           <ElForm label-position="top" @submit.prevent="save">
             <ElFormItem v-for="field in lockedFields" :key="field.name" :label="field.label" :required="field.required" :for="`catalog-${field.name}`">

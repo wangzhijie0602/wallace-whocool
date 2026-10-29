@@ -56,6 +56,7 @@ public class InventoryService {
             for (var item : result.items()) {
                 var document = data.upsert(owner, accountId, item);
                 if (document == null) throw mismatch();
+                if(result.rawResponseJson()!=null)data.saveRawList(owner,accountId,document.id(),result.rawResponseJson());
                 saved.add(document);
             }
             return new PageView<>(views(owner, accountId, saved), result.total(), result.page(), result.size());
@@ -71,6 +72,7 @@ public class InventoryService {
             return recent.stream().map(item -> {
                 var saved = data.upsert(owner, accountId, item);
                 if (saved == null) throw mismatch();
+                if(item.rawResponseJson()!=null)data.saveRawList(owner,accountId,saved.id(),item.rawResponseJson());
                 return view(saved);
             }).toList();
         });
@@ -94,6 +96,7 @@ public class InventoryService {
             unchanged(account);
             matches(document(owner, accountId, documentId), result);
             if (data.detail(owner, accountId, documentId, result.info().orgCode(), json.writeValueAsString(result)) != 1) throw missing();
+            data.saveRawDetail(owner,accountId,documentId,result.rawResponseJson());
             materialSync.synchronize(result);
         });
         return result;

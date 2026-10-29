@@ -18,12 +18,12 @@ function reports(summary: DemandSummary, excel: boolean): Report[] {
   const numeric = excel ? excelQuantity : quantity
   const amount = (value: string | null) => value === null ? '-' : numeric(formatAmount(value))
   return [
-    { title: '货物汇总', headers: ['配送编码', '货物名称', '规格', '配送数量', '配送单位', '数量', '单价', '金额（元）'],
-      widths: [15, 33, 48, 16, 15, 29, 26, 20], align: ['center', 'left', 'left', 'right', 'center', 'right', 'right', 'right'],
+    { title: '货物汇总', headers: ['配送编码', '货物名称', '规格', '配送数量', '配送单位', '数量', '单价'],
+      widths: [15, 33, 48, 16, 15, 29, 26], align: ['center', 'left', 'left', 'right', 'center', 'right', 'right'],
       rows: summary.goods.map(row => [row.code, row.name, row.specification || '—', numeric(row.quantity), row.unit || '—',
         (row.mapping.quantity === null ? '-' : `${quantity(row.mapping.quantity)} ${row.mapping.standardUnit}`)
-          + (row.mapping.correction ? `\n${correction(row.mapping.correction)}` : ''), row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}`, amount(row.amount ?? null)]) },
-    { title: '明细', headers: ['货单 / 配送单', '配送日期', '货物编码', '货物名称', '配送数量', '单位', '原始配送单价（元）', '金额（元）'],
+          + (row.mapping.correction ? `\n${correction(row.mapping.correction)}` : ''), row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}`]) },
+    { title: '明细', headers: ['货单 / 配送单', '配送日期', '货物编码', '货物名称', '配送数量', '单位', '配送单价', '金额（元）'],
       widths: [35, 18, 16, 48, 16, 12, 26, 20], align: ['left', 'center', 'center', 'left', 'right', 'center', 'right', 'right'],
       rows: summary.sources.flatMap(({ info, lines }) => lines.map(line => [
         info.upBillNo && info.upBillNo !== info.billNo ? `${info.upBillNo}\n${info.billNo}` : info.billNo,
@@ -47,7 +47,7 @@ export async function exportDemandExcel(summary: DemandSummary) {
     const sheet = workbook.addWorksheet(report.title, { views: [{ state: 'frozen', ySplit: 1 }] })
     sheet.columns = report.headers.map((header, index) => ({ header, width: report.widths[index] }))
     sheet.addRows(report.rows)
-    sheet.autoFilter = `A1:H${Math.max(1, sheet.rowCount)}`
+    sheet.autoFilter = `A1:${String.fromCharCode(64 + report.headers.length)}${Math.max(1, sheet.rowCount)}`
     if (report.title === '货物汇总') summary.goods.forEach((row, index) => {
       if (row.priceVaries) sheet.getCell(index + 2, 7).note = '加权均价：按汇总金额与配送数量计算。'
     })

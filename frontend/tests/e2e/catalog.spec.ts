@@ -413,6 +413,32 @@ test('盘点物料候选保留来源并由管理员确认', async ({ page }) => 
   expect(completed).toBe(true)
 })
 
+test('要货供应商候选保留物料ID和来源，补充后提交正式资料', async ({ page }) => {
+  await setup(page)
+  let completed=false
+  const initial={manyibao_material_id:'27471',material_name:'小番茄沙司',supplier_name:'河北配送',contact_phone:null,storage_condition:null}
+  await page.route('**/api/admin/catalog/pending**',async route=>{
+    if(route.request().method()==='POST') {
+      expect(route.request().postDataJSON()).toEqual({version:'701',values:{...initial,contact_phone:'13800138000',storage_condition:'常温'}})
+      completed=true;return route.fulfill({status:204,body:''})
+    }
+    return route.fulfill({json:{items:completed?[]:[{id:'71',version:'701',target_table:'catalog_supplier_materials',target_label:'供应商',record_code:'27471',record_name:'小番茄沙司',missing_labels:'联系电话、保存条件',source_type:'demand_supplier',source_label:'要货：献县店 · 2026-10-27 · PS1001',data_json:JSON.stringify(initial)}],total:completed?0:1,page:1,size:20}})
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button',{name:'待完善',exact:true}).click()
+  await page.getByRole('button',{name:'补充资料',exact:true}).click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog.getByText('要货：献县店 · 2026-10-27 · PS1001',{exact:true})).toBeVisible()
+  await expect(dialog.getByRole('textbox',{name:'物料ID',exact:true})).toHaveValue('27471')
+  await expect(dialog.getByRole('textbox',{name:'物料ID',exact:true})).toBeDisabled()
+  await expect(dialog.getByText('以下为要货明细生成的供应商候选资料，请核对物料和供应商名称，补充联系电话及保存条件后保存。',{exact:true})).toBeVisible()
+  await dialog.getByRole('textbox',{name:'联系电话',exact:true}).fill('13800138000')
+  await dialog.getByRole('combobox',{name:'保存条件',exact:true}).press('Enter')
+  await page.getByRole('option',{name:'常温',exact:true}).click()
+  await dialog.getByRole('button',{name:'补齐并转入正式资料',exact:true}).click()
+  await expect(dialog).not.toBeVisible();expect(completed).toBe(true)
+})
+
 test('待完善资料使用对应类型表单，补齐后转入正式表', async ({ page }) => {
   await setup(page)
   const initial = { delivery_code: 'D-PENDING', delivery_name: '待完善腿肉', specification: '150片/箱', delivery_unit: '箱', material_code: null, conversion_factor: null, conversion_unit: null }

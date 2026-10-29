@@ -37,7 +37,9 @@ public class CatalogPendingService {
                 row.put("missing_labels",missingLabels.isEmpty()?"待管理员确认":missingLabels);
                 if(rs.getString("source_json")!=null) {
                     var source=json.readTree(rs.getString("source_json"));
-                    row.put("source_label","盘点："+source.path("storeName").asString("")+" · "+source.path("date").asString("")+" · "+source.path("billNo").asString(""));
+                    String type=source.path("type").asString("");
+                    row.put("source_type",type);
+                    row.put("source_label",(type.equals("demand_supplier")?"要货：":"盘点：")+source.path("storeName").asString("")+" · "+source.path("date").asString("")+" · "+source.path("billNo").asString(""));
                 }
                 row.put("data_json",json.writeValueAsString(data));row.put("keys_json",json.writeValueAsString(key));
                 row.put("created_at",rs.getObject("created_at",java.time.OffsetDateTime.class).toString());

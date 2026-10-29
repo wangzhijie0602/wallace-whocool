@@ -16,8 +16,13 @@ public class DemandSummaryService {
     private final DemandMapper documents;
     private final DemandCacheService cache;
     private final DemandSummaryCalculator calculator;
-    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator) {
+    private final DemandSupplierService suppliers;
+    private final DemandDeliveryPendingService pending;
+    private final org.springframework.transaction.support.TransactionTemplate transactions;
+    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions) {
         this.accounts=accounts;this.documents=documents;this.cache=cache;this.calculator=calculator;
+        this.suppliers=suppliers;
+        this.pending=pending;this.transactions=transactions;
     }
     public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
         var before=accounts.find(owner,account);
@@ -33,6 +38,12 @@ public class DemandSummaryService {
             sources.add(new DemandModels.Source(initial.info(),detail.fetchedAt(),initial.detailJson()!=null,detail.detail().lines()));
         }
         DemandService.unchanged(before,accounts.find(owner,account));
-        return calculator.summarize(sources,documents.conversions());
+        var result=calculator.summarize(sources,documents.conversions());
+        transactions.executeWithoutResult(status -> {
+            DemandService.unchanged(before,accounts.lock(owner,account));
+            suppliers.stage(before,sources);
+            pending.stage(result);
+        });
+        return result;
     }
 }
