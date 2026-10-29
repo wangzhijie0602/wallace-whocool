@@ -764,6 +764,53 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void inventoryDeletesOnlyOwnedCurrentLedgerAndPreservesSourceAndOtherLedgers() throws Exception {
+        long owner=createAccount("ledger-delete@example.com",userRoleId);
+        createAccount("ledger-delete-other@example.com",userRoleId);
+        var account=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret"),"");
+        var other=businessAccounts.create(owner,"store-b",businessCipher.encrypt(owner,"store-b","secret-b"),"");
+        configureInventoryGateway();
+        try(Browser browser=new Browser();Browser outsider=new Browser();Browser guest=new Browser()) {
+            browser.login("ledger-delete@example.com");outsider.login("ledger-delete-other@example.com");
+            String root="/manyibao-accounts/"+account.id()+"/inventory";
+            long document=browser.request("POST",root+"/sync",null,true).body().get(0).path("id").asLong();
+            assertThat(browser.request("POST",root+"/"+document+"/fetch",null,true).status()).isEqualTo(200);
+            var first=browser.request("POST",root+"/"+document+"/ledgers",null,true);
+            var keep=browser.request("POST",root+"/"+document+"/ledgers",null,true);
+            assertThat(first.status()).isEqualTo(201);assertThat(keep.status()).isEqualTo(201);
+            String id=first.body().path("id").asString(),keepId=keep.body().path("id").asString(),path=root+"/ledgers/"+id;
+            String raw=jdbc.queryForObject("SELECT raw_detail_json::text FROM inventory_documents WHERE id=?",String.class,document);
+            var saved=browser.request("PUT",path,Map.of("version",0,"inputs",Map.of("0",Map.of("O","7"))),true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(guest.request("DELETE",path+"?version=1",null,true).status()).isEqualTo(401);
+            assertThat(browser.request("DELETE",path+"?version=1",null,false).status()).isEqualTo(403);
+            assertThat(outsider.request("DELETE",path+"?version=1",null,true).status()).isEqualTo(404);
+            assertThat(browser.request("DELETE","/manyibao-accounts/"+other.id()+"/inventory/ledgers/"+id+"?version=1",null,true).status()).isEqualTo(404);
+            assertThat(browser.request("DELETE",path+"?version=-1",null,true).status()).isEqualTo(400);
+            assertThat(browser.request("DELETE",path,null,true).status()).isEqualTo(400);
+            assertThat(browser.request("DELETE",path+"?version=0",null,true).status()).isEqualTo(409);
+            assertThat(browser.request("GET",path,null,false).body().path("rows").get(0).path("inputs").path("O").asString()).isEqualTo("7");
+            assertThat(browser.request("DELETE",path+"?version=1",null,true).status()).isEqualTo(204);
+            assertThat(browser.request("GET",path,null,false).status()).isEqualTo(404);
+            assertThat(browser.request("DELETE",path+"?version=1",null,true).status()).isEqualTo(404);
+            assertThat(browser.request("PUT",path,Map.of("version",1,"inputs",Map.of()),true).status()).isEqualTo(404);
+            assertThat(browser.request("PATCH",path+"/name",Map.of("version",1,"name","已删除台账"),true).status()).isEqualTo(404);
+            assertThat(browser.request("GET",root+"/ledgers/"+keepId,null,false).body()).isEqualTo(keep.body());
+            var remaining=browser.request("GET",root+"/ledgers",null,false).body();
+            assertThat(remaining.path("total").asLong()).isEqualTo(1);
+            assertThat(remaining.path("items").get(0).path("id").asString()).isEqualTo(keepId);
+            assertThat(browser.request("GET",root,null,false).body().path("items").get(0).path("ledgers").size()).isEqualTo(1);
+            assertThat(browser.request("DELETE",root+"/ledgers/"+keepId+"?version=0",null,true).status()).isEqualTo(204);
+            assertThat(browser.request("GET",root+"/ledgers",null,false).body().path("total").asLong()).isZero();
+            var original=browser.request("GET",root,null,false).body().path("items").get(0);
+            assertThat(original.path("hasDetails").asBoolean()).isTrue();assertThat(original.path("ledgers").size()).isZero();
+            assertThat(jdbc.queryForObject("SELECT raw_detail_json::text FROM inventory_documents WHERE id=?",String.class,document)).isEqualTo(raw);
+            assertThat(browser.request("POST",root+"/"+document+"/ledgers",null,true).status()).isEqualTo(201);
+            verify(inventoryGateway,times(1)).detail(any(),anyString(),eq("900"));
+        }
+    }
+
+    @Test
     void catalogAllowsOnlyBuiltinAdminEvenWhenOtherUsersHaveManagementPermissions() throws Exception {
         createAccount("catalog-manager@example.com",adminRoleId);
         createAccount("catalog-member@example.com",userRoleId);

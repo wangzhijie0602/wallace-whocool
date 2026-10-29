@@ -90,7 +90,7 @@ function book(
 }
 async function setup(
   page: Page,
-  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; exportRows?: number; referencePrice?: string } = {},
+  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string } = {},
 ) {
   const documents = new Map(
     accounts.map((account) => [
@@ -112,6 +112,8 @@ async function setup(
   )
   const fetches: { account: number; page: number }[] = [],
     listings: { account: number; page: number; size: number }[] = []
+  const deletions: { account: number; id: string; version: number }[] = []
+  let deleteFailed = false
   if (options.referencePrice) for (const values of books.values()) for (const value of values) for (const row of value.rows) row.referencePrice = options.referencePrice
   if (options.exportRows) {
     books.get(11)![0]!.rows = Array.from({ length: options.exportRows }, (_, index) => {
@@ -199,6 +201,18 @@ async function setup(
     if (saved) {
       const value = books.get(account)!.find((item) => item.id === saved[1])
       if (!value) return route.fulfill({ status: 404 })
+      if (method === 'DELETE') {
+        expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+        const version = Number(url.searchParams.get('version'))
+        deletions.push({ account, id: value.id, version })
+        if (options.failFirstDelete && !deleteFailed) {
+          deleteFailed = true
+          return route.fulfill({ status: 500, json: { message: '台账删除失败，请重试' } })
+        }
+        if (version !== value.version) return route.fulfill({ status: 409, json: { message: '台账已在其他页面更新，请刷新列表后再删除' } })
+        books.get(account)!.splice(books.get(account)!.indexOf(value), 1)
+        return route.fulfill({ status: 204, body: '' })
+      }
       if (saved[2]) {
         expect(method).toBe('PATCH')
         expect(route.request().headers()['x-csrf-token']).toBe('csrf')
@@ -241,8 +255,85 @@ async function setup(
     }
     return route.fulfill({ status: 404 })
   })
-  return { fetches, listings, books, release: () => release() }
+  return { fetches, listings, books, deletions, release: () => release() }
 }
+
+test('台账删除支持取消和确认，并更新关联台账数量', async ({ page }) => {
+  const fixture = await setup(page)
+  await page.goto('/inventory')
+  const remove = page.getByRole('button', { name: '删除台账 A台账 01', exact: true })
+  await remove.click()
+  const confirmation = page.getByRole('dialog', { name: '删除台账', exact: true })
+  await expect(confirmation).toContainText('A台账 01')
+  await expect(confirmation).toContainText('删除后无法恢复')
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
+  expect(fixture.deletions).toHaveLength(0)
+  await expect(remove).toBeEnabled()
+  await remove.click()
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click()
+  const table = page.getByRole('table', { name: '我的台账列表' })
+  await expect(table.getByText('A台账 01', { exact: true })).toHaveCount(0)
+  await expect(table.getByText('A台账 11', { exact: true })).toBeVisible()
+  expect(fixture.deletions).toHaveLength(1)
+  expect(fixture.books.get(11)).toHaveLength(11)
+  await page.getByRole('tab', { name: '盘点', exact: true }).click()
+  const first = page.getByRole('table', { name: '盘点列表' }).getByRole('row').nth(1)
+  await expect(first.getByRole('button', { name: '查看 1 份关联台账名称' })).toBeVisible()
+})
+
+test('删除末页最后一条自动回到上一页，删除最后一份台账显示空列表', async ({ page }) => {
+  const fixture = await setup(page)
+  await page.goto('/inventory')
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  for (const name of ['A台账 11', 'A台账 12']) {
+    await page.getByRole('button', { name: '删除台账 ' + name, exact: true }).click()
+    await page.getByRole('dialog', { name: '删除台账', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
+    await expect(page.getByRole('button', { name: '删除台账 ' + name, exact: true })).toHaveCount(0)
+  }
+  await expect(page.getByRole('table', { name: '我的台账列表' }).getByText('A台账 01', { exact: true })).toBeVisible()
+  expect(fixture.listings.at(-1)?.page).toBe(1)
+  await page.getByRole('combobox', { name: '当前门店' }).selectOption('22')
+  await page.getByRole('button', { name: '删除台账 B台账 01', exact: true }).click()
+  await page.getByRole('dialog', { name: '删除台账', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByText('这个门店还没有台账', { exact: true })).toBeVisible()
+  expect(fixture.books.get(11)).toHaveLength(10)
+  expect(fixture.books.get(22)).toHaveLength(0)
+})
+
+test('删除失败和版本冲突保留台账，刷新版本后可重新确认删除', async ({ page }) => {
+  const fixture = await setup(page, { failFirstDelete: true })
+  await page.goto('/inventory')
+  const remove = page.getByRole('button', { name: '删除台账 A台账 01', exact: true })
+  const confirm = async () => {
+    await remove.click()
+    await page.getByRole('dialog', { name: '删除台账', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
+  }
+  await confirm()
+  await expect(page.getByText('台账删除失败，请重试', { exact: true })).toBeVisible()
+  await expect(remove).toBeEnabled()
+  fixture.books.get(11)![0]!.version++
+  await confirm()
+  await expect(page.getByText('台账已在其他页面更新，请刷新列表后再删除', { exact: true })).toBeVisible()
+  await expect(remove).toBeEnabled()
+  await confirm()
+  await expect(remove).toHaveCount(0)
+  expect(fixture.deletions.map(item => item.version)).toEqual([0, 0, 1])
+})
+
+test('删除台账通知其他标签页更新关联数量，不额外请求满意堡', async ({ page }) => {
+  const fixture = await setup(page)
+  await page.goto('/inventory')
+  const other = await page.context().newPage()
+  try {
+    await other.goto('/inventory?accountId=11&view=fetch')
+    const first = other.getByRole('table', { name: '盘点列表' }).getByRole('row').nth(1)
+    await expect(first.getByRole('button', { name: '查看 2 份关联台账名称' })).toBeVisible()
+    await page.getByRole('button', { name: '删除台账 A台账 01', exact: true }).click()
+    await page.getByRole('dialog', { name: '删除台账', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
+    await expect(first.getByRole('button', { name: '查看 1 份关联台账名称' })).toBeVisible()
+    expect(fixture.fetches).toHaveLength(1)
+  } finally { await other.close() }
+})
 
 test('台账缺价自动使用物料参考价，保存不固定默认价，手填价优先', async ({ page }) => {
   const state = await setup(page, { referencePrice: '2.5' })

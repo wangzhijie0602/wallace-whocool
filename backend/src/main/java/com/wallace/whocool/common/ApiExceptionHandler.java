@@ -7,6 +7,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -32,7 +33,7 @@ public class ApiExceptionHandler {
     }
 
     @ExceptionHandler({BindException.class, HandlerMethodValidationException.class,
-            HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+            HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, MissingServletRequestParameterException.class})
     ResponseEntity<ApiError> invalidRequest() {
         // 请求体可能包含密码，因此错误响应不回显校验失败的字段值。
         return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "请求格式或字段不符合要求"));

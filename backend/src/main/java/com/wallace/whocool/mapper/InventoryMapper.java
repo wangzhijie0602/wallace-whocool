@@ -49,6 +49,8 @@ public interface InventoryMapper {
     List<InventoryModels.LedgerSummary> ledgers(@Param("owner") long owner, @Param("account") long account, @Param("size") int size, @Param("offset") long offset);
     @Select("SELECT count(*) FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account}")
     long countLedgers(@Param("owner") long owner, @Param("account") long account);
+    @Delete("DELETE FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version}")
+    int deleteLedger(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("version") long version);
     @Select(value = "UPDATE inventory_ledgers SET name=#{name},version=version+1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version} RETURNING id,account_id,document_id,version,created_at,updated_at," + LEDGER_METADATA, affectData = true)
     InventoryModels.LedgerSummary renameLedger(@Param("owner") long owner, @Param("account") long account, @Param("id") String id,
             @Param("version") long version, @Param("name") String name);

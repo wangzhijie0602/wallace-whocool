@@ -5,6 +5,8 @@ import {
   ElAlert,
   ElButton,
   ElDrawer,
+  ElMessage,
+  ElMessageBox,
   ElPagination,
   ElTooltip,
 } from 'element-plus'
@@ -38,12 +40,14 @@ const documents = ref<InventoryDocument[]>([]),
 const histories = ref<LedgerSummary[]>([]),
   historyTotal = ref(0),
   historyPage = ref(1)
+const deletingId = ref('')
 const editorVisible = ref(false),
   editor = ref<InstanceType<typeof InventoryEditor> | null>(null)
 const editorDocument = ref<InventoryDocument>(),
   autoCreate = ref(false)
 let generation = 0,
   accountSearch = 0
+let disposed = false
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel(inventoryChannel) : null
 let controller = new AbortController()
 const options = computed(() =>
@@ -191,6 +195,12 @@ async function loadPanel() {
         controller.signal,
       )
       if (!current(token, id, selectedPanel)) return
+      const lastPage = Math.max(1, Math.ceil(data.total / 10))
+      if (historyPage.value > lastPage) {
+        historyPage.value = lastPage
+        await loadPanel()
+        return
+      }
       histories.value = data.items
       historyTotal.value = data.total
     }
@@ -222,6 +232,37 @@ function renamed(value: LedgerSummary) {
   updateLedgerName(value)
   notifyLedgerChanged(value)
 }
+async function ledgerDeleted(value: Pick<LedgerSummary, 'id' | 'accountId'>) {
+  if (disposed || account.value?.id !== value.accountId) return
+  for (const document of documents.value) document.ledgers = document.ledgers.filter(item => item.id !== value.id)
+  if (panel.value === 'ledgers') {
+    historyTotal.value = Math.max(0, historyTotal.value - 1)
+    historyPage.value = Math.min(historyPage.value, Math.max(1, Math.ceil(historyTotal.value / 10)))
+    await loadPanel()
+  }
+}
+async function deleteLedger(item: LedgerSummary) {
+  if (deletingId.value || loading.value) return
+  const selected = { ...item }, token = generation
+  deletingId.value = selected.id
+  try {
+    try {
+      await ElMessageBox.confirm(`确定删除台账“${selected.name}”吗？删除后无法恢复。`, '删除台账', {
+        confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning', closeOnClickModal: false,
+      })
+    } catch { return }
+    if (!current(token, selected.accountId, 'ledgers')) return
+    try {
+      await inventoryApi.deleteLedger(selected.accountId, selected.id, selected.version)
+      if (!disposed) channel?.postMessage({ type: 'deleted', id: selected.id, accountId: selected.accountId, documentId: selected.documentId })
+      await ledgerDeleted(selected)
+      if (!disposed) ElMessage.success('台账已删除')
+    } catch (cause) {
+      if (!disposed) ElMessage.error(errorMessage(cause))
+      if (!disposed && account.value?.id === selected.accountId && panel.value === 'ledgers') await loadPanel()
+    }
+  } finally { deletingId.value = '' }
+}
 async function editorChanged(value: InventoryLedger) {
   if (account.value?.id !== value.accountId) return
   const document = documents.value.find((item) => item.id === value.documentId)
@@ -238,7 +279,9 @@ async function closeEditor() {
 }
 onMounted(async () => {
   if (channel) channel.onmessage = ({ data }) => {
-    if (data && typeof data.id === 'string' && typeof data.name === 'string' && typeof data.version === 'number')
+    if (data?.type === 'deleted' && typeof data.id === 'string' && typeof data.accountId === 'number')
+      void ledgerDeleted(data)
+    else if (data && typeof data.id === 'string' && typeof data.name === 'string' && typeof data.version === 'number')
       updateLedgerName(data)
   }
   await loadAccounts()
@@ -248,6 +291,7 @@ onMounted(async () => {
   if (id) await selectAccount(id)
 })
 onBeforeUnmount(() => {
+  disposed = true
   generation++
   accountSearch++
   controller.abort()
@@ -354,7 +398,7 @@ onBeforeUnmount(() => {
           </thead>
           <tbody>
             <tr v-for="item in histories" :key="item.id">
-              <td class="inventory-ledger-name"><InventoryLedgerName :ledger="item" @renamed="renamed" /></td>
+              <td class="inventory-ledger-name"><InventoryLedgerName :ledger="item" :disabled="!!deletingId" @renamed="renamed" /></td>
               <td>{{ item.inventoryDate }}</td>
               <td>{{ new Date(item.updatedAt).toLocaleString('zh-CN') }}</td>
               <td>
@@ -362,6 +406,7 @@ onBeforeUnmount(() => {
                   <RouterLink class="inventory-open-ledger" :to="ledgerLocation(item)" target="_blank" rel="noopener noreferrer"
                     >打开台账</RouterLink
                   >
+                  <ElButton text type="danger" :aria-label="'删除台账 ' + item.name" :loading="deletingId === item.id" :disabled="!!deletingId" @click="deleteLedger(item)">删除</ElButton>
                 </div>
               </td>
             </tr>

@@ -18,6 +18,7 @@
     "src/types/**/*.ts",
     "src/utils/inventory-calculator.ts",
     "src/utils/demand.ts",
-    "src/utils/demand-price.ts"
+    "src/utils/demand-price.ts",
+    "src/utils/scrap.ts"
   ]
 }

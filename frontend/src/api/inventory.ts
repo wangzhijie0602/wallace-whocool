@@ -57,6 +57,8 @@ export const inventoryApi = {
     ),
   rename: (account: number, id: string, version: number, name: string) =>
     http.patch<LedgerSummary>(`${root(account)}/ledgers/${id}/name`, { version, name }),
+  deleteLedger: (account: number, id: string, version: number) =>
+    http.delete<void>(`${root(account)}/ledgers/${id}`, { params: { version } }),
   save: (
     account: number,
     id: string,

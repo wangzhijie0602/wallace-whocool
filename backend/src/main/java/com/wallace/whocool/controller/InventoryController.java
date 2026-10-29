@@ -61,4 +61,10 @@ public class InventoryController {
             @PathVariable @Pattern(regexp="[a-f0-9-]{36}") String id, @Valid @RequestBody SaveInventoryLedgerRequest body) {
         return inventory.save(user.id(), accountId, id, body);
     }
+    @DeleteMapping("/ledgers/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
+            @PathVariable @Pattern(regexp="[a-f0-9-]{36}") String id,@RequestParam @Min(0) long version) {
+        inventory.deleteLedger(user.id(),accountId,id,version);
+    }
 }

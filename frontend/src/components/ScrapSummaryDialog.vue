@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
 import type { ScrapSummary } from '../types/scrap'
 import { formatAmount, formatUnitPrice } from '../utils/demand-price'
-import { scrapQuantity, scrapStatus } from '../utils/scrap'
+import { scrapPricedTotal, scrapQuantity, scrapStatus } from '../utils/scrap'
 const props = defineProps<{ open: boolean; title: string; summary: ScrapSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
@@ -11,6 +11,7 @@ const matching = (values: string[]) => values.join(' ').toLocaleLowerCase().incl
 const goods = computed(() => props.summary?.goods.filter(row => matching([row.materialId, row.code, row.name])) || [])
 const lines = computed(() => props.summary?.sources.flatMap(source => source.lines.map(line => ({ source, line })))
   .filter(({ source, line }) => matching([source.info.billNo, line.materialId, line.code, line.name])) || [])
+const pricedTotal = computed(() => scrapPricedTotal(props.summary?.sources.flatMap(source => source.lines) || []))
 watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value = '' } })
 </script>
 
@@ -39,8 +40,15 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
       </div>
     </template>
     <template #footer>
-      <ElButton v-if="error" type="primary" :loading="loading" @click="emit('retry')">重试获取</ElButton>
-      <ElButton @click="emit('close')">关闭</ElButton>
+      <div class="summary-footer">
+        <output v-if="summary && !loading && !error" class="priced-total" aria-label="报废金额合计">
+          合计（元）：<strong>{{ pricedTotal === null ? '-' : formatAmount(pricedTotal) }}</strong>
+        </output>
+        <div class="summary-actions">
+          <ElButton v-if="error" type="primary" :loading="loading" @click="emit('retry')">重试获取</ElButton>
+          <ElButton @click="emit('close')">关闭</ElButton>
+        </div>
+      </div>
     </template>
   </ElDialog>
 </template>
@@ -49,6 +57,10 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
 .summary-toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:16px; margin:12px 0 20px; }
 .summary-toolbar input { min-width:280px; border:1px solid #cbd9cf; border-radius:7px; padding:10px 12px; font:inherit; }
 .summary-scroll { overflow:auto; max-height:58vh; }
+.summary-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; text-align:left; }
+.priced-total { color:#526761; }
+.priced-total strong { color:#22685b; font-size:20px; font-variant-numeric:tabular-nums; }
+.summary-actions { margin-left:auto; }
 table { min-width:850px; width:100%; border-collapse:collapse; }
 th, td { padding:14px; border-bottom:1px solid #e7ede8; text-align:left; white-space:nowrap; }
 th { background:#f5f8f5; color:#617469; position:sticky; top:0; }

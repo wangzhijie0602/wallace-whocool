@@ -152,6 +152,15 @@ public class InventoryService {
         });
     }
 
+    public void deleteLedger(long owner,long accountId,String id,long version) {
+        transactions.executeWithoutResult(status->{
+            unchanged(account(owner,accountId));
+            requireLedger(owner,accountId,id);
+            if(data.deleteLedger(owner,accountId,id,version)!=1)
+                throw new ApiException(HttpStatus.CONFLICT,"INVENTORY_LEDGER_CONFLICT","台账已在其他页面更新，请刷新列表后再删除");
+        });
+    }
+
     private InventoryModels.Ledger ledgerView(InventoryLedger ledger) {
         var source = snapshot(ledger);
         Map<String, Map<String, BigDecimal>> inputs = json.readValue(ledger.inputsJson(), new TypeReference<>() { });

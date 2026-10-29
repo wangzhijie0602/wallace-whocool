@@ -1,12 +1,31 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { ScrapBill } from '../../src/types/scrap'
+import type { ScrapBill, ScrapLine } from '../../src/types/scrap'
+import { scrapPricedTotal } from '../../src/utils/scrap'
+import { formatAmount } from '../../src/utils/demand-price'
 
 const accounts = [11, 22].map(id => ({ id, username: 'store-' + id, remark: '门店' + id, createdAt: '', updatedAt: '' }))
+const pricedLine = (values: Partial<ScrapLine> = {}): ScrapLine => ({ id: '1', materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: '1', price: '1', amount: null, ...values })
+
+test('有单价合计精确累加，保留原始金额，排除缺价并区分真实零金额', () => {
+  const total = scrapPricedTotal([
+    pricedLine({ price: '0.005' }), pricedLine({ price: '0.005' }),
+    pricedLine({ price: '0.33333333', quantity: '3' }),
+    pricedLine({ price: '3', quantity: '2', amount: '5.95' }),
+    pricedLine({ price: null, amount: '999' }), pricedLine({ price: '0', quantity: '20', amount: '0' }),
+  ])
+  expect(total).toBe('6.95999999')
+  expect(formatAmount(total!)).toBe('6.96')
+  expect(scrapPricedTotal([pricedLine({ price: null, amount: '999' })])).toBeNull()
+  expect(scrapPricedTotal([])).toBeNull()
+  expect(formatAmount(scrapPricedTotal([pricedLine({ price: '0.00' })])!)).toBe('0.00')
+  expect(formatAmount(scrapPricedTotal([pricedLine({ quantity: '-2', price: '1.5' })])!)).toBe('-3.00')
+})
+
 function bill(index: number, account = 11): ScrapBill {
   return { id: String(9000 + index), storeId: String(account), storeName: '门店' + account, billNo: 'BF' + index,
     billDate: index === 0 ? '2026-10-29' : '2026-09-28', status: 'approved', reason: '过期', amount: '1.005' }
 }
-async function setup(page: Page, options: { total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean } = {}) {
+async function setup(page: Page, options: { total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[] } = {}) {
   const calls: { account: number; page: number }[] = [], summaries: { account: number; ids: string[] }[] = []
   let release = () => {}, failed = false, summaryFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -38,7 +57,7 @@ async function setup(page: Page, options: { total?: number; failPage?: number; d
       return route.fulfill({ json: { billCount: ids.length, lineCount: ids.length, cachedCount: 0, fetchedCount: ids.length,
         goods: [{ materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: String(ids.length), amount: options.reference ? '24.00' : options.zero ? '0.00' : null, missingAmountLines: options.zero || options.reference ? 0 : 1 }],
         sources: ids.map(id => ({ info: { ...bill(Number(id) - 9000, account), ...(options.pending ? { status: 'approving' } : {}) }, fetchedAt: '2026-10-29T10:00:00+08:00', previouslyCached: false,
-          lines: [{ id: '99', materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: '1', price: options.reference ? '12.00' : options.pending ? null : options.zero ? '0.00' : '0.0417', amount: options.reference ? '24.00' : options.pending ? null : options.zero ? '0.00' : null }] })) } })
+          lines: options.lines ?? [{ id: '99', materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: options.reference ? '2' : '1', price: options.reference ? '12.00' : options.pending ? null : options.zero ? '0.00' : '0.0417', amount: options.reference ? '24.00' : options.pending ? null : options.zero ? '0.00' : null }] })) } })
     }
     return route.fulfill({ status: 404, json: { message: path } })
   })
@@ -163,6 +182,7 @@ test('审核中单据列表和明细中的占位零金额及单价显示横线',
   await expect(row.getByRole('cell').nth(6)).toHaveText('-')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('报废金额合计', { exact: true })).toHaveText('合计（元）：-')
   await expect(dialog.getByRole('table', { name: '报废品类汇总' }).getByRole('row').nth(1).getByRole('cell').nth(5)).toContainText('-')
   await dialog.getByRole('tab', { name: '报废明细' }).click()
   const detail = dialog.getByRole('table', { name: '报废来源明细' }).getByRole('row').nth(1)
@@ -176,6 +196,7 @@ test('已审核单据真实零金额仍显示0.00', async ({ page }) => {
   await expect(page.getByRole('table', { name: '报废单据' }).getByRole('row').nth(1).getByRole('cell').nth(6)).toHaveText('0.00')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('报废金额合计', { exact: true })).toHaveText('合计（元）：0.00')
   await expect(dialog.getByRole('table', { name: '报废品类汇总' }).getByRole('row').nth(1).getByRole('cell').nth(5)).toHaveText('0.00')
   await dialog.getByRole('tab', { name: '报废明细' }).click()
   await expect(dialog.getByRole('table', { name: '报废来源明细' }).getByRole('row').nth(1).getByRole('cell').nth(8)).toHaveText('0.00')
@@ -186,9 +207,37 @@ test('报废缺价时显示物料参考单价和估算金额', async ({ page }) 
   await page.goto('/scrap?accountId=11')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('报废金额合计', { exact: true })).toHaveText('合计（元）：24.00')
   await expect(dialog.getByRole('table', { name: '报废品类汇总' }).getByRole('row').nth(1).getByRole('cell').nth(5)).toHaveText('24.00')
   await dialog.getByRole('tab', { name: '报废明细' }).click()
   const row = dialog.getByRole('table', { name: '报废来源明细' }).getByRole('row').nth(1)
   await expect(row.getByRole('cell').nth(7)).toHaveText('12.00')
   await expect(row.getByRole('cell').nth(8)).toHaveText('24.00')
+})
+
+test('审核中报废显示全部有价明细合计，搜索与切换页签不改变合计，重新打开按本次单据计算', async ({ page }) => {
+  await setup(page, { pending: true, total: 2, lines: [
+    pricedLine({ id: '1', name: '补算物料', price: '1.005', quantity: '2' }),
+    pricedLine({ id: '2', name: '原价物料', price: '8', amount: '7.99' }),
+    pricedLine({ id: '3', name: '缺价物料', price: null, quantity: '5', amount: '999' }),
+    pricedLine({ id: '4', name: '零价物料', price: '0', quantity: '10', amount: '0' }),
+  ] })
+  await page.goto('/scrap?accountId=11')
+  await page.getByRole('checkbox', { name: '选择报废单 BF0 9000', exact: true }).check()
+  await page.getByRole('checkbox', { name: '选择报废单 BF1 9001', exact: true }).check()
+  await page.getByRole('button', { name: '汇总所选报废单', exact: true }).click()
+  const dialog = page.getByRole('dialog'), total = dialog.getByLabel('报废金额合计', { exact: true })
+  await expect(total).toHaveText('合计（元）：20.00')
+  await dialog.getByRole('tab', { name: '报废明细', exact: true }).click()
+  await dialog.getByLabel('搜索报废物料', { exact: true }).fill('补算物料')
+  await expect(dialog.getByRole('table', { name: '报废来源明细' }).getByRole('row')).toHaveCount(3)
+  await expect(total).toHaveText('合计（元）：20.00')
+  await dialog.getByRole('tab', { name: '品类汇总', exact: true }).click()
+  await expect(total).toHaveText('合计（元）：20.00')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(total).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '查看明细 BF1 9001', exact: true }).click()
+  await expect(total).toHaveText('合计（元）：10.00')
 })
