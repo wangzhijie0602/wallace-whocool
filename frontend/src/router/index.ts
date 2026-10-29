@@ -5,6 +5,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/scrap',
+      name: 'scrap',
+      component: () => import('../views/ScrapView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/demand',
       name: 'demand',
       component: () => import('../views/DemandView.vue'),

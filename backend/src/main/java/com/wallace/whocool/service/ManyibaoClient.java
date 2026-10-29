@@ -39,6 +39,7 @@ import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.vo.DemandModels;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.PageView;
+import com.wallace.whocool.vo.ScrapModels;
 import org.brotli.dec.BrotliInputStream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -56,7 +57,11 @@ public class ManyibaoClient {
     public static final String DEMAND_LIST = "/pss/applets/business/deliver/get_list";
     public static final String DEMAND_MERGED = "/pss/applets/business/deliver/getMergeOne";
     public static final String DEMAND_SINGLE = "/pss/applets/business/deliver/get_one";
-    private static final Set<String> ALLOWED = Set.of(LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE);
+    public static final String SCRAP_LIST = "/pss/applets/business/inventory/store/scrap/get_list";
+    public static final String SCRAP_DETAIL = "/pss/applets/business/inventory/store/scrap/get_one";
+    public static final String SCRAP_CATALOG = "/pss/applets/business/inventory/store/scrap/get_scrap_material";
+    private static final Set<String> ALLOWED = Set.of(LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE,
+            SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
     private final HttpClient http;
     private final SecureRandom random = new SecureRandom();
     private final JsonMapper json;
@@ -247,6 +252,90 @@ public class ManyibaoClient {
     private ApiException malformedDemand() {
         return new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_INVALID_DEMAND_DATA", "满意堡返回的要货数据不完整或门店不匹配，请刷新后重试");
     }
+    public synchronized PageView<ScrapModels.Bill> scrapPage(ManyibaoAccount account, String password, int page) {
+        if (page < 1 || page > 1500) throw new IllegalArgumentException("Invalid scrap page");
+        Session session = session(account,password);
+        JsonNode data = authenticated(account,session,SCRAP_LIST,ordered("page",ordered("pageSize",10,"currentPage",page),
+                "auditStatusName","单据状态","scrapType",1)).path("data");
+        try {
+            JsonNode records=data.path("records");
+            long total=data.path("total").asLong(-1);
+            if (!records.isArray() || total<0 || total>15000 || data.path("size").asInt(-1)!=10
+                    || data.path("current").asInt(-1)!=page || data.path("pages").asLong(-1)!=(total+9)/10
+                    || records.size()!=Math.min(10L,Math.max(0L,total-((long)page-1)*10))) throw malformedScrap();
+            var items=new ArrayList<ScrapModels.Bill>();
+            var ids=new HashSet<String>();
+            for (JsonNode row:records) {
+                var bill=scrapBill(row,session.storeId());
+                if (!ids.add(bill.id())) throw malformedScrap();
+                items.add(bill);
+            }
+            return new PageView<>(items,total,page,10,lastRawResponseJson);
+        } catch (RuntimeException error) { throw malformedScrap(); }
+    }
+
+    public synchronized ScrapModels.Catalog scrapCatalog(ManyibaoAccount account,String password) {
+        Session session=session(account,password);
+        JsonNode rows=authenticated(account,session,SCRAP_CATALOG,ordered()).path("data");
+        try {
+            if (!rows.isArray() || rows.size()>20000) throw malformedScrap();
+            var ids=new HashSet<String>();
+            var items=new ArrayList<ScrapModels.Material>();
+            for (JsonNode row:rows) {
+                String id=text(row,"id",32,true);
+                if (!identifier(row.path("id")) || !ids.add(id)) throw malformedScrap();
+                items.add(new ScrapModels.Material(id,text(row,"materialNo",128,false),
+                        text(row,"materialName",256,true),text(row,"unitName",128,false)));
+            }
+            return new ScrapModels.Catalog(items,lastRawResponseJson);
+        } catch (RuntimeException error) { throw malformedScrap(); }
+    }
+
+    public synchronized ScrapModels.Detail scrapDetail(ManyibaoAccount account,String password,ScrapModels.Bill requested) {
+        if (!requested.id().matches("[0-9]{1,32}")) throw malformedScrap();
+        Session session=session(account,password);
+        JsonNode data=authenticated(account,session,SCRAP_DETAIL,ordered("id",requested.id())).path("data");
+        try {
+            var info=scrapBill(data.path("info"),session.storeId());
+            if (!info.id().equals(requested.id()) || !info.storeId().equals(requested.storeId())
+                    || !info.storeName().equals(requested.storeName()) || !info.billNo().equals(requested.billNo())
+                    || !info.billDate().equals(requested.billDate())) throw malformedScrap();
+            JsonNode rows=data.path("list");
+            if (!rows.isArray() || rows.isEmpty() || rows.size()>20000) throw malformedScrap();
+            var ids=new HashSet<String>();
+            var lines=new ArrayList<ScrapModels.Line>();
+            int index=0;
+            for (JsonNode row:rows) {
+                if (!row.isObject() || !identifier(row.path("materialId"))) throw malformedScrap();
+                String billId=text(row,"billId",32,false), billNo=text(row,"billNo",128,false);
+                if ((!billId.isEmpty() && !billId.equals(info.id())) || (!billNo.isEmpty() && !billNo.equals(info.billNo()))) throw malformedScrap();
+                String id=text(row,"id",128,false);
+                if (id.isEmpty()) id="row:"+index;
+                index++;
+                BigDecimal quantity=number(row.get("scrapQuantity"));
+                if (!ids.add(id) || quantity==null) throw malformedScrap();
+                String code=text(row,"materialNum",128,false);
+                if (code.isEmpty()) code=text(row,"materialNo",128,false);
+                lines.add(new ScrapModels.Line(id,text(row,"materialId",32,true),code,text(row,"materialName",256,false),
+                        text(row,"unitName",128,false),quantity,number(row.get("materialPrice")),number(row.get("scrapAmount"))));
+            }
+            return new ScrapModels.Detail(info,lines,lastRawResponseJson);
+        } catch (RuntimeException error) { throw malformedScrap(); }
+    }
+
+    private ScrapModels.Bill scrapBill(JsonNode row,String storeId) {
+        if (!row.isObject() || !identifier(row.path("id")) || !storeId.equals(text(row,"storeId",32,true))
+                || !"1".equals(text(row,"scrapType",16,true))) throw malformedScrap();
+        String status=text(row,"approvalStatus",256,false);
+        if (status.isEmpty()) status=text(row,"auditStatus",256,false);
+        if (ScrapModels.Bill.awaitingAmounts(text(row,"auditStatus",256,false))) status="approving";
+        return new ScrapModels.Bill(text(row,"id",32,true),storeId,text(row,"storeName",256,true),text(row,"billNo",128,true),
+                LocalDate.parse(text(row,"billDate",64,true).substring(0,10)),status,text(row,"scrapReason",512,false),number(row.get("scrapAmount")));
+    }
+    private ApiException malformedScrap() {
+        return new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_INVALID_SCRAP_DATA","满意堡返回的报废数据不完整或门店不匹配，请刷新后重试");
+    }
+
     private Session session(ManyibaoAccount account, String password) {
         Session current = sessions.get(account.id());
         if (current != null && current.owner() == account.ownerId() && current.username().equals(account.username())

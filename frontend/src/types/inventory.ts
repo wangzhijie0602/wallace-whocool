@@ -47,6 +47,7 @@ export interface InventoryLedger extends LedgerSummary {
     source: InventoryMaterial
     inputs: Record<string, Numeric>
     calculated: Record<string, Numeric>
+    referencePrice?: Numeric
   }[]
 }
 export interface PageResult<T> {

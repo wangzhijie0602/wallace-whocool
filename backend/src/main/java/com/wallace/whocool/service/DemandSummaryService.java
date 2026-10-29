@@ -18,11 +18,12 @@ public class DemandSummaryService {
     private final DemandSummaryCalculator calculator;
     private final DemandSupplierService suppliers;
     private final DemandDeliveryPendingService pending;
+    private final MaterialPriceService prices;
     private final org.springframework.transaction.support.TransactionTemplate transactions;
-    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions) {
+    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions,MaterialPriceService prices) {
         this.accounts=accounts;this.documents=documents;this.cache=cache;this.calculator=calculator;
         this.suppliers=suppliers;
-        this.pending=pending;this.transactions=transactions;
+        this.pending=pending;this.transactions=transactions;this.prices=prices;
     }
     public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
         var before=accounts.find(owner,account);
@@ -38,11 +39,13 @@ public class DemandSummaryService {
             sources.add(new DemandModels.Source(initial.info(),detail.fetchedAt(),initial.detailJson()!=null,detail.detail().lines()));
         }
         DemandService.unchanged(before,accounts.find(owner,account));
-        var result=calculator.summarize(sources,documents.conversions());
+        var conversions=documents.conversions();
+        var result=calculator.summarize(sources,conversions);
         transactions.executeWithoutResult(status -> {
             DemandService.unchanged(before,accounts.lock(owner,account));
             suppliers.stage(before,sources);
             pending.stage(result);
+            prices.observeDemand(owner,account,sources,conversions);
         });
         return result;
     }

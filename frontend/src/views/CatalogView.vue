@@ -7,6 +7,7 @@ import CatalogRecipeEditor from '../components/CatalogRecipeEditor.vue'
 import AppShell from '../layouts/AppShell.vue'
 import { catalogApi, type CatalogChoice, type CatalogRow, type CatalogTable } from '../api/catalog'
 import { errorMessage } from '../api/errors'
+import { formatUnitPrice } from '../utils/demand-price'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -268,6 +269,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
                   <span class="recipe-count" tabindex="0" :aria-label="`${scope.row.recipe_line_count} 条配方明细`">{{ scope.row.recipe_line_count }}</span>
                 </ElTooltip>
               </template>
+              <span v-else-if="field.name === 'unit_price'" :title="`系统自动更新 · 元/${scope.row.standard_unit || '标准单位'}`">{{ scope.row.unit_price == null ? '-' : formatUnitPrice(scope.row.unit_price) }}</span>
               <span v-else :class="{ 'recipe-summary': field.name === 'recipe_summary' }">{{ ['created_at', 'updated_at'].includes(field.name) ? displayDate(scope.row[field.name]) : scope.row[field.name] ?? '—' }}</span>
             </template>
           </ElTableColumn>

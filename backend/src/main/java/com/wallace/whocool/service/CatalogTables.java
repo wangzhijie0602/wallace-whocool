@@ -22,7 +22,7 @@ public final class CatalogTables {
         new Table("catalog_products","商品","记录状态按配方自动计算，也可设置特殊状态；悬浮数量查看配方。",true,List.of("code"),false,List.of(
             text("code","商品编码",true),text("name","商品名称",true),new Field("status","状态","status",false,true))),
         new Table("catalog_materials","物料","标准单位用于配方用量与配送换算，修改前请核对关联资料。",true,List.of("code"),false,List.of(
-            text("code","物料编码",true),text("name","物料名称",true),text("standard_unit","标准单位",false))),
+            text("code","物料编码",true),text("name","物料名称",true),text("standard_unit","标准单位",false),new Field("unit_price","单价","decimal",false,false))),
         new Table("catalog_recipe_lines","配方明细","按商品汇总物料消耗，名称及单位自动关联主数据。",true,List.of("id"),true,List.of(
             read("id","记录编号"),text("product_code","商品编码",true),text("material_code","物料编码",true),number("quantity","每份用量"))),
         new Table("catalog_delivery_options","配送规格","配送编码与配送单位共同标识一条规格；不同单位分别维护换算系数。",true,List.of("delivery_code","delivery_unit"),false,List.of(

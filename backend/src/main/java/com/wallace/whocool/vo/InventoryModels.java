@@ -36,7 +36,10 @@ public final class InventoryModels {
                                 LocalDate inventoryDate, String module) { }
     public record LedgerRow(Material source,
                             @JsonSerialize(contentUsing=PlainDecimalSerializer.class) Map<String, BigDecimal> inputs,
-                            @JsonSerialize(contentUsing=PlainDecimalSerializer.class) Map<String, BigDecimal> calculated) { }
+                            @JsonSerialize(contentUsing=PlainDecimalSerializer.class) Map<String, BigDecimal> calculated,
+                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal referencePrice) {
+        public LedgerRow(Material source,Map<String,BigDecimal> inputs,Map<String,BigDecimal> calculated) {this(source,inputs,calculated,null);}
+    }
     public record Ledger(String id, long accountId, long documentId, long version, Summary info,
                           String period, List<LedgerRow> rows, OffsetDateTime createdAt, OffsetDateTime updatedAt,
                           String name, LocalDate inventoryDate, String module) { }

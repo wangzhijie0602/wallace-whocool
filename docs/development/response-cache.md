@@ -3,6 +3,7 @@
 完整接口回复直接保存在现有业务缓存中，不设置统一响应档案表。
 
 - `demand_documents.raw_list_json`、`raw_detail_json`：完整要货列表及明细回复。
+- `scrap_documents.raw_list_json`、`raw_detail_json` 和 `scrap_catalogs.raw_response_json`：按用户和满意堡账号隔离的完整报废列表、明细与品类目录回复。
 - `inventory_documents.raw_list_json`、`raw_detail_json`：完整盘点列表及明细回复。
 - `inventory_ledgers.raw_source_json`：创建台账时对应的完整盘点回复，后续刷新源单据不覆盖台账快照。
 

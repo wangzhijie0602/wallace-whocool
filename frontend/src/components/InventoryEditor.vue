@@ -69,7 +69,7 @@ const calculated = computed(
     new Map(
       visibleRows.value.map((row) => [
         row.source.index,
-        calculateInventoryRow(row.source, inputs[row.source.index] || {}),
+        calculateInventoryRow(row.source, inputs[row.source.index] || {}, row.referencePrice),
       ]),
     ),
 )
@@ -476,8 +476,8 @@ defineExpose({ confirmClose: discard })
                       column as (typeof inputColumns)[number],
                     )
                   "
-                  :value="inputs[row.source.index]?.[column] || ''"
-                  :title="inputs[row.source.index]?.[column] || ''"
+                  :value="inputs[row.source.index]?.[column] || (column === 'O' ? row.referencePrice ?? '' : '')"
+                  :title="column === 'O' && !inputs[row.source.index]?.O && row.referencePrice != null ? '使用物料资料单价' : inputs[row.source.index]?.[column] || ''"
                   :aria-label="`第${row.source.index + 1}行 ${row.source.name} ${label}`"
                   :aria-invalid="
                     invalid(inputs[row.source.index]?.[column] || '')

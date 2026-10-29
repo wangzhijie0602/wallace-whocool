@@ -1,6 +1,7 @@
 # 项目文档
 
 - [货物基础数据库与导入说明](development/goods-catalog.md)
+- [系统物料单价与缺价计算](development/material-prices.md)
 
 - [盘点与网页台账](development/inventory.md)
 

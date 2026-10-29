@@ -32,13 +32,15 @@ public class InventoryService {
     private final TransactionTemplate transactions;
     private final JsonMapper json;
     private final InventoryMaterialSyncService materialSync;
+    private final MaterialPriceService prices;
 
     public InventoryService(ManyibaoAccountMapper accounts, InventoryMapper data, ManyibaoPasswordCipher cipher,
             InventoryGateway gateway, InventoryCalculator calculator, TransactionTemplate transactions, JsonMapper json,
-            InventoryMaterialSyncService materialSync) {
+            InventoryMaterialSyncService materialSync,MaterialPriceService prices) {
         this.accounts = accounts; this.data = data; this.cipher = cipher; this.gateway = gateway;
         this.calculator = calculator; this.transactions = transactions; this.json = json;
         this.materialSync = materialSync;
+        this.prices=prices;
     }
 
     public PageView<InventoryModels.Document> documents(long owner, long account, int page, int size) {
@@ -150,7 +152,9 @@ public class InventoryService {
     private InventoryModels.Ledger ledgerView(InventoryLedger ledger) {
         var source = json.readValue(ledger.sourceJson(), InventoryModels.Snapshot.class);
         Map<String, Map<String, BigDecimal>> inputs = json.readValue(ledger.inputsJson(), new TypeReference<>() { });
-        var rows = source.rows().stream().map(row -> calculator.row(row, inputs.getOrDefault(Integer.toString(row.index()), Map.of()))).toList();
+        var materialPrices=prices.prices();
+        var rows = source.rows().stream().map(row -> calculator.row(row, inputs.getOrDefault(Integer.toString(row.index()), Map.of()),
+            MaterialPriceService.inUnit(materialPrices.get(row.code()),row.unit()))).toList();
         return new InventoryModels.Ledger(ledger.id(), ledger.accountId(), ledger.documentId(), ledger.version(), source.info(),
                 source.info().busiDate().withDayOfMonth(1).plusMonths(1).toString().substring(0,7), rows, ledger.createdAt(), ledger.updatedAt(),
                 ledger.name(), ledger.inventoryDate(), ledger.module());

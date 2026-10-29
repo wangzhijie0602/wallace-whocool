@@ -6,7 +6,7 @@ const field = (name: string, label: string, required = false, editable = true, t
 const tables = [
   { name:'catalog_pending_items',label:'待完善',description:'待补齐资料',editable:false,keys:['id'],generatedKey:true,fields:[field('target_label','资料类型',false,false),field('record_code','编码',false,false),field('record_name','名称',false,false),field('missing_labels','待补内容',false,false),field('created_at','上报时间',false,false)] },
   { name: 'catalog_products', label: '商品', description: '记录状态由配方自动计算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','商品编码',true),field('name','商品名称',true),field('status','状态',false,true,'status')] },
-  { name: 'catalog_materials', label: '物料', description: '标准单位用于配方用量与配送换算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','物料编码',true),field('name','物料名称',true),field('standard_unit','标准单位')] },
+  { name: 'catalog_materials', label: '物料', description: '标准单位用于配方用量与配送换算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','物料编码',true),field('name','物料名称',true),field('standard_unit','标准单位'),field('unit_price','单价',false,false,'decimal')] },
   ...[['catalog_recipe_lines','配方明细']].map(([name,label]) => ({ name,label,description:'维护要货基础资料',editable:true,keys:['id'],generatedKey:true,fields:[field('id','记录编号',false,false)] })),
   { name:'catalog_supplier_materials',label:'供应商台账',description:'维护供应商',editable:true,keys:['manyibao_material_id'],generatedKey:false,fields:[field('manyibao_material_id','物料ID',true),field('material_name','物料名称',true),field('supplier_name','供应商'),field('contact_phone','联系电话'),field('storage_condition','保存条件',true)] },
   { name:'catalog_delivery_options',label:'配送规格',description:'维护配送规格及换算关系',editable:true,keys:['delivery_code','delivery_unit'],generatedKey:false,fields:[field('delivery_code','配送编码',true),field('material_code','物料编码',true),field('delivery_name','配送名称',true),field('specification','规格'),field('delivery_unit','配送单位',true),field('conversion_factor','换算系数',true,true,'decimal'),field('conversion_unit','换算单位')] },
@@ -19,7 +19,7 @@ async function setup(page: Page, user: typeof owner | null = owner) {
   let recipeVersion='r1'
   let deliveryRows=[{delivery_code:'113001',material_code:'11003',delivery_name:'腿肉',specification:'150片/箱',delivery_unit:'箱',conversion_factor:'150',conversion_unit:'片',version:'100'}]
   let supplierRows=[{manyibao_material_id:'100',material_name:'豆浆粉',supplier_name:'测试供应商',contact_phone:'010-12345678',storage_condition:'冷冻',version:'100'}]
-  let materialRows=[{code:'11003',name:'腿肉',standard_unit:'片',version:'100'}]
+  let materialRows=[{code:'11003',name:'腿肉',standard_unit:'片',unit_price:'0.01376083',version:'100'}]
   let conflict = false
   let catalogCalls = 0
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
@@ -91,6 +91,16 @@ async function setup(page: Page, user: typeof owner | null = owner) {
   })
   return { calls: () => catalogCalls, conflict: () => {conflict=true}, setDeliveryMaterial: (code:string) => {deliveryRows[0]!.material_code=code} }
 }
+
+test('物料显示系统单价，编辑窗口不允许填写单价', async ({ page }) => {
+  await setup(page)
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '物料', exact: true }).click()
+  await expect(page.getByRole('columnheader', { name: '单价', exact: true })).toBeVisible()
+  await expect(page.getByText('0.01376', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '编辑', exact: true }).first().click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: '单价', exact: true })).toHaveCount(0)
+})
 
 for (const identity of ['普通用户','其他管理员']) {
   test(`${identity}看不到菜单，直接地址被移回概览且不请求货物接口`, async ({page}) => {

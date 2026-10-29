@@ -44,6 +44,8 @@ public class ManyibaoAccountService {
             throw new ApiException(HttpStatus.CONFLICT, "MANYIBAO_ACCOUNT_HAS_INVENTORY", "此账号已有盘点数据，请另添加满意堡账号，不能修改登录账号");
         if (previous != null && !previous.username().equals(body.username()) && accounts.hasDemand(owner,id))
             throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_DEMAND","此账号已有货单缓存，请另添加满意堡账号，不能修改登录账号");
+        if (previous != null && !previous.username().equals(body.username()) && accounts.hasScrap(owner,id))
+            throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_SCRAP","此账号已有报废数据，请另添加满意堡账号，不能修改登录账号");
         String password = body.password();
         if (password == null || password.isEmpty()) {
             if (previous == null) throw new ApiException(HttpStatus.BAD_REQUEST, "PASSWORD_REQUIRED", "添加账号时请填写密码");

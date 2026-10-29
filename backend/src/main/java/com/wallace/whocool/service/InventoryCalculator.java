@@ -29,9 +29,13 @@ public class InventoryCalculator {
     }
 
     public InventoryModels.LedgerRow row(InventoryModels.Material source, Map<String, BigDecimal> inputs) {
+        return row(source,inputs,null);
+    }
+    public InventoryModels.LedgerRow row(InventoryModels.Material source, Map<String, BigDecimal> inputs,BigDecimal referencePrice) {
         Map<String, BigDecimal> result = new LinkedHashMap<>();
         BigDecimal b = source.factQty(), c = inputs.get("C"), e = inputs.get("E"), g = inputs.get("G");
         BigDecimal i = zero(inputs.get("I")), k = inputs.get("K"), l = zero(inputs.get("L")), price = inputs.get("O");
+        if(price==null) price=referencePrice;
         BigDecimal d = b == null ? null : b.add(zero(c));
         BigDecimal f = b == null || c == null || e == null ? null : d.subtract(e);
         BigDecimal h = g == null || f == null ? null : g.subtract(f);
@@ -41,7 +45,7 @@ public class InventoryCalculator {
         BigDecimal p = n == null ? null : n.signum() >= 0 ? BigDecimal.ZERO : price == null ? null : n.multiply(price);
         result.put("B", b); result.put("D", d); result.put("F", f); result.put("H", h);
         result.put("J", j); result.put("M", m); result.put("N", n); result.put("P", p);
-        return new InventoryModels.LedgerRow(source, new LinkedHashMap<>(inputs), result);
+        return new InventoryModels.LedgerRow(source, new LinkedHashMap<>(inputs), result,referencePrice);
     }
 
     private BigDecimal zero(BigDecimal number) { return number == null ? BigDecimal.ZERO : number; }

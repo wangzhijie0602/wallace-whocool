@@ -90,7 +90,7 @@ function book(
 }
 async function setup(
   page: Page,
-  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; exportRows?: number } = {},
+  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; exportRows?: number; referencePrice?: string } = {},
 ) {
   const documents = new Map(
     accounts.map((account) => [
@@ -112,6 +112,7 @@ async function setup(
   )
   const fetches: { account: number; page: number }[] = [],
     listings: { account: number; page: number; size: number }[] = []
+  if (options.referencePrice) for (const values of books.values()) for (const value of values) for (const row of value.rows) row.referencePrice = options.referencePrice
   if (options.exportRows) {
     books.get(11)![0]!.rows = Array.from({ length: options.exportRows }, (_, index) => {
       const source = { ...material(11), index, code: 'M' + (index + 1), name: index === 0 ? '鸡肉A' : index === options.exportRows! - 1 ? '尾项物料中文' : '物料A' + (index + 1), factQty: index === 1 ? '0.00000001' : '100' }
@@ -217,6 +218,7 @@ async function setup(
           row.calculated = calculateInventoryRow(
             row.source,
             body.inputs[row.source.index] || {},
+            row.referencePrice,
           )
         })
         value.version++
@@ -231,6 +233,7 @@ async function setup(
       if (!row) return route.fulfill({ status: 404 })
       if (detail[2] === 'ledgers') {
         const value = book(account, ++serial, row)
+        if (options.referencePrice) value.rows.forEach(item => { item.referencePrice = options.referencePrice })
         books.get(account)!.unshift(value)
         return route.fulfill({ status: 201, json: value })
       }
@@ -238,8 +241,50 @@ async function setup(
     }
     return route.fulfill({ status: 404 })
   })
-  return { fetches, listings, release: () => release() }
+  return { fetches, listings, books, release: () => release() }
 }
+
+test('台账缺价自动使用物料参考价，保存不固定默认价，手填价优先', async ({ page }) => {
+  const state = await setup(page, { referencePrice: '2.5' })
+  const value = state.books.get(11)![0]!
+  await page.goto(`/inventory/accounts/11/ledgers/${value.id}`)
+  const price = page.getByRole('textbox', { name: '第1行 鸡肉A 单价', exact: true })
+  await expect(price).toHaveValue('2.5')
+  for (const [label, number] of [['进货', '0'], ['销售', '0'], ['现存', '90']])
+    await page.getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true }).fill(number!)
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-25')
+  await page.getByRole('button', { name: '保存台账', exact: true }).click()
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(value.rows[0]!.inputs.O).toBeUndefined()
+  value.rows[0]!.referencePrice = '3'
+  await page.reload()
+  await expect(price).toHaveValue('3')
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-30')
+  await price.fill('4')
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-40')
+  await page.getByRole('button', { name: '保存台账', exact: true }).click()
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  value.rows[0]!.referencePrice = '5'
+  await page.reload()
+  await expect(price).toHaveValue('4')
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-40')
+})
+
+test('导出台账使用自动参考单价及相同金额计算', async ({ page }) => {
+  const state = await setup(page, { referencePrice: '2.5' })
+  await page.goto(`/inventory/accounts/11/ledgers/${state.books.get(11)![0]!.id}`)
+  for (const [label, number] of [['进货', '0'], ['销售', '0'], ['现存', '90']])
+    await page.getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true }).fill(number!)
+  const downloaded = page.waitForEvent('download')
+  await page.getByRole('button', { name: '保存为文件' }).click()
+  await page.getByText('Excel（.xlsx）', { exact: true }).click()
+  const path = await (await downloaded).path()
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.readFile(path!)
+  const sheet = workbook.worksheets[0]!
+  expect(sheet.getCell('O4').value).toBe(2.5)
+  expect(sheet.getCell('P4').result).toBe(-25)
+})
 
 test('默认我的台账显示四列、每页10条，并使用所选门店的全部台账', async ({
   page,

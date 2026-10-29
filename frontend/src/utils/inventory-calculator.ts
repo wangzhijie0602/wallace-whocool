@@ -53,6 +53,7 @@ export function formatQuantity(value: bigint | null, digits = 8): Numeric {
 export function calculateInventoryRow(
   source: InventoryMaterial,
   inputs: Record<string, string>,
+  referencePrice?: Numeric,
 ) {
   const number = (column: string) => {
     try {
@@ -68,7 +69,7 @@ export function calculateInventoryRow(
     i = number('I') ?? 0n
   const k = number('K'),
     l = number('L') ?? 0n,
-    price = number('O')
+    price = inputs.O?.trim() ? number('O') : referencePrice == null ? null : parseQuantity(referencePrice)
   const d = b === null ? null : b + (c ?? 0n)
   const f = b === null || c === null || e === null ? null : d! - e
   const h = g === null || f === null ? null : g - f

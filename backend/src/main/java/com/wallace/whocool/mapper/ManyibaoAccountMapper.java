@@ -6,6 +6,8 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface ManyibaoAccountMapper {
+    @Select("SELECT EXISTS(SELECT 1 FROM scrap_documents WHERE owner_id=#{owner} AND account_id=#{id})")
+    boolean hasScrap(@Param("owner") long owner,@Param("id") long id);
     String COLUMNS = "id, owner_id, username, password_ciphertext, remark, created_at, updated_at";
 
     @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id = #{owner} AND id = #{id}")

@@ -18,12 +18,13 @@ export function captureLedgerExport(ledger: InventoryLedger, inputs: Record<stri
   return {
     name: ledger.name, username, storeName: ledger.info.storeName, orgCode: ledger.info.orgCode,
     inventoryDate: ledger.inventoryDate, period: ledger.period, billNo: ledger.info.billNo, unsaved,
-    rows: ledger.rows.map(({ source }) => {
+    rows: ledger.rows.map(({ source, referencePrice }) => {
       const values: Record<string, string> = {}
       for (const column of inputColumns) {
         const value = formatQuantity(parseQuantity(inputs[source.index]?.[column] || ''))
         if (value !== null) values[column] = value
       }
+      if (values.O == null && referencePrice != null) values.O = referencePrice
       const calculated = calculateInventoryRow(source, values)
       return { source: { ...source }, cells: ledgerColumns.map(([column]) => values[column] ?? calculated[column] ?? null) }
     }),

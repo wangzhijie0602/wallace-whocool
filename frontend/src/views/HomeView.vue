@@ -34,7 +34,14 @@ const roleLabel = (role: string) =>
         <h2>要货货单</h2>
         <p class="description">实时获取配送货单，按类型筛选和多选。</p>
         <span class="text-link">进入要货工作区 →</span>
-      </RouterLink>      <RouterLink class="surface action-card" to="/manyibao-accounts">
+      </RouterLink>
+      <RouterLink class="surface action-card" to="/scrap">
+        <span class="card-number">报废工作区</span>
+        <h2>报废单据</h2>
+        <p class="description">按满意堡账号获取报废单，查看明细与品类汇总。</p>
+        <span class="text-link">进入报废工作区 →</span>
+      </RouterLink>
+      <RouterLink class="surface action-card" to="/manyibao-accounts">
         <span class="card-number">我的业务</span>
         <h2>满意堡账号</h2>
         <p class="description">管理自己的满意堡账号、密码与备注。</p>

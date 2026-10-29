@@ -40,6 +40,7 @@ async function logout() {
         <RouterLink to="/" exact-active-class="active">概览</RouterLink>
         <RouterLink to="/inventory" :class="{ active: route.path.startsWith('/inventory') }" active-class="active">盘点</RouterLink>
         <RouterLink to="/demand" active-class="active">要货</RouterLink>
+        <RouterLink to="/scrap" active-class="active">报废</RouterLink>
         <RouterLink
           v-if="auth.can('users:read')"
           to="/users"
