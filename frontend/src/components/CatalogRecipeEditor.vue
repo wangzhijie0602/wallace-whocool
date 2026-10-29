@@ -9,13 +9,31 @@ const code = ref(''), version = ref(''), lines = ref<RecipeInput[]>([])
 const products = ref<CatalogChoice[]>([]), materials = ref<CatalogChoice[]>([])
 const loading = ref(false), busy = ref(false), error = ref('')
 let generation = 0, productQuery = 0, materialQuery = 0
+const materialSearch = ref(new Map<RecipeInput, { token: number; results: CatalogChoice[]; loading: boolean }>())
+let materialSearchToken = 0
+async function searchMaterials(line: RecipeInput, query: string) {
+  const token = ++materialSearchToken, currentGeneration = generation
+  materialSearch.value.set(line, { token, results: [], loading: true })
+  const current = () => props.modelValue && currentGeneration === generation && materialSearch.value.get(line)?.token === token && lines.value.includes(line)
+  try {
+    const result = (await catalogApi.choices('materials', query)).data
+    if (!current()) return
+    materialSearch.value.set(line, { token, results: result, loading: false })
+    // 回显及单位使用独立缓存，搜索列表仅展示本次结果。
+    materials.value = [...new Map([...materials.value, ...result].map(item => [item.code, item])).values()]
+  } catch (cause) {
+    if (current()) { materialSearch.value.set(line, { token, results: [], loading: false }); error.value = errorMessage(cause) }
+  }
+}
 async function choices(kind: 'products' | 'materials', query = '') {
   const token = kind === 'products' ? ++productQuery : ++materialQuery
   try {
     const result = (await catalogApi.choices(kind, query)).data
     if (kind === 'products' && token === productQuery) products.value = [...new Map([...products.value, ...result].map(row => [row.code, row])).values()]
     if (kind === 'materials' && token === materialQuery) materials.value = [...new Map([...materials.value, ...result].map(row => [row.code, row])).values()]
-  } catch (cause) { error.value = errorMessage(cause) }
+  } catch (cause) {
+    if (props.modelValue && token === (kind === 'products' ? productQuery : materialQuery)) error.value = errorMessage(cause)
+  }
 }
 async function selectProduct(value: string) {
   const token = ++generation
@@ -32,6 +50,7 @@ async function selectProduct(value: string) {
 }
 watch(() => props.modelValue, opened => {
   generation++
+  productQuery++; materialQuery++; materialSearch.value.clear()
   if (!opened) return
   error.value = ''; code.value = ''; version.value = ''; lines.value = []; products.value = []; materials.value = []
   void choices('materials')
@@ -60,8 +79,8 @@ async function save() {
       </ElFormItem>
       <div v-for="(line, index) in lines" :key="line.id ?? `new-${index}`" class="recipe-input-row">
         <ElFormItem :label="`物料 ${index + 1}`" required>
-          <ElSelect v-model="line.materialCode" :aria-label="`物料 ${index + 1}`" filterable remote :remote-method="query => choices('materials', query)" :disabled="busy || loading" placeholder="搜索物料名称或编码">
-            <ElOption v-for="item in materials" :key="item.code" :label="`${item.name}（${item.code}）`" :value="item.code" />
+          <ElSelect v-model="line.materialCode" :aria-label="`物料 ${index + 1}`" filterable remote :remote-method="query => searchMaterials(line, query)" :loading="materialSearch.get(line)?.loading" :disabled="busy || loading" placeholder="搜索物料名称或编码">
+            <ElOption v-for="item in materialSearch.get(line)?.results ?? materials" :key="item.code" :label="`${item.name}（${item.code}）`" :value="item.code" />
           </ElSelect>
         </ElFormItem>
         <ElFormItem label="用量" required><ElInput v-model="line.quantity" :aria-label="`用量 ${index + 1}`" inputmode="decimal" :disabled="busy || loading" /></ElFormItem>

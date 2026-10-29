@@ -66,7 +66,9 @@ class WallaceWhocoolApplicationTests {
     @Autowired private TransactionTemplate transactions;
     @Autowired private ManyibaoAccountMapper businessAccounts;
     @Autowired private ManyibaoPasswordCipher businessCipher;
+    @Autowired private com.wallace.whocool.mapper.DemandMapper demandDocuments;
     @MockitoBean private InventoryGateway inventoryGateway;
+    @MockitoBean private com.wallace.whocool.service.DemandGateway demandGateway;
     private long adminId;
     private long userRoleId;
     private long adminRoleId;
@@ -596,6 +598,79 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    @Test
+    void inventoryImportsMaterialsFromFetchAndCacheWithoutAdminConfirmation() throws Exception {
+        long owner=createAccount("inventory-draft-owner@example.com",userRoleId);
+        createAccount("inventory-draft-outsider@example.com",userRoleId);
+        var account=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret"),"");
+        String prefix="INV-AUTO-"+UUID.randomUUID(), fresh=prefix+"-NEW", existing=prefix+"-OLD", blank=prefix+"-BLANK", ambiguous=prefix+"-AMB";
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES(?,?,?),(?,?,?)",existing,"已有名称","克",blank,"保留名称",null);
+        var info=inventorySummary("store-a");
+        java.util.function.Function<String,InventoryModels.Material> material=code -> new InventoryModels.Material(0,code,"盘点名称","片",BigDecimal.ONE,BigDecimal.ONE,null,null);
+        var snapshot=new InventoryModels.Snapshot(info,List.of(material.apply(fresh),material.apply(existing),material.apply(blank),material.apply(ambiguous),
+            new InventoryModels.Material(4,ambiguous,"盘点名称","个",null,null,null,null)));
+        doReturn(List.of(info)).when(inventoryGateway).recent(any(),anyString());
+        doReturn(snapshot).when(inventoryGateway).detail(any(),anyString(),anyString());
+        try(Browser member=new Browser();Browser outsider=new Browser()) {
+            member.login("inventory-draft-owner@example.com");outsider.login("inventory-draft-outsider@example.com");
+            String path="/manyibao-accounts/"+account.id()+"/inventory";
+            long document=member.request("POST",path+"/sync",null,true).body().get(0).path("id").asLong();
+            assertThat(outsider.request("POST",path+"/"+document+"/fetch",null,true).status()).isEqualTo(404);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_materials WHERE code=?",Integer.class,fresh)).isZero();
+            assertThat(member.request("POST",path+"/"+document+"/fetch",null,true).status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_materials WHERE code=?",String.class,fresh)).isEqualTo("盘点名称");
+            assertThat(jdbc.queryForObject("SELECT standard_unit FROM catalog_materials WHERE code=?",String.class,fresh)).isEqualTo("片");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_materials WHERE code=?",String.class,existing)).isEqualTo("已有名称");
+            assertThat(jdbc.queryForObject("SELECT standard_unit FROM catalog_materials WHERE code=?",String.class,existing)).isEqualTo("克");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_materials WHERE code=?",String.class,blank)).isEqualTo("保留名称");
+            assertThat(jdbc.queryForObject("SELECT standard_unit FROM catalog_materials WHERE code=?",String.class,blank)).isEqualTo("片");
+            assertThat(jdbc.queryForObject("SELECT standard_unit FROM catalog_materials WHERE code=?",String.class,ambiguous)).isNull();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'code' LIKE ?",Integer.class,prefix+"%")).isZero();
+            assertThat(member.request("GET",path+"/"+document,null,false).status()).isEqualTo(200);
+            String ledger=member.request("POST",path+"/"+document+"/ledgers",null,true).body().path("id").asString();
+            assertThat(member.request("GET",path+"/ledgers/"+ledger,null,false).status()).isEqualTo(200);
+            verify(inventoryGateway,times(1)).detail(any(),anyString(),anyString());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_materials WHERE code LIKE ?",Integer.class,prefix+"%")).isEqualTo(4);
+        } finally {
+            jdbc.update("DELETE FROM catalog_materials WHERE code LIKE ?",prefix+"%");
+        }
+    }
+
+    @Test
+    void catalogProductStatusFilterUsesEffectiveStatusBeforePagination() throws Exception {
+        String prefix="FILTER-"+UUID.randomUUID();
+        for(String suffix:List.of("A","B","C")) jdbc.update("INSERT INTO catalog_products(code,name) VALUES(?,?)",prefix+suffix,"筛选商品"+suffix);
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,'11003',1)",prefix+"C");
+        for(String special:com.wallace.whocool.service.CatalogTables.SPECIAL_STATUSES) jdbc.update("INSERT INTO catalog_products(code,name,status) VALUES(?,?,?)",prefix+special,"特殊商品",special);
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,'11003',1)",prefix+"_已下架");
+        try(Browser admin=new Browser()) {
+            admin.login("admin");
+            String path="/admin/catalog/catalog_products?query="+prefix+"&size=1";
+            var first=admin.request("GET",path+"&status=未记录",null,false);
+            assertThat(first.status()).isEqualTo(200);
+            assertThat(first.body().path("total").asInt()).isEqualTo(2);
+            assertThat(first.body().path("items").get(0).path("code").asString()).isEqualTo(prefix+"A");
+            var second=admin.request("GET",path+"&status=未记录&page=2",null,false);
+            assertThat(second.body().path("items").get(0).path("code").asString()).isEqualTo(prefix+"B");
+            assertThat(second.body().path("total").asInt()).isEqualTo(2);
+            var recorded=admin.request("GET",path+"&status=已记录",null,false);
+            assertThat(recorded.body().path("total").asInt()).isEqualTo(1);
+            assertThat(recorded.body().path("items").get(0).path("code").asString()).isEqualTo(prefix+"C");
+            for(String special:com.wallace.whocool.service.CatalogTables.SPECIAL_STATUSES) {
+                var result=admin.request("GET",path+"&status="+special,null,false);
+                assertThat(result.status()).isEqualTo(200);
+                assertThat(result.body().path("total").asInt()).isEqualTo(1);
+                assertThat(result.body().path("items").get(0).path("status").asString()).isEqualTo(special);
+            }
+            assertThat(admin.request("GET",path,null,false).body().path("total").asInt()).isEqualTo(8);
+            assertThat(admin.request("GET",path+"&status=INVALID",null,false).status()).isEqualTo(400);
+            assertThat(admin.request("GET","/admin/catalog/catalog_materials?status=已记录",null,false).status()).isEqualTo(400);
+        } finally {
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code LIKE ?",prefix+"%");
+            jdbc.update("DELETE FROM catalog_products WHERE code LIKE ?",prefix+"%");
+        }
+    }
+
     private InventoryModels.Summary inventorySummary(String username) {
         boolean first=username.equals("store-a");
         return new InventoryModels.Summary("900",first?"101":"202",first?"门店A":"门店B","ORG",LocalDate.of(2026,9,30),"INV900","");
@@ -704,7 +779,7 @@ class WallaceWhocoolApplicationTests {
                     assertThat(denied.request(method,"/admin/catalog/catalog_products",payload,true).status()).isEqualTo(403);
             }
             assertThat(admin.login("admin").status()).isEqualTo(200);
-            assertThat(admin.request("GET","/admin/catalog/tables",null,false).body().size()).isEqualTo(5);
+            assertThat(admin.request("GET","/admin/catalog/tables",null,false).body().size()).isEqualTo(6);
             assertThat(admin.request("GET","/admin/catalog/app_users",null,false).status()).isEqualTo(404);
             assertThat(admin.request("GET","/admin/catalog/catalog_products?page=0",null,false).status()).isEqualTo(400);
             assertThat(admin.request("POST","/admin/catalog/catalog_products",payload,false).status()).isEqualTo(403);
@@ -758,13 +833,13 @@ class WallaceWhocoolApplicationTests {
             assertThat(delivery.path("conversion_factor").asString()).isEqualTo("25.125");
             assertThat(delivery.path("delivery_code").asString()).isEqualTo("D-TEST");
             assertThat(delivery.path("id").isMissingNode()).isTrue();
-            var deliveryEditValues=new java.util.HashMap<>(deliveryValues);deliveryEditValues.remove("delivery_code");deliveryEditValues.put("conversion_factor","26.125");
-            var deliveryEdit=Map.of("keys",Map.of("delivery_code","D-TEST"),"version",delivery.path("version").asString(),"values",deliveryEditValues);
+            var deliveryEditValues=new java.util.HashMap<>(deliveryValues);deliveryEditValues.remove("delivery_code");deliveryEditValues.remove("delivery_unit");deliveryEditValues.put("conversion_factor","26.125");
+            var deliveryEdit=Map.of("keys",Map.of("delivery_code","D-TEST","delivery_unit","袋"),"version",delivery.path("version").asString(),"values",deliveryEditValues);
             assertThat(admin.request("PUT","/admin/catalog/catalog_delivery_options",deliveryEdit,true).status()).isEqualTo(204);
             assertThat(admin.request("PUT","/admin/catalog/catalog_delivery_options",deliveryEdit,true).status()).isEqualTo(409);
             var latestDelivery=admin.request("GET","/admin/catalog/catalog_delivery_options?query=D-TEST",null,false).body().path("items").get(0);
             assertThat(latestDelivery.path("conversion_factor").asString()).isEqualTo("26.125");
-            assertThat(admin.request("DELETE","/admin/catalog/catalog_delivery_options",Map.of("keys",Map.of("delivery_code","D-TEST"),"version",latestDelivery.path("version").asString()),true).status()).isEqualTo(204);
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_delivery_options",Map.of("keys",Map.of("delivery_code","D-TEST","delivery_unit","袋"),"version",latestDelivery.path("version").asString()),true).status()).isEqualTo(204);
             assertThat(admin.request("DELETE","/admin/catalog/catalog_products",delete,true).status()).isEqualTo(204);
             var m=admin.request("GET","/admin/catalog/catalog_materials?query="+material,null,false).body().path("items").get(0);
             assertThat(admin.request("DELETE","/admin/catalog/catalog_materials",Map.of("keys",Map.of("code",material),"version",m.path("version").asString()),true).status()).isEqualTo(204);
@@ -819,6 +894,231 @@ class WallaceWhocoolApplicationTests {
             assertThat(admin.request("PUT","/admin/catalog/recipes/"+code,Map.of("version",changed.path("version").asString(),"lines",List.of()),true).status()).isEqualTo(204);
             assertThat(admin.request("GET","/admin/catalog/catalog_products?query="+code,null,false).body().path("items").get(0).path("status").asString()).isEqualTo("未记录");
         }
+    }
+
+    @Test
+    void demandQueriesRequireLoginCsrfAndAccountOwnership() throws Exception {
+        createAccount("demand@example.com", userRoleId);
+        createAccount("demand-other@example.com", userRoleId);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(demandGateway.demandPage(any(), anyString(), anyInt())).thenAnswer(call -> {
+            calls.incrementAndGet();
+            var business = (com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0);
+            assertThat(business.username()).isEqualTo("demand-store");
+            assertThat((String)call.getArgument(1)).isEqualTo("private-business-password");
+            return new com.wallace.whocool.vo.PageView<>(List.of(
+                new com.wallace.whocool.vo.DemandModels.Delivery("90071992547409930", "101", "测试门店", "PS001", "YH001",
+                    LocalDate.of(2026,10,28), "9", "供应商", "YQS")), 1, call.getArgument(2), 30);
+        });
+        try (Browser owner = new Browser(); Browser other = new Browser(); Browser guest = new Browser()) {
+            owner.login("demand@example.com"); other.login("demand-other@example.com");
+            var created = owner.request("POST", "/manyibao-accounts", Map.of("username", "demand-store",
+                "password", "private-business-password", "remark", "要货测试"), true);
+            assertThat(created.status()).isEqualTo(201);
+            long id = created.body().path("id").asLong();
+            String endpoint = "/manyibao-accounts/" + id + "/demand/query";
+            assertThat(guest.request("POST", endpoint, null, true).status()).isEqualTo(401);
+            assertThat(owner.request("POST", endpoint, null, false).status()).isEqualTo(403);
+            assertThat(other.request("POST", endpoint, null, true).status()).isEqualTo(404);
+            assertThat(owner.request("POST", endpoint + "?page=0", null, true).status()).isEqualTo(400);
+            assertThat(owner.request("POST", endpoint + "?page=501", null, true).status()).isEqualTo(400);
+            assertThat(calls.get()).isZero();
+            var result = owner.request("POST", endpoint, null, true);
+            assertThat(result.status()).isEqualTo(200);
+            assertThat(result.body().path("items").get(0).path("id").asString()).isEqualTo("90071992547409930");
+            assertThat(result.raw()).doesNotContain("private-business-password", "ciphertext", "x-token");
+            assertThat(calls.get()).isEqualTo(1);
+        }
+    }
+    @Test
+    void demandSummaryPersistsMergedDetailsReusesDatabaseCacheAndHonorsSelection() throws Exception {
+        createAccount("cache-owner@example.com",userRoleId);
+        long foreignOwner=createAccount("cache-other@example.com",userRoleId);
+        var a=demandDelivery("9001","YH-CACHE","101"); var b=demandDelivery("9002","YH-CACHE","101");
+        var unselected=demandDelivery("9004","YH-CACHE","101"); var single=demandDelivery("9003","","101");
+        when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(a,b,single),3,1,30));
+        var fetches=new java.util.concurrent.atomic.AtomicInteger();
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenAnswer(call -> {
+            fetches.incrementAndGet();
+            var requested=(com.wallace.whocool.vo.DemandModels.Delivery)call.getArgument(2);
+            return requested.id().equals("9003")?List.of(demandDetail(single,"4")):
+                List.of(demandDetail(a,"2"),demandDetail(b,"3"),demandDetail(unselected,"7"));
+        });
+        try(Browser owner=new Browser();Browser other=new Browser();Browser guest=new Browser()) {
+            owner.login("cache-owner@example.com");other.login("cache-other@example.com");
+            var created=owner.request("POST","/manyibao-accounts",Map.of("username","cache-store","password","private-password","remark","缓存测试"),true);
+            assertThat(created.status()).isEqualTo(201);
+            long account=created.body().path("id").asLong();String base="/manyibao-accounts/"+account+"/demand";
+            assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            var first=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),true);
+            assertThat(first.status()).isEqualTo(200);assertThat(first.body().path("goods").get(0).path("quantity").asString()).isEqualTo("2");
+            assertThat(fetches.get()).isEqualTo(1);
+            var two=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001","9002")),true);
+            assertThat(two.status()).isEqualTo(200);assertThat(two.body().path("goods").get(0).path("quantity").asString()).isEqualTo("5");
+            assertThat(two.body().path("cachedCount").asInt()).isEqualTo(2);assertThat(fetches.get()).isEqualTo(1);
+            var all=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001","9002","9003")),true);
+            assertThat(all.status()).isEqualTo(200);assertThat(all.body().path("goods").get(0).path("quantity").asString()).isEqualTo("9");
+            assertThat(all.body().path("orderCount").asInt()).isEqualTo(2);assertThat(fetches.get()).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_documents WHERE account_id=? AND detail_json IS NOT NULL",Integer.class,account)).isEqualTo(4);
+            String before=jdbc.queryForObject("SELECT detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account);
+            doThrow(new IllegalStateException("Cached requests must not reach upstream")).when(demandGateway).demandDetails(any(),anyString(),any());
+            assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            var cached=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001","9002","9003")),true);
+            assertThat(cached.status()).isEqualTo(200);assertThat(cached.body().path("cachedCount").asInt()).isEqualTo(3);
+            assertThat(cached.body().path("goods").get(0).path("quantity").asString()).isEqualTo("9");
+            assertThat(jdbc.queryForObject("SELECT detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account)).isEqualTo(before);
+            // 普通用户上报全部未匹配项，服务端从缓存提取四项资料，并按编码去重。
+            var selection=Map.of("deliveryIds",List.of("9001","9002","9003"));
+            var report=owner.request("POST",base+"/report-unmatched",selection,true);
+            assertThat(report.status()).isEqualTo(200);
+            assertThat(report.body().path("reportedCount").asInt()).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_options WHERE delivery_code='D-CACHE'",Integer.class)).isZero();
+            var draft=jdbc.queryForMap("SELECT data->>'delivery_name' AS delivery_name,data->>'specification' AS specification,data->>'delivery_unit' AS delivery_unit,data->>'material_code' AS material_code,data->>'conversion_factor' AS conversion_factor,data->>'conversion_unit' AS conversion_unit FROM catalog_pending_items WHERE data->>'delivery_code'='D-CACHE'");
+            assertThat(draft.get("delivery_name")).isEqualTo("测试货物");
+            assertThat(draft.get("specification")).isEqualTo("规格");
+            assertThat(draft.get("delivery_unit")).isEqualTo("箱");
+            assertThat(draft.get("material_code")).isNull();
+            assertThat(draft.get("conversion_factor")).isNull();
+            assertThat(draft.get("conversion_unit")).isNull();
+            var repeat=owner.request("POST",base+"/report-unmatched",selection,true);
+            assertThat(repeat.status()).isEqualTo(200);
+            assertThat(repeat.body().path("reportedCount").asInt()).isZero();
+            assertThat(repeat.body().path("existingCount").asInt()).isEqualTo(1);
+            assertThat(other.request("POST",base+"/report-unmatched",selection,true).status()).isEqualTo(404);
+            assertThat(guest.request("POST",base+"/report-unmatched",selection,true).status()).isEqualTo(401);
+            assertThat(owner.request("POST",base+"/report-unmatched",selection,false).status()).isEqualTo(403);
+            assertThat(owner.request("POST",base+"/report-unmatched",Map.of("deliveryIds",List.of("999999")),true).status()).isEqualTo(404);
+            assertThat(owner.request("GET","/admin/catalog/catalog_delivery_options",null,false).status()).isEqualTo(403);
+            try(Browser admin=new Browser()) {
+                admin.login("admin");
+                var pending=admin.request("GET","/admin/catalog/pending?query=D-CACHE",null,false);
+                assertThat(pending.status()).isEqualTo(200);
+                var row=pending.body().path("items").get(0);
+                assertThat(row.path("target_table").asString()).isEqualTo("catalog_delivery_options");
+                assertThat(row.path("missing_labels").asString()).contains("物料编码","换算系数");
+                var completed=Map.of("keys",Map.of("delivery_code","D-CACHE"),"version",row.path("version").asString(),
+                    "values",Map.of("delivery_code","D-CACHE","delivery_name","管理员补齐货物","specification","新规格","delivery_unit","箱",
+                        "material_code","11003","conversion_factor","10","conversion_unit","片"));
+                String completePath="/admin/catalog/pending/"+row.path("id").asString()+"/complete";
+                assertThat(owner.request("POST",completePath,completed,true).status()).isEqualTo(403);
+                assertThat(admin.request("POST",completePath,completed,false).status()).isEqualTo(403);
+                assertThat(admin.request("POST",completePath,Map.of("version",row.path("version").asString(),"values",Map.of()),true).status()).isEqualTo(400);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'delivery_code'='D-CACHE'",Integer.class)).isEqualTo(1);
+                assertThat(admin.request("POST",completePath,completed,true).status()).isEqualTo(204);
+                assertThat(admin.request("POST",completePath,completed,true).status()).isEqualTo(409);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'delivery_code'='D-CACHE'",Integer.class)).isZero();
+                // 同一张待完善表还可保存商品、物料和组合业务主键的配方，无配送字段依赖。
+                var targets=List.of("catalog_products","catalog_materials","catalog_recipe_lines");
+                var data=List.of(Map.of("code","P-PENDING","name","待完善商品"),Map.of("code","M-PENDING","name","待完善物料","standard_unit","克"),
+                    Map.of("product_code","P-PENDING","material_code","M-PENDING","quantity","2"));
+                var keys=List.of(Map.of("code","P-PENDING"),Map.of("code","M-PENDING"),Map.of("product_code","P-PENDING","material_code","M-PENDING"));
+                for(int index=0;index<targets.size();index++) {
+                    var completeValues=new java.util.LinkedHashMap<String,String>(data.get(index));
+                    if(index==0)completeValues.put("status",null);
+                    long pendingId=jdbc.queryForObject("INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields) VALUES(?,?::jsonb,?::jsonb,'[]') RETURNING id",Long.class,
+                        targets.get(index),JSON.writeValueAsString(keys.get(index)),JSON.writeValueAsString(completeValues));
+                    String pendingVersion=jdbc.queryForObject("SELECT xmin::text FROM catalog_pending_items WHERE id=?",String.class,pendingId);
+                    assertThat(admin.request("POST","/admin/catalog/pending/"+pendingId+"/complete",Map.of("version",pendingVersion,"values",completeValues),true).status()).isEqualTo(204);
+                }
+            }
+            var afterCompletion=owner.request("POST",base+"/report-unmatched",selection,true);
+            assertThat(afterCompletion.status()).isEqualTo(200);
+            assertThat(afterCompletion.body().path("reportedCount").asInt()).isZero();
+            assertThat(jdbc.queryForObject("SELECT delivery_name FROM catalog_delivery_options WHERE delivery_code='D-CACHE'",String.class)).isEqualTo("管理员补齐货物");
+            assertThat(fetches.get()).isEqualTo(2);
+            // A newly constructed cache service has no in-memory state and must still use the database.
+            var mapper=demandDocuments;
+            var newCache=new com.wallace.whocool.service.DemandCacheService(businessAccounts,mapper,businessCipher,demandGateway,transactions,JSON);
+            long actualOwner=jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id=?",Long.class,account);
+            assertThat(newCache.detail(actualOwner,account,"9001").detail().lines().getFirst().quantity()).isEqualByComparingTo("2");
+            assertThat(other.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(404);
+            assertThat(guest.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(401);
+            assertThat(owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),false).status()).isEqualTo(403);
+            assertThat(owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001","9001")),true).status()).isEqualTo(400);
+            assertThat(owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of()),true).status()).isEqualTo(400);
+            assertThat(owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("999999")),true).status()).isEqualTo(404);
+            var another=owner.request("POST","/manyibao-accounts",Map.of("username","other-cache-store","password","password","remark",""),true).body().path("id").asLong();
+            assertThat(owner.request("POST","/manyibao-accounts/"+another+"/demand/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(404);
+            assertThat(owner.request("PUT","/manyibao-accounts/"+account,Map.of("username","rebound-store","password","","remark",""),true).status()).isEqualTo(409);
+            org.assertj.core.api.Assertions.assertThatThrownBy(()->jdbc.update("UPDATE manyibao_accounts SET username='forbidden-rebind' WHERE id=?",account)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(()->jdbc.update("INSERT INTO demand_documents(owner_id,account_id,remote_id,store_id,store_name,deliver_date) VALUES(?,?,'999','101','bad',CURRENT_DATE)",foreignOwner,account)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(cached.raw()).doesNotContain("private-password","passwordCiphertext","x-token");
+        }
+    }
+
+    @Test
+    void demandCacheRejectsForeignMergedChildrenWithoutSavingPartialDetails() throws Exception {
+        createAccount("cache-atomic@example.com",userRoleId);
+        var a=demandDelivery("1101","YH-ATOMIC","101"); var b=demandDelivery("1102","YH-ATOMIC","101");
+        when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(a,b),2,1,30));
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(demandDetail(a,"2"),demandDetail(demandDelivery("1102","YH-ATOMIC","999"),"3")));
+        try(Browser owner=new Browser()) {
+            owner.login("cache-atomic@example.com");
+            long account=owner.request("POST","/manyibao-accounts",Map.of("username","atomic-store","password","password","remark",""),true).body().path("id").asLong();
+            String base="/manyibao-accounts/"+account+"/demand";
+            assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            assertThat(owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("1101")),true).status()).isEqualTo(502);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_documents WHERE account_id=? AND detail_json IS NOT NULL",Integer.class,account)).isZero();
+            when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(demandDetail(a,"2"),demandDetail(b,"3")));
+            var retried=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("1101","1102")),true);
+            assertThat(retried.status()).isEqualTo(200);assertThat(retried.body().path("goods").get(0).path("quantity").asString()).isEqualTo("5");
+        }
+    }
+
+    @Test
+    void demandReportUnitMismatchStoresActualUnitAndUpdatesOnlyAfterAdminCompletion() throws Exception {
+        createAccount("unit-report@example.com",userRoleId);
+        var delivery=demandDelivery("1201","","101");
+        var line=new com.wallace.whocool.vo.DemandModels.Line("L1201","D-UNIT-REPORT","待核对腿肉","25片/包","包",new BigDecimal("2"),null,null,null);
+        jdbc.update("INSERT INTO catalog_delivery_options(delivery_code,delivery_name,specification,delivery_unit,material_code,conversion_factor,conversion_unit) VALUES('D-UNIT-REPORT','原腿肉','150片/箱','箱','11003',150,'片')");
+        when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30));
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(new com.wallace.whocool.vo.DemandModels.Detail(delivery,List.of(line))));
+        try(Browser owner=new Browser();Browser admin=new Browser()) {
+            owner.login("unit-report@example.com");admin.login("admin");
+            var account=owner.request("POST","/manyibao-accounts",Map.of("username","unit-store","password","private-password","remark",""),true);
+            String base="/manyibao-accounts/"+account.body().path("id").asLong()+"/demand";
+            var selected=Map.of("deliveryIds",List.of("1201"));
+            assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            assertThat(owner.request("POST",base+"/summary",selected,true).body().path("goods").get(0).path("mapping").path("status").asString()).startsWith("配送单位不一致：");
+            var first=owner.request("POST",base+"/report-unmatched",selected,true);
+            assertThat(first.status()).isEqualTo(200);assertThat(first.body().path("reportedCount").asInt()).isEqualTo(1);
+            var stored=jdbc.queryForMap("SELECT action,base_version,data->>'delivery_unit' AS unit,data->>'material_code' AS material,data->>'conversion_factor' AS factor,data->>'conversion_unit' AS conversion_unit FROM catalog_pending_items WHERE data->>'delivery_code'='D-UNIT-REPORT'");
+            assertThat(stored.get("action")).isEqualTo("create");assertThat(stored.get("base_version")).isNull();
+            assertThat(stored.get("unit")).isEqualTo("包");assertThat(stored.get("material")).isEqualTo("11003");
+            assertThat(stored.get("factor")).isNull();assertThat(stored.get("conversion_unit")).isEqualTo("片");
+            assertThat(jdbc.queryForObject("SELECT delivery_unit FROM catalog_delivery_options WHERE delivery_code='D-UNIT-REPORT'",String.class)).isEqualTo("箱");
+            assertThat(owner.request("POST",base+"/report-unmatched",selected,true).body().path("existingCount").asInt()).isEqualTo(1);
+            var pending=admin.request("GET","/admin/catalog/pending?query=D-UNIT-REPORT",null,false).body().path("items").get(0);
+            assertThat(pending.path("missing_labels").asString()).isEqualTo("换算系数");
+            String complete="/admin/catalog/pending/"+pending.path("id").asString()+"/complete";
+            var values=Map.of("delivery_code","D-UNIT-REPORT","delivery_name","待核对腿肉","specification","25片/包","delivery_unit","包","material_code","11003","conversion_factor","25","conversion_unit","片");
+            var body=Map.of("version",pending.path("version").asString(),"values",values);
+            assertThat(owner.request("POST",complete,body,true).status()).isEqualTo(403);
+            assertThat(admin.request("POST",complete,body,true).status()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_options WHERE delivery_code='D-UNIT-REPORT'",Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT conversion_factor FROM catalog_delivery_options WHERE delivery_code='D-UNIT-REPORT' AND delivery_unit='箱'",BigDecimal.class)).isEqualByComparingTo("150");
+            assertThat(jdbc.queryForObject("SELECT conversion_factor FROM catalog_delivery_options WHERE delivery_code='D-UNIT-REPORT' AND delivery_unit='包'",BigDecimal.class)).isEqualByComparingTo("25");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'delivery_code'='D-UNIT-REPORT'",Integer.class)).isZero();
+            assertThat(owner.request("POST",base+"/report-unmatched",selected,true).body().path("reportedCount").asInt()).isZero();
+            assertThat(owner.request("POST",base+"/summary",selected,true).body().path("goods").get(0).path("mapping").path("quantity").asString()).isEqualTo("50");
+            // 同一编码的箱和包各自编辑与删除，不会误操作另一行。
+            var all=admin.request("GET","/admin/catalog/catalog_delivery_options?query=D-UNIT-REPORT",null,false).body().path("items");
+            tools.jackson.databind.JsonNode box=null,pack=null;
+            for(var item:all) {if(item.path("delivery_unit").asString().equals("箱"))box=item;else pack=item;}
+            var boxValues=Map.of("material_code","11003","delivery_name","箱规格修订","specification","151片/箱","conversion_factor","151","conversion_unit","片");
+            assertThat(admin.request("PUT","/admin/catalog/catalog_delivery_options",Map.of("keys",Map.of("delivery_code","D-UNIT-REPORT","delivery_unit","箱"),"version",box.path("version").asString(),"values",boxValues),true).status()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT conversion_factor FROM catalog_delivery_options WHERE delivery_code='D-UNIT-REPORT' AND delivery_unit='包'",BigDecimal.class)).isEqualByComparingTo("25");
+            assertThat(admin.request("POST","/admin/catalog/catalog_delivery_options",Map.of("values",values),true).status()).isEqualTo(409);
+            assertThat(admin.request("DELETE","/admin/catalog/catalog_delivery_options",Map.of("keys",Map.of("delivery_code","D-UNIT-REPORT","delivery_unit","包"),"version",pack.path("version").asString()),true).status()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_options WHERE delivery_code='D-UNIT-REPORT' AND delivery_unit='箱'",Integer.class)).isEqualTo(1);
+        }
+    }
+
+    private com.wallace.whocool.vo.DemandModels.Delivery demandDelivery(String id,String order,String store) {
+        return new com.wallace.whocool.vo.DemandModels.Delivery(id,store,"门店"+store,"PS"+id,order,LocalDate.of(2026,10,27),"9","供应商","YQS");
+    }
+    private com.wallace.whocool.vo.DemandModels.Detail demandDetail(com.wallace.whocool.vo.DemandModels.Delivery info,String quantity) {
+        return new com.wallace.whocool.vo.DemandModels.Detail(info,List.of(new com.wallace.whocool.vo.DemandModels.Line("L"+info.id(),"D-CACHE","测试货物","规格","箱",new BigDecimal(quantity),null,null,null)));
     }
 
     private void configureInventoryGateway() {

@@ -4,11 +4,12 @@ import path from 'node:path'
 const owner = { id: 1, username: 'admin', displayName: '超级管理员', email: null, enabled: true, superAdmin: true, createdAt: '2026-10-27T00:00:00Z', roles: ['SUPER_ADMIN'], permissions: ['users:read','users:write','roles:read','roles:write'], directPermissions: [] }
 const field = (name: string, label: string, required = false, editable = true, type = 'text') => ({ name, label, required, editable, type })
 const tables = [
+  { name:'catalog_pending_items',label:'待完善',description:'待补齐资料',editable:false,keys:['id'],generatedKey:true,fields:[field('target_label','资料类型',false,false),field('record_code','编码',false,false),field('record_name','名称',false,false),field('missing_labels','待补内容',false,false),field('created_at','上报时间',false,false)] },
   { name: 'catalog_products', label: '商品', description: '记录状态由配方自动计算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','商品编码',true),field('name','商品名称',true),field('status','状态',false,true,'status')] },
   { name: 'catalog_materials', label: '物料', description: '标准单位用于配方用量与配送换算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','物料编码',true),field('name','物料名称',true),field('standard_unit','标准单位')] },
   ...[['catalog_recipe_lines','配方明细']].map(([name,label]) => ({ name,label,description:'维护要货基础资料',editable:true,keys:['id'],generatedKey:true,fields:[field('id','记录编号',false,false)] })),
   { name:'catalog_supplier_materials',label:'供应商台账',description:'维护供应商',editable:true,keys:['manyibao_material_id'],generatedKey:false,fields:[field('manyibao_material_id','物料ID',true),field('material_name','物料名称',true),field('supplier_name','供应商'),field('contact_phone','联系电话'),field('storage_condition','保存条件',true)] },
-  { name:'catalog_delivery_options',label:'配送规格',description:'维护配送规格及换算关系',editable:true,keys:['delivery_code'],generatedKey:false,fields:[field('delivery_code','配送编码',true),field('material_code','物料编码',true),field('delivery_name','配送名称',true),field('specification','规格'),field('delivery_unit','配送单位'),field('conversion_factor','换算系数',true,true,'decimal'),field('conversion_unit','换算单位')] },
+  { name:'catalog_delivery_options',label:'配送规格',description:'维护配送规格及换算关系',editable:true,keys:['delivery_code','delivery_unit'],generatedKey:false,fields:[field('delivery_code','配送编码',true),field('material_code','物料编码',true),field('delivery_name','配送名称',true),field('specification','规格'),field('delivery_unit','配送单位',true),field('conversion_factor','换算系数',true,true,'decimal'),field('conversion_unit','换算单位')] },
 ]
 
 async function setup(page: Page, user: typeof owner | null = owner) {
@@ -42,7 +43,7 @@ async function setup(page: Page, user: typeof owner | null = owner) {
         if(method==='GET') {await route.fulfill({json:{productCode:code,productName:product.name,version:recipeVersion,lines:recipeLines}});return}
         const body=route.request().postDataJSON()
         if(conflict || body.version!==recipeVersion) {await route.fulfill({status:409,json:{message:'配方已被修改，请重新打开后编辑'}});return}
-        recipeLines=body.lines.map((line:{id:string|null;materialCode:string;quantity:string},index:number)=>{const m=materialChoices.find(m=>m.code===line.materialCode)!;return {...line,id:line.id||String(index+10),materialName:m.name,unit:m.unit}})
+        recipeLines=body.lines.map((line:{id:string|null;materialCode:string;quantity:string},index:number)=>{const m=[...materialChoices,{code:'M999',name:'后续物料',unit:'包'}].find(m=>m.code===line.materialCode)!;return {...line,id:line.id||String(index+10),materialName:m.name,unit:m.unit}})
         recipeVersion+='x'
         product.recipe_line_count=String(recipeLines.length)
         product.recipe_summary=recipeLines.map(line=>`${line.materialName} × ${line.quantity} ${line.unit}`).join('；')
@@ -53,6 +54,8 @@ async function setup(page: Page, user: typeof owner | null = owner) {
         let data: Record<string,string>[] = endpoint.endsWith('/catalog_products') ? products : endpoint.endsWith('/catalog_supplier_materials') ? supplierRows : endpoint.endsWith('/catalog_delivery_options') ? deliveryRows : endpoint.endsWith('/catalog_recipe_lines') ? products.filter(p=>Number(p.recipe_line_count)>0).map(p=>({product_code:p.code,product_name:p.name,recipe_summary:p.recipe_summary,recipe_line_count:p.recipe_line_count,recipe_version:recipeVersion})) : endpoint.endsWith('/catalog_materials') ? materialRows : [{ id:'1',values_json:'["010100001","香辣鸡腿堡"]',version:'100' }]
         const query = url.searchParams.get('query') || ''
         data = data.filter(row => Object.values(row).some(value => String(value ?? '').includes(query)))
+        const status = url.searchParams.get('status') || ''
+        if (status) data = data.filter(row => row.status === status)
         const current = Number(url.searchParams.get('page') || 1)
         await route.fulfill({json:{items:data.slice((current-1)*20,current*20),total:data.length,page:current,size:20}}); return
       }
@@ -71,9 +74,9 @@ async function setup(page: Page, user: typeof owner | null = owner) {
       }
       if(endpoint.endsWith('/catalog_delivery_options')) {
         if(method==='POST') deliveryRows.push({...body.values,version:'101'})
-        else if(!body.keys?.delivery_code || body.keys.id) {await route.fulfill({status:400,json:{message:'必须使用配送编码'}});return}
-        else if(method==='PUT') deliveryRows=deliveryRows.map(row=>row.delivery_code===body.keys.delivery_code ? {...row,...body.values,version:'102'}:row)
-        else if(method==='DELETE') deliveryRows=deliveryRows.filter(row=>row.delivery_code!==body.keys.delivery_code)
+        else if(!body.keys?.delivery_code || !body.keys?.delivery_unit || body.keys.id) {await route.fulfill({status:400,json:{message:'必须使用配送编码'}});return}
+        else if(method==='PUT') deliveryRows=deliveryRows.map(row=>row.delivery_code===body.keys.delivery_code && row.delivery_unit===body.keys.delivery_unit ? {...row,...body.values,version:'102'}:row)
+        else if(method==='DELETE') deliveryRows=deliveryRows.filter(row=>row.delivery_code!==body.keys.delivery_code || row.delivery_unit!==body.keys.delivery_unit)
         await route.fulfill({status:method==='POST'?201:204,body:''});return
       }
       if (method === 'POST') products.unshift({...body.values,status:body.values.status||'未记录',status_override:body.values.status||'',recipe_line_count:'0',recipe_summary:'',version:'101'})
@@ -150,14 +153,14 @@ test('桌面与手机页面布局', async ({page}) => {
   await setup(page); await page.goto('/catalog')
   await expect(page.getByRole('cell',{name:'香辣鸡腿堡',exact:true})).toBeVisible()
   const tabs=page.getByRole('navigation',{name:'资料分类'}).getByRole('button')
-  await expect(tabs).toHaveText(['商品','物料','配方','配送','供应商'])
+  await expect(tabs).toHaveText(['商品','物料','配方','配送','供应商','待完善'])
   await expect(page.getByRole('heading')).toHaveCount(0)
   await expect(page.getByText('仅 admin 可见',{exact:true})).toHaveCount(0)
   await expect(page.getByText('维护要货计算使用的商品、配方与配送资料。',{exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'导入检查',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'来源批次',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'原始记录',exact:true})).toHaveCount(0)
-  await expect(page.getByRole('columnheader',{name:'状态',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'按 状态 过滤',exact:true})).toBeVisible()
   for (const label of ['来源批次','来源行号','分类 / 原状态','备注','记录编号'])
     await expect(page.getByRole('columnheader',{name:label,exact:true})).toHaveCount(0)
   await page.setViewportSize({width:1440,height:1000})
@@ -181,6 +184,32 @@ test('桌面与手机页面布局', async ({page}) => {
   await page.getByRole('button',{name:'新增供应商',exact:true}).click()
   await expect(page.getByRole('textbox',{name:'物料ID',exact:true})).toBeVisible()
 })
+test('商品状态列筛选全部商品并与搜索分页配合', async ({page}) => {
+  await setup(page);await page.goto('/catalog')
+  await page.getByRole('button',{name:'下一页',exact:true}).click()
+  await expect(page.getByRole('cell',{name:'测试商品 21',exact:true})).toBeVisible()
+  const filter=page.getByRole('button',{name:'按 状态 过滤',exact:true})
+  await filter.click()
+  const filtered=page.waitForRequest(request=>new URL(request.url()).searchParams.get('status')==='已记录')
+  await page.getByText('已记录',{exact:true}).last().click()
+  expect(new URL((await filtered).url()).searchParams.get('page')).toBe('1')
+  await expect(page.getByText('共 1 条',{exact:true})).toBeVisible()
+  await expect(page.getByRole('cell',{name:'香辣鸡腿堡',exact:true})).toBeVisible()
+  await filter.click()
+  await page.getByText('未记录',{exact:true}).last().click()
+  await expect(page.getByText('共 20 条',{exact:true})).toBeVisible()
+  await page.getByRole('textbox',{name:'搜索资料',exact:true}).fill('测试商品 21')
+  await page.getByRole('button',{name:'搜索',exact:true}).click()
+  await expect(page.getByText('共 1 条',{exact:true})).toBeVisible()
+  await expect(page.getByRole('cell',{name:'测试商品 21',exact:true})).toBeVisible()
+  await filter.click()
+  await page.getByText('已下架',{exact:true}).last().click()
+  await expect(page.getByText('共 0 条',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'物料',exact:true}).click()
+  await page.getByRole('button',{name:'商品',exact:true}).click()
+  await expect(page.getByText('共 21 条',{exact:true})).toBeVisible()
+})
+
 test('商品状态下拉枚举特殊状态，记录数量悬浮显示真实配方', async ({page}) => {
   await setup(page); await page.goto('/catalog')
   await page.getByLabel('2 条配方明细').hover()
@@ -224,6 +253,32 @@ test('配方按商品关联展示，编辑消耗后汇总更新，清空后自�
   await expect(product).toContainText('未记录')
   await expect(page.getByLabel('2 条配方明细')).toHaveCount(0)
 })
+test('配方物料支持名称编码搜索且不混入旧结果',async ({page})=>{
+  await setup(page);await page.goto('/catalog')
+  await page.getByRole('button',{name:'配方',exact:true}).click()
+  await page.getByRole('button',{name:'编辑',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'编辑商品配方'})
+  const material=dialog.getByRole('combobox',{name:'物料 1',exact:true})
+  await expect(dialog.getByRole('textbox',{name:'用量 1',exact:true})).toBeEnabled()
+  await material.fill('沙拉')
+  await expect(page.getByRole('option',{name:'沙拉酱（21004）',exact:true})).toBeVisible()
+  await expect(page.getByRole('option',{name:'腿肉（11003）',exact:true})).not.toBeVisible()
+  await material.fill('M999')
+  await expect(page.getByRole('option',{name:'后续物料（M999）',exact:true})).toBeVisible()
+  await expect(page.getByRole('option',{name:'沙拉酱（21004）',exact:true})).not.toBeVisible()
+  await page.getByRole('option',{name:'后续物料（M999）',exact:true}).click()
+  await expect(dialog.getByText('包',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('沙拉酱（21004）',{exact:true})).toBeVisible()
+  await material.fill('没有这种物料')
+  await expect(page.getByRole('option')).not.toBeVisible()
+  await material.fill('M999')
+  await page.getByRole('option',{name:'后续物料（M999）',exact:true}).click()
+  await dialog.getByRole('button',{name:'保存配方',exact:true}).click()
+  await expect(dialog).not.toBeVisible()
+  await page.getByRole('button',{name:'编辑',exact:true}).click()
+  await expect(dialog.getByText('后续物料（M999）',{exact:true})).toBeVisible()
+})
+
 test('配送编码排首列物料编码排末列，按配送编码编辑和删除',async ({page})=>{
   await setup(page);await page.goto('/catalog')
   await page.getByRole('button',{name:'配送',exact:true}).click()
@@ -260,6 +315,8 @@ test('配送新增编辑用物料名称编码下拉选择，编辑回显不在�
   await dialog.getByRole('combobox',{name:'物料编码',exact:true}).fill('11003')
   await page.getByRole('option',{name:'腿肉（11003）',exact:true}).click()
   await dialog.getByRole('textbox',{name:'配送名称',exact:true}).fill('新增规格')
+  await dialog.getByRole('combobox',{name:'配送单位',exact:true}).click()
+  await page.getByRole('option',{name:'箱',exact:true}).click()
   await dialog.getByRole('textbox',{name:'换算系数',exact:true}).fill('10')
   await dialog.getByRole('button',{name:'保存',exact:true}).click()
   const row=page.getByRole('row').filter({hasText:'NEW-DELIVERY'})
@@ -317,15 +374,129 @@ test('标准单位配送单位换算单位支持常用选项和自定义，保�
   await page.getByRole('button',{name:'编辑',exact:true}).click()
   await expect(dialog.getByRole('textbox',{name:'配送编码',exact:true})).toBeDisabled()
   await expect(dialog.getByRole('textbox',{name:'配送编码',exact:true})).toHaveValue('113001')
-  await dialog.getByRole('combobox',{name:'配送单位',exact:true}).fill('托盘')
-  await dialog.getByRole('combobox',{name:'配送单位',exact:true}).press('Enter')
+  await expect(dialog.getByRole('textbox',{name:'配送单位',exact:true})).toBeDisabled()
   await dialog.getByRole('combobox',{name:'换算单位',exact:true}).fill('小包份')
   await dialog.getByRole('combobox',{name:'换算单位',exact:true}).press('Enter')
   await dialog.getByRole('button',{name:'保存',exact:true}).click()
-  await expect(page.getByRole('cell',{name:'托盘',exact:true})).toBeVisible()
+  await expect(page.getByRole('cell',{name:'箱',exact:true})).toBeVisible()
   await expect(page.getByRole('cell',{name:'小包份',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'编辑',exact:true}).click()
-  await expect(dialog.getByText('托盘',{exact:true})).toBeVisible()
+  await expect(dialog.getByRole('textbox',{name:'配送单位',exact:true})).toHaveValue('箱')
   await expect(dialog.getByText('小包份',{exact:true})).toBeVisible()
   await page.screenshot({path:path.resolve(process.cwd(),'../tmp/catalog-custom-units.png'),fullPage:true,animations:'disabled'})
+})
+
+
+test('盘点物料候选保留来源并由管理员确认', async ({ page }) => {
+  await setup(page)
+  let completed = false
+  await page.route('**/api/admin/catalog/pending**', async route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({version:'601',values:{code:'INV-M1',name:'盘点新物料',standard_unit:'片'}})
+      completed = true
+      return route.fulfill({status:204,body:''})
+    }
+    return route.fulfill({json:{items:completed?[]:[{id:'61',version:'601',target_table:'catalog_materials',target_label:'物料',record_code:'INV-M1',record_name:'盘点新物料',missing_labels:'待管理员确认',source_label:'盘点：献县店 · 2026-09-30 · INV900',data_json:JSON.stringify({code:'INV-M1',name:'盘点新物料',standard_unit:'片'})}],total:completed?0:1,page:1,size:20}})
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button',{name:'待完善',exact:true}).click()
+  await expect(page.getByRole('cell',{name:'待管理员确认',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'补充资料',exact:true}).click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog.getByText('盘点：献县店 · 2026-09-30 · INV900',{exact:true})).toBeVisible()
+  await expect(dialog.getByRole('textbox',{name:'物料编码',exact:true})).toHaveValue('INV-M1')
+  await expect(dialog.getByRole('textbox',{name:'物料编码',exact:true})).toBeDisabled()
+  await expect(dialog.getByRole('textbox',{name:'物料名称',exact:true})).toHaveValue('盘点新物料')
+  expect(completed).toBe(false)
+  await dialog.getByRole('button',{name:'补齐并转入正式资料',exact:true}).click()
+  await expect(dialog).not.toBeVisible()
+  expect(completed).toBe(true)
+})
+
+test('待完善资料使用对应类型表单，补齐后转入正式表', async ({ page }) => {
+  await setup(page)
+  const initial = { delivery_code: 'D-PENDING', delivery_name: '待完善腿肉', specification: '150片/箱', delivery_unit: '箱', material_code: null, conversion_factor: null, conversion_unit: null }
+  let done = false
+  let submitted: Record<string, string | null> | undefined
+  await page.route('**/api/admin/catalog/pending**', async route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON()
+      expect(body.version).toBe('501')
+      expect(route.request().headers()['x-csrf-token']).toBe('test-token')
+      submitted = body.values
+      done = true
+      return route.fulfill({ status: 204, body: '' })
+    }
+    return route.fulfill({ json: { items: done ? [] : [{ id:'31', version:'501', created_at:'2026-10-27T18:56:05.186443Z', target_table:'catalog_delivery_options', target_label:'配送规格', record_code:'D-PENDING', record_name:'待完善腿肉', missing_labels:'物料编码、换算系数、换算单位', data_json:JSON.stringify(initial), keys_json:JSON.stringify({delivery_code:'D-PENDING'}) }], total:done ? 0 : 1, page:1,size:20 } })
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name:'待完善',exact:true }).click()
+  await expect(page.getByRole('cell', { name:'D-PENDING',exact:true })).toBeVisible()
+  await expect(page.getByRole('cell', { name:'2026-10-28 02:56:05',exact:true })).toBeVisible()
+  await page.getByRole('button', { name:'补充资料',exact:true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('textbox', { name:'配送编码',exact:true })).toHaveValue('D-PENDING')
+  await expect(dialog.getByRole('textbox', { name:'配送编码',exact:true })).toBeDisabled()
+  await expect(dialog.getByRole('textbox', { name:'配送名称',exact:true })).toHaveValue('待完善腿肉')
+  await dialog.getByRole('button', { name:'补齐并转入正式资料',exact:true }).click()
+  await expect(dialog.getByText('请填写物料编码', {exact:true})).toBeVisible()
+  expect(submitted).toBeUndefined()
+  await dialog.getByRole('combobox', { name:'物料编码',exact:true }).click()
+  await page.getByRole('option', { name:'腿肉（11003）',exact:true }).click()
+  await dialog.getByRole('textbox', { name:'换算系数',exact:true }).fill('150')
+  await dialog.getByRole('combobox', { name:'换算单位',exact:true }).click()
+  await page.getByRole('option', { name:'片',exact:true }).click()
+  await dialog.getByRole('button', { name:'补齐并转入正式资料',exact:true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.getByText('共 0 条', {exact:true})).toBeVisible()
+  expect(submitted).toEqual({...initial,material_code:'11003',conversion_factor:'150',conversion_unit:'片'})
+})
+
+
+test('配送补充时新增缺失物料，冲突保留表单且成功自动选入', async ({ page }) => {
+  await setup(page)
+  const initial = { delivery_code:'D-NEW-MATERIAL', delivery_name:'待完善礼品', specification:'20个/盒', delivery_unit:'盒', material_code:null, conversion_factor:null, conversion_unit:null }
+  const created: Record<string, string>[] = []
+  let completes = 0
+  await page.route('**/api/admin/catalog/pending**', async route => {
+    if (route.request().method() === 'POST') { completes++; return route.fulfill({status:204,body:''}) }
+    return route.fulfill({json:{items:[{id:'32',version:'502',target_table:'catalog_delivery_options',target_label:'配送规格',record_code:'D-NEW-MATERIAL',record_name:'待完善礼品',missing_labels:'物料编码、换算系数',data_json:JSON.stringify(initial)}],total:1,page:1,size:20}})
+  })
+  await page.route('**/api/admin/catalog/catalog_materials', async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    expect(route.request().headers()['x-csrf-token']).toBe('test-token')
+    const values = route.request().postDataJSON().values
+    created.push(values)
+    return values.code === '11003' ? route.fulfill({status:409,json:{message:'物料编码已存在'}}) : route.fulfill({status:201,body:''})
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button',{name:'待完善',exact:true}).click()
+  await page.getByRole('button',{name:'补充资料',exact:true}).click()
+  const parent = page.getByRole('dialog',{name:'补充配送资料',exact:true})
+  await parent.getByRole('button',{name:'新增物料',exact:true}).click()
+  const child = page.getByRole('dialog',{name:'新增物料并选入配送',exact:true})
+  await expect(child.getByRole('textbox',{name:'新物料名称',exact:true})).toHaveValue('待完善礼品')
+  await child.getByRole('button',{name:'取消',exact:true}).click()
+  await expect(parent).toBeVisible()
+  await expect(parent.getByRole('textbox',{name:'规格',exact:true})).toHaveValue('20个/盒')
+  await parent.getByRole('button',{name:'新增物料',exact:true}).click()
+  await child.getByRole('button',{name:'新增并选入',exact:true}).click()
+  await expect(child.getByText('请填写物料编码、物料名称和标准单位',{exact:true})).toBeVisible()
+  expect(created).toHaveLength(0)
+  await child.getByRole('textbox',{name:'新物料编码',exact:true}).fill('11003')
+  await child.getByRole('combobox',{name:'新物料标准单位',exact:true}).click()
+  await page.getByRole('option',{name:'个',exact:true}).click()
+  await child.getByRole('button',{name:'新增并选入',exact:true}).click()
+  await expect(child.getByText('物料编码已存在',{exact:true})).toBeVisible()
+  await child.getByRole('textbox',{name:'新物料编码',exact:true}).fill('M-GIFT-NEW')
+  await child.getByRole('button',{name:'新增并选入',exact:true}).click()
+  await expect(child).not.toBeVisible()
+  await expect(parent.getByText('待完善礼品（M-GIFT-NEW）',{exact:true})).toBeVisible()
+  await expect(parent.getByRole('textbox',{name:'配送名称',exact:true})).toHaveValue(initial.delivery_name)
+  await expect(parent.getByRole('textbox',{name:'规格',exact:true})).toHaveValue(initial.specification)
+  await expect(parent.getByRole('textbox',{name:'换算系数',exact:true})).toHaveValue('')
+  await parent.getByRole('button',{name:'补齐并转入正式资料',exact:true}).click()
+  await expect(parent.getByText('请填写换算系数',{exact:true})).toBeVisible()
+  expect(completes).toBe(0)
+  expect(created[1]).toEqual({code:'M-GIFT-NEW',name:'待完善礼品',standard_unit:'个'})
 })

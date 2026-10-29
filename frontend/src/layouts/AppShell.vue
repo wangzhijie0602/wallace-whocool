@@ -38,10 +38,8 @@ async function logout() {
       </RouterLink>
       <nav class="main-nav" aria-label="主导航">
         <RouterLink to="/" exact-active-class="active">概览</RouterLink>
-        <RouterLink to="/inventory" :class="{ active: route.path.startsWith('/inventory') }" active-class="active">盘点台账</RouterLink>
-        <RouterLink to="/manyibao-accounts" active-class="active"
-          >满意堡账号</RouterLink
-        >
+        <RouterLink to="/inventory" :class="{ active: route.path.startsWith('/inventory') }" active-class="active">盘点</RouterLink>
+        <RouterLink to="/demand" active-class="active">要货</RouterLink>
         <RouterLink
           v-if="auth.can('users:read')"
           to="/users"

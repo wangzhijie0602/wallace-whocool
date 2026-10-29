@@ -6,7 +6,7 @@
 
 产品版本代表一套经过验证的前后端组合，用于交付、发布说明和整体回滚。
 组件版本只在组件自身发生变化时递增；仅修改前端时，不必为了保持数字相同而升级后端。
-当前产品预发布版本为 `0.6.0-alpha.1`，新增仅内置 admin 可访问的货物资料管理，涵盖商品、物料、配方、配送和供应商资料；历史版本保留在更新记录中。
+当前产品预发布版本为 `0.7.0-alpha.1`，新增要货货单、永久明细缓存、货物汇总及导出，并完善待补资料和盘点物料自动导入；历史版本保留在更新记录中。
 
 ## 版本来源
 
@@ -56,9 +56,9 @@ pnpm --dir frontend build
 检查脚本会验证版本格式、清单与组件版本一致性，并支持校验产品或组件标签：
 
 ```powershell
-node scripts/check-versions.mjs --tag v0.6.0-alpha.1
-node scripts/check-versions.mjs --tag backend/v0.6.0-alpha.1
-node scripts/check-versions.mjs --tag frontend/v0.6.0-alpha.1
+node scripts/check-versions.mjs --tag v0.7.0-alpha.1
+node scripts/check-versions.mjs --tag backend/v0.7.0-alpha.1
+node scripts/check-versions.mjs --tag frontend/v0.7.0-alpha.1
 ```
 
 ## 发布步骤

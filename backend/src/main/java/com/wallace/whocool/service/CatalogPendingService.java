@@ -1,0 +1,71 @@
+package com.wallace.whocool.service;
+
+import com.wallace.whocool.common.ApiException;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+public class CatalogPendingService {
+    private final JdbcTemplate jdbc;
+    private final CatalogAdministrationService catalog;
+    private final JsonMapper json;
+    public CatalogPendingService(JdbcTemplate jdbc,CatalogAdministrationService catalog,JsonMapper json) {
+        this.jdbc=jdbc;this.catalog=catalog;this.json=json;
+    }
+    public CatalogAdministrationService.Page list(long actor,int page,int size,String query) {
+        catalog.tables(actor);
+        if(page<1 || page>1000000 || size<1 || size>100 || query==null || query.length()>200)
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","分页或搜索条件不符合要求");
+        String pattern="%"+query.strip().replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+        String where=" WHERE (data::text ILIKE ? ESCAPE '!' OR target_table ILIKE ? ESCAPE '!')";
+        long total=jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items"+where,Long.class,pattern,pattern);
+        var rows=jdbc.query("SELECT *,xmin::text AS version FROM catalog_pending_items"+where+" ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+            (rs,index)->{
+                var table=CatalogTables.require(rs.getString("target_table"));
+                Map<String,String> data=stringMap(rs.getString("data")),key=stringMap(rs.getString("record_key"));
+                Map<String,String> row=new LinkedHashMap<>();
+                row.put("action",rs.getString("action"));row.put("id",rs.getString("id"));row.put("version",rs.getString("version"));
+                row.put("target_table",table.name());row.put("target_label",table.label());
+                row.put("record_code",String.join(" / ",key.values()));
+                row.put("record_name",List.of("name","delivery_name","material_name","product_code").stream().map(data::get).filter(Objects::nonNull).findFirst().orElse(""));
+                var missing=json.readValue(rs.getString("missing_fields"),List.class);
+                String missingLabels=table.fields().stream().filter(field->missing.contains(field.name())).map(CatalogTables.Field::label).collect(java.util.stream.Collectors.joining("、"));
+                row.put("missing_labels",missingLabels.isEmpty()?"待管理员确认":missingLabels);
+                if(rs.getString("source_json")!=null) {
+                    var source=json.readTree(rs.getString("source_json"));
+                    row.put("source_label","盘点："+source.path("storeName").asString("")+" · "+source.path("date").asString("")+" · "+source.path("billNo").asString(""));
+                }
+                row.put("data_json",json.writeValueAsString(data));row.put("keys_json",json.writeValueAsString(key));
+                row.put("created_at",rs.getObject("created_at",java.time.OffsetDateTime.class).toString());
+                return row;
+            },pattern,pattern,size,(long)(page-1)*size);
+        return new CatalogAdministrationService.Page(rows,total,page,size);
+    }
+    @Transactional
+    public void complete(long actor,long id,CatalogAdministrationService.Mutation request) {
+        catalog.tables(actor);
+        jdbc.execute("LOCK TABLE catalog_pending_items IN SHARE ROW EXCLUSIVE MODE");
+        var rows=jdbc.queryForList("SELECT target_table,record_key::text AS record_key,action,base_version,xmin::text AS version FROM catalog_pending_items WHERE id=? FOR UPDATE",id);
+        if(rows.isEmpty() || request==null || !Objects.equals(rows.getFirst().get("version"),request.version()))
+            throw new ApiException(HttpStatus.CONFLICT,"CATALOG_CONFLICT","待完善资料已被处理或修改，请刷新后重试");
+        var row=rows.getFirst();var table=CatalogTables.require((String)row.get("target_table"));
+        var key=stringMap((String)row.get("record_key"));
+        if(!table.editable() || request.values()==null || key.entrySet().stream().anyMatch(entry->!Objects.equals(entry.getValue(),request.values().get(entry.getKey()))))
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","资料类型或编码不符合要求");
+        // 复用正式表的字段白名单、必填、数值、外键及权限校验；失败时待完善内容原样保留。
+        if("update".equals(row.get("action")) && !table.name().equals("catalog_delivery_options")) {
+            var values=new LinkedHashMap<>(request.values());var formalKey=new LinkedHashMap<String,String>();
+            for(String field:table.keys()) {formalKey.put(field,values.remove(field));}
+            catalog.update(actor,table.name(),new CatalogAdministrationService.Mutation(formalKey,values,(String)row.get("base_version")));
+        } else catalog.create(actor,table.name(),new CatalogAdministrationService.Mutation(null,request.values(),null));
+        jdbc.update("DELETE FROM catalog_pending_items WHERE id=?",id);
+    }
+    private Map<String,String> stringMap(String value) {
+        Map<?,?> raw=json.readValue(value,Map.class);Map<String,String> result=new LinkedHashMap<>();
+        raw.forEach((key,item)->result.put(key.toString(),item==null?null:item.toString()));return result;
+    }
+}

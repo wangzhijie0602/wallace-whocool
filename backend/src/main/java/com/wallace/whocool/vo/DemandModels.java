@@ -1,0 +1,40 @@
+package com.wallace.whocool.vo;
+
+import com.wallace.whocool.common.PlainDecimalSerializer;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import tools.jackson.databind.annotation.JsonSerialize;
+
+public final class DemandModels {
+    private DemandModels() { }
+    public record Delivery(String id, String storeId, String storeName, String billNo, String upBillNo,
+            LocalDate deliverDate, String supplierId, String supplierName, String billType) { }
+    public record Line(String id, String code, String name, String specification, String unit,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal requireQty,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal price,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount) { }
+    public record Detail(Delivery info, List<Line> lines) { }
+    public record CachedDetail(Detail detail, OffsetDateTime fetchedAt) { }
+    public record Conversion(String deliveryCode, String materialCode, String materialName, String standardUnit,
+            String deliveryUnit, BigDecimal conversionFactor, String conversionUnit) { }
+    public record Mapping(String materialCode, String materialName, String standardUnit,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal factor, String conversionUnit,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity, String status, String correction) {
+        public Mapping(String materialCode,String materialName,String standardUnit,BigDecimal factor,String conversionUnit,BigDecimal quantity,String status) {
+            this(materialCode,materialName,standardUnit,factor,conversionUnit,quantity,status,"");
+        }
+    }
+    public record Goods(String code, String name, String specification, String unit,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity, int missingQuantityLines, Mapping mapping,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal price,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount, boolean priceVaries,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal unitPrice) { }
+    public record Stock(String code, String name, String unit,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity, int issueLines) { }
+    public record Source(Delivery info, OffsetDateTime fetchedAt, boolean previouslyCached, List<Line> lines) { }
+    public record Summary(int orderCount, int deliveryCount, int lineCount, int cachedCount, int fetchedCount,
+            List<Goods> goods, List<Stock> stock, List<Source> sources) { }
+}

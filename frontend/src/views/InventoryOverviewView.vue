@@ -9,6 +9,7 @@ import {
   ElTooltip,
 } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
+import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import InventoryEditor from '../components/InventoryEditor.vue'
 import InventoryLedgerName from '../components/InventoryLedgerName.vue'
 import { inventoryChannel, notifyLedgerChanged } from '../utils/inventory-events'
@@ -24,6 +25,7 @@ import { errorMessage } from '../api/errors'
 type Panel = 'ledgers' | 'fetch'
 const route = useRoute(),
   router = useRouter()
+const accountManagerOpen = ref(false)
 const panel = ref<Panel>(route.query.view === 'fetch' ? 'fetch' : 'ledgers')
 const account = ref<ManyibaoAccount | null>(null)
 const choices = ref<ManyibaoAccount[]>([]), choiceTotal = ref(0)
@@ -90,11 +92,26 @@ async function loadAccounts() {
     } while (all.length < total)
     choices.value = all
     choiceTotal.value = total
+    return true
   } catch (cause) {
     if (request === accountSearch) error.value = errorMessage(cause)
   } finally {
     if (request === accountSearch) accountLoading.value = false
   }
+}
+async function accountsChanged() {
+  if (!(await loadAccounts())) return
+  const selected = choices.value.find(choice => choice.id === account.value?.id)
+  if (selected && account.value) {
+    account.value = { ...selected, storeName: selected.storeName || account.value.storeName }
+    return
+  }
+  editorVisible.value = false
+  resetRequests()
+  account.value = null
+  loading.value = false
+  if (choices.value[0]) await selectAccount(choices.value[0].id)
+  else await updateLocation()
 }
 async function selectAccount(id: number) {
   if (account.value?.id === id || !(await confirmClose())) return
@@ -240,6 +257,7 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell>
+    <ManyibaoAccountDialog v-model="accountManagerOpen" @changed="accountsChanged" />
     <section class="surface inventory-store-bar">
       <label class="inventory-account-label"
         >门店<select
@@ -253,7 +271,7 @@ onBeforeUnmount(() => {
           </option>
         </select></label
       >
-      <RouterLink class="inventory-manage-accounts" to="/manyibao-accounts">管理账号</RouterLink>
+      <ElButton class="inventory-manage-accounts" @click="accountManagerOpen = true">管理账号</ElButton>
     </section>
     <div class="inventory-subnav" role="tablist" aria-label="盘点子页面">
       <ElButton
@@ -289,9 +307,7 @@ onBeforeUnmount(() => {
     >
       <h2>{{ choiceTotal ? '请选择门店' : '先添加满意堡账号' }}</h2>
       <p class="description">每个满意堡账号的台账和盘点记录独立保存。</p>
-      <RouterLink class="text-link" to="/manyibao-accounts"
-        >管理满意堡账号 →</RouterLink
-      >
+      <ElButton link type="primary" @click="accountManagerOpen = true">管理满意堡账号 →</ElButton>
     </section>
     <section
       v-if="account && panel === 'ledgers'"

@@ -31,11 +31,14 @@ public class InventoryService {
     private final InventoryCalculator calculator;
     private final TransactionTemplate transactions;
     private final JsonMapper json;
+    private final InventoryMaterialSyncService materialSync;
 
     public InventoryService(ManyibaoAccountMapper accounts, InventoryMapper data, ManyibaoPasswordCipher cipher,
-            InventoryGateway gateway, InventoryCalculator calculator, TransactionTemplate transactions, JsonMapper json) {
+            InventoryGateway gateway, InventoryCalculator calculator, TransactionTemplate transactions, JsonMapper json,
+            InventoryMaterialSyncService materialSync) {
         this.accounts = accounts; this.data = data; this.cipher = cipher; this.gateway = gateway;
         this.calculator = calculator; this.transactions = transactions; this.json = json;
+        this.materialSync = materialSync;
     }
 
     public PageView<InventoryModels.Document> documents(long owner, long account, int page, int size) {
@@ -77,7 +80,9 @@ public class InventoryService {
         account(owner, accountId);
         var document = document(owner, accountId, documentId);
         if (document.detailJson() == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_DETAIL_REQUIRED", "请先获取该盘点单的明细");
-        return json.readValue(document.detailJson(), InventoryModels.Snapshot.class);
+        var snapshot = json.readValue(document.detailJson(), InventoryModels.Snapshot.class);
+        materialSync.synchronize(snapshot);
+        return snapshot;
     }
 
     public InventoryModels.Snapshot fetchDetail(long owner, long accountId, long documentId) {
@@ -89,6 +94,7 @@ public class InventoryService {
             unchanged(account);
             matches(document(owner, accountId, documentId), result);
             if (data.detail(owner, accountId, documentId, result.info().orgCode(), json.writeValueAsString(result)) != 1) throw missing();
+            materialSync.synchronize(result);
         });
         return result;
     }
@@ -110,7 +116,9 @@ public class InventoryService {
 
     public InventoryModels.Ledger ledger(long owner, long accountId, String id) {
         account(owner, accountId);
-        return ledgerView(requireLedger(owner, accountId, id));
+        var ledger = requireLedger(owner, accountId, id);
+        materialSync.synchronize(json.readValue(ledger.sourceJson(), InventoryModels.Snapshot.class));
+        return ledgerView(ledger);
     }
 
     public InventoryModels.Ledger save(long owner, long accountId, String id, SaveInventoryLedgerRequest request) {

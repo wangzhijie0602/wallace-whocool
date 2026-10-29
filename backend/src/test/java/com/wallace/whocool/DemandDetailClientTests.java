@@ -1,0 +1,117 @@
+package com.wallace.whocool;
+
+import com.sun.net.httpserver.HttpServer;
+import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.entity.ManyibaoAccount;
+import com.wallace.whocool.service.ManyibaoClient;
+import com.wallace.whocool.vo.DemandModels;
+import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+import static org.assertj.core.api.Assertions.*;
+
+class DemandDetailClientTests {
+    final JsonMapper json=JsonMapper.builder().build();
+    ManyibaoAccount account(){return new ManyibaoAccount(1,1,"fixture","encrypted","",OffsetDateTime.now(),OffsetDateTime.now());}
+    DemandModels.Delivery requested(boolean single){return new DemandModels.Delivery("1001","101","门店","PS1001",single?"":"YH001",LocalDate.of(2026,10,27),"9","供应商","YQS");}
+    @Test void mergedDetailsUseStringIdAndOriginalHeadersAndDeduplicateExactRows()throws Exception{
+        try(var server=new Upstream()){
+            var result=server.client().demandDetails(account(),"password",requested(false));
+            assertThat(result).hasSize(2);assertThat(result.getFirst().lines()).hasSize(1);
+            assertThat(result.getFirst().lines().getFirst().quantity()).isEqualByComparingTo("2");
+            assertThat(server.paths).contains(ManyibaoClient.DEMAND_MERGED).doesNotContain(ManyibaoClient.DEMAND_SINGLE);
+            assertThat(server.detailBodies).containsExactly("{\"id\":\"1001\"}");
+            try(var input=getClass().getResourceAsStream("/manyibao/native-demand-merged-contract.json")) {
+                var nativeRequest=json.readTree(Objects.requireNonNull(input).readAllBytes());
+                Map<String,String> expectedHeaders=new TreeMap<>();
+                nativeRequest.path("headers").properties().forEach(entry->expectedHeaders.put(entry.getKey(),entry.getValue().asString()));
+                assertThat(server.detailHeaders.getFirst()).isEqualTo(expectedHeaders);
+                assertThat(server.detailBodies.getFirst()).isEqualTo(nativeRequest.path("body").asString());
+            }
+        }
+    }
+    @Test void missingHistoricalMergeFallsBackToSingleAndUsesMaterialQty()throws Exception{
+        try(var server=new Upstream()){
+            server.fallback=true;
+            var detail=server.client().demandDetails(account(),"password",requested(false)).getFirst();
+            assertThat(detail.lines().getFirst().quantity()).isEqualByComparingTo("4.5");
+            assertThat(server.paths).containsSubsequence(ManyibaoClient.DEMAND_MERGED,ManyibaoClient.DEMAND_SINGLE);
+            assertThat(server.detailBodies).containsExactly("{\"id\":\"1001\"}","{\"id\":\"1001\"}");
+        }
+    }
+    @Test void directSingleUsesTheSingleEndpointWithoutAMergeRequest()throws Exception{
+        try(var server=new Upstream()){
+            server.single=true;
+            assertThat(server.client().demandDetails(account(),"password",requested(true)).getFirst().lines().getFirst().quantity()).isEqualByComparingTo("4.5");
+            assertThat(server.paths).contains(ManyibaoClient.DEMAND_SINGLE).doesNotContain(ManyibaoClient.DEMAND_MERGED);
+        }
+    }
+    @Test void numericJsonDecimalsArePreservedBeforeCachingAndStringSerialization()throws Exception {
+        for(String value:List.of("0.0417","0.12345678","999999999999.12345678")) {
+            try(var server=new Upstream()) {
+                server.single=true;server.numericQuantity=new BigDecimal(value);
+                var line=server.client().demandDetails(account(),"password",requested(true)).getFirst().lines().getFirst();
+                assertThat(line.quantity().toPlainString()).isEqualTo(value);
+                assertThat(line.requireQty().toPlainString()).isEqualTo(value);
+                assertThat(line.price().toPlainString()).isEqualTo(value);
+                assertThat(line.amount().toPlainString()).isEqualTo(value);
+                assertThat(json.writeValueAsString(line)).contains("\"quantity\":\""+value+"\"");
+            }
+        }
+    }
+    @Test void foreignStoresDatesSuppliersChildrenAndConflictingLinesAreRejected()throws Exception{
+        for(String failure:List.of("store","date","supplier","child","conflict","number")){
+            try(var server=new Upstream()){
+                server.failure=failure;
+                assertThatThrownBy(()->server.client().demandDetails(account(),"password",requested(false)))
+                    .isInstanceOfSatisfying(ApiException.class,error->assertThat(error.code()).isEqualTo("MANYIBAO_INVALID_DEMAND_DATA"));
+            }
+        }
+    }
+    class Upstream implements AutoCloseable{
+        final HttpServer server;final List<String> paths=new ArrayList<>(),detailBodies=new ArrayList<>();
+        final List<Map<String,String>> detailHeaders=new ArrayList<>();
+        String failure="";boolean single,fallback;BigDecimal numericQuantity;
+        Upstream()throws Exception{
+            server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+            server.createContext("/",exchange->{
+                String path=exchange.getRequestURI().getPath();paths.add(path);
+                String body=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8);
+                Object data;
+                if(path.equals(ManyibaoClient.LOGIN))data=Map.of("token","synthetic-token");
+                else if(path.equals(ManyibaoClient.PROFILE))data=Map.of("loginUser",Map.of("sysUser",Map.of("id",1,"username","fixture","storeId","101")));
+                else{
+                    assertThat(exchange.getRequestMethod()).isEqualTo("POST");
+                    assertThat(exchange.getRequestHeaders().getFirst("xweb_xhr")).isEqualTo("1");
+                    assertThat(exchange.getRequestHeaders().getFirst("Accept-Encoding")).isEqualTo("gzip, deflate, br");
+                    assertThat(exchange.getRequestHeaders().getFirst("x-token")).isEqualTo(exchange.getRequestHeaders().getFirst("x-token-mini"));
+                    detailBodies.add(body);
+                    Map<String,String> headers=new TreeMap<>();
+                    exchange.getRequestHeaders().forEach((name,values)->{if(!name.equalsIgnoreCase("Host"))headers.put(name.toLowerCase(Locale.ROOT),String.join(",",values));});
+                    detailHeaders.add(headers);
+                    var info=new HashMap<String,Object>();
+                    info.put("id","1001");info.put("storeId",failure.equals("store")?"999":"101");info.put("storeName","门店");
+                    info.put("billNo","PS1001");info.put("upBillNo",single?"":"YH001");info.put("deliverDate",failure.equals("date")?"2026-10-28":"2026-10-27");
+                    info.put("supplierId",failure.equals("supplier")?"999":"9");info.put("supplierName","供应商");info.put("billType","YQS");
+                    if(path.equals(ManyibaoClient.DEMAND_SINGLE))data=Map.of("info",info,"list",List.of(Map.of("id","L1","billId","1001","billNo","PS1001","materialNum","D1","materialName","鸡肉","unitName","箱","materialQty",numericQuantity==null?"4.5":numericQuantity,"requireQty",numericQuantity==null?"4.5":numericQuantity,"price",numericQuantity==null?"1":numericQuantity,"totalAmount",numericQuantity==null?"1":numericQuantity)));
+                    else if(fallback)data=Map.of("info",info,"list",Collections.singletonList(null),"mergeInfoList",List.of());
+                    else{
+                        var first=new HashMap<String,Object>();first.put("id","L1");first.put("billId",failure.equals("child")?"999":"1001");first.put("billNo","PS1001");
+                        first.put("materialNum","D1");first.put("materialName","鸡肉");first.put("unitName","箱");first.put("materialDeliveryQty",failure.equals("number")?"invalid":"2");
+                        var duplicate=new HashMap<>(first);if(failure.equals("conflict"))duplicate.put("materialDeliveryQty","3");
+                        var second=new HashMap<>(first);second.put("id","L2");second.put("billId","1002");second.put("billNo","PS1002");
+                        data=Map.of("info",info,"list",List.of(first,duplicate,second),"mergeInfoList",List.of(Map.of("id","1001","originVoucherNo","PS1001"),Map.of("id","1002","originVoucherNo","PS1002")));
+                    }
+                }
+                byte[] response=json.writeValueAsBytes(Map.of("code",200,"data",data));
+                exchange.sendResponseHeaders(200,response.length);exchange.getResponseBody().write(response);exchange.close();
+            });server.start();
+        }
+        ManyibaoClient client(){return new ManyibaoClient(json,"http://127.0.0.1:"+server.getAddress().getPort(),"synthetic-key",0);}
+        public void close(){server.stop(0);}
+    }
+}

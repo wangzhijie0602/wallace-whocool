@@ -42,7 +42,8 @@ app:
   manyibao:
     base-url: https://mobile.whocool.cn
     passport-key: ${MANYIBAO_PASSPORT_KEY:448be236ea948521ea0c0cfbcd99764c}
-    request-interval-ms: 600
+    # 每次请求完成后随机等待基准值的1—2倍；默认1.2—2.4秒，正文和签名格式不变。
+    request-interval-ms: 1200
     encryption-key: ${MANYIBAO_ENCRYPTION_KEY:}
     key-file: ${MANYIBAO_KEY_FILE:./manyibao-accounts.key}
   bootstrap-admin:

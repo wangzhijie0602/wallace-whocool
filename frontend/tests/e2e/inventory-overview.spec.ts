@@ -260,7 +260,12 @@ test('默认我的台账显示四列、每页10条，并使用所选门店的全
   await expect(page.locator('.inventory-page-heading')).toHaveCount(0)
   await expect(page.locator('#my-ledgers-panel .table-toolbar')).not.toContainText('每页')
   await expect(table.locator('.el-tag')).toHaveCount(0)
-  expect(await table.locator('th,td').evaluateAll((elements) => elements.every((element) => getComputedStyle(element).textAlign === 'center'))).toBe(true)
+  expect(await table.locator('thead th').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign))).toEqual(['left','center','center','right'])
+  expect(await table.locator('tbody tr').first().locator('td').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign))).toEqual(['left','center','center','right'])
+  const navigation=page.getByRole('navigation',{name:'主导航'})
+  await expect(navigation.getByRole('link',{name:'盘点',exact:true})).toBeVisible()
+  await expect(navigation.getByRole('link',{name:'满意堡账号',exact:true})).toHaveCount(0)
+  await page.screenshot({path:'../tmp/inventory-ledger-alignment.png',fullPage:true})
   await expect(table.getByText('A台账 01', { exact: true })).toBeVisible()
   await expect(table.getByRole('row').nth(1)).toContainText('2026-09-30')
   await expect(
@@ -275,6 +280,41 @@ test('默认我的台账显示四列、每页10条，并使用所选门店的全
   await expect(table.getByText('B台账 01', { exact: true })).toBeVisible()
   await expect(table.getByText('A台账 12', { exact: true })).toHaveCount(0)
   expect(fixture.listings.at(-1)).toEqual({ account: 22, page: 1, size: 10 })
+})
+
+test('盘点账号弹窗编辑保留当前台账页并在删除当前账号后切换门店', async ({page}) => {
+  const fixture=await setup(page)
+  let managed=accounts.map(account=>({...account}))
+  await page.route(/\/api\/manyibao-accounts(?:\/\d+)?(?:\?.*)?$/,async route=>{
+    const method=route.request().method(),id=Number(new URL(route.request().url()).pathname.split('/').at(-1))
+    if(method==='GET') return route.fulfill({json:{items:managed,total:managed.length}})
+    if(method==='PUT') {const {remark}=route.request().postDataJSON();managed=managed.map(account=>account.id===id?{...account,remark}:account);return route.fulfill({status:204,body:''})}
+    if(method==='DELETE') {managed=managed.filter(account=>account.id!==id);return route.fulfill({status:204,body:''})}
+    return route.fallback()
+  })
+  await page.goto('/inventory')
+  const table=page.getByRole('table',{name:'我的台账列表'})
+  await expect(table.getByText('A台账 01',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'下一页',exact:true}).click()
+  await expect(table.getByText('A台账 12',{exact:true})).toBeVisible()
+  const listingCount=fixture.listings.length
+  await page.getByRole('button',{name:'管理账号',exact:true}).click()
+  const manager=page.getByRole('dialog',{name:'管理满意堡账号',exact:true})
+  await manager.getByRole('row').filter({hasText:'store-a'}).getByRole('button',{name:'编辑',exact:true}).click()
+  const editor=page.getByRole('dialog',{name:'编辑满意堡账号',exact:true})
+  await editor.getByLabel('备注',{exact:true}).fill('盘点更新备注')
+  await editor.getByRole('button',{name:'保存账号',exact:true}).click()
+  await expect(manager.getByRole('cell',{name:'盘点更新备注',exact:true})).toBeVisible()
+  await manager.locator('.el-dialog__headerbtn').click()
+  await expect(table.getByText('A台账 12',{exact:true})).toBeVisible()
+  expect(fixture.listings.length).toBe(listingCount)
+  await expect(page).toHaveURL(/\/inventory\?/)
+  await page.getByRole('button',{name:'管理账号',exact:true}).click()
+  await manager.getByRole('row').filter({hasText:'store-a'}).getByRole('button',{name:'删除',exact:true}).click()
+  await page.getByRole('button',{name:'确认删除',exact:true}).click()
+  await expect(page.getByRole('combobox',{name:'当前门店'})).toHaveValue('22')
+  await expect(table.getByText('B台账 01',{exact:true})).toBeVisible()
+  await expect(table.getByText('A台账 12',{exact:true})).toHaveCount(0)
 })
 
 test('去掉账号搜索后，下拉框仍包含超过一页的所有门店', async ({ page }) => {
@@ -450,8 +490,8 @@ test('列表行内重命名支持取消与保存，名称会持久化并更新�
   await page.goto('/inventory')
   await expect(page.getByRole('search')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /刷新台账|刷新盘点|查找|更多门店/ })).toHaveCount(0)
-  const manage = page.locator('.inventory-store-bar').getByRole('link', { name: '管理账号', exact: true })
-  await expect(manage).toHaveAttribute('href', '/manyibao-accounts')
+  const manage = page.locator('.inventory-store-bar').getByRole('button', { name: '管理账号', exact: true })
+  await expect(manage).toBeVisible()
   await page.getByRole('button', { name: '重命名台账 A台账 01', exact: true }).click()
   const rename = page.getByRole('group', { name: '台账名称编辑', exact: true })
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -542,7 +582,7 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
   await page.goto('/inventory')
   await expect(page.getByRole('table', { name: '我的台账列表' })).toBeVisible()
   const storeBox = await page.getByRole('combobox', { name: '当前门店' }).boundingBox()
-  const manageBox = await page.locator('.inventory-store-bar').getByRole('link', { name: '管理账号', exact: true }).boundingBox()
+  const manageBox = await page.locator('.inventory-store-bar').getByRole('button', { name: '管理账号', exact: true }).boundingBox()
   expect(manageBox!.x).toBeGreaterThan(storeBox!.x + storeBox!.width)
   expect(Math.abs(manageBox!.y - storeBox!.y)).toBeLessThan(3)
   await page.screenshot({
@@ -580,8 +620,9 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
     path: testInfo.outputPath('my-ledgers-mobile.png'),
     fullPage: true,
   })
-  await page.locator('.inventory-store-bar').getByRole('link', { name: '管理账号', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '满意堡账号', exact: true })).toBeVisible()
+  await page.locator('.inventory-store-bar').getByRole('button', { name: '管理账号', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '管理满意堡账号', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/inventory/)
 })
 
 const ledgerPage = '/inventory/accounts/11/ledgers/00000000-0000-4000-8000-000000001100'

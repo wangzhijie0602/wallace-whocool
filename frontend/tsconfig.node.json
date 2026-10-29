@@ -16,6 +16,8 @@
     "playwright.config.ts",
     "tests/e2e/**/*.ts",
     "src/types/**/*.ts",
-    "src/utils/inventory-calculator.ts"
+    "src/utils/inventory-calculator.ts",
+    "src/utils/demand.ts",
+    "src/utils/demand-price.ts"
   ]
 }

@@ -28,8 +28,9 @@ public class CatalogAdministrationController {
     public List<CatalogTables.Table> tables(@AuthenticationPrincipal SessionPrincipal actor) { return catalog.tables(actor.id()); }
     @GetMapping("/{table}")
     public CatalogAdministrationService.Page list(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable String table,
-        @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size, @RequestParam(defaultValue="") String query) {
-        return catalog.list(actor.id(),table,page,size,query);
+        @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size, @RequestParam(defaultValue="") String query,
+        @RequestParam(defaultValue="") String status) {
+        return catalog.list(actor.id(),table,page,size,query,status);
     }
     @PostMapping("/{table}") @ResponseStatus(HttpStatus.CREATED)
     public void create(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable String table, @RequestBody CatalogAdministrationService.Mutation request) {

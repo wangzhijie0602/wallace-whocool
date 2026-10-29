@@ -14,6 +14,9 @@ public interface ManyibaoAccountMapper {
     @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id=#{owner} AND id=#{id} FOR UPDATE")
     ManyibaoAccount lock(@Param("owner") long owner, @Param("id") long id);
 
+    @Select("SELECT EXISTS(SELECT 1 FROM demand_documents WHERE owner_id=#{owner} AND account_id=#{id})")
+    boolean hasDemand(@Param("owner") long owner,@Param("id") long id);
+
     @Select("SELECT EXISTS(SELECT 1 FROM inventory_documents WHERE owner_id=#{owner} AND account_id=#{id})")
     boolean hasInventory(@Param("owner") long owner, @Param("id") long id);
 

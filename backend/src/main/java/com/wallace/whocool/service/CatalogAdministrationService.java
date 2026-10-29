@@ -33,8 +33,15 @@ public class CatalogAdministrationService {
 
     @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Page list(long actor, String name, int page, int size, String query) {
+        return list(actor,name,page,size,query,"");
+    }
+
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Page list(long actor, String name, int page, int size, String query, String status) {
         requireAdmin(actor);
         var table=CatalogTables.require(name);
+        if(status==null || (!status.isEmpty() && (!name.equals("catalog_products") ||
+                !(List.of("已记录","未记录").contains(status) || CatalogTables.SPECIAL_STATUSES.contains(status))))) invalid("商品状态筛选条件不符合要求");
         if(name.equals("catalog_recipe_lines")) return recipes.list(actor,page,size,query);
         if (page<1 || page>1000000 || size<1 || size>100 || query==null || query.length()>200) invalid("分页或搜索条件不符合要求");
         var args=new ArrayList<Object>();
@@ -45,6 +52,10 @@ public class CatalogAdministrationService {
             table.fields().forEach(f -> args.add(pattern));
         }
         boolean products=name.equals("catalog_products");
+        if(!status.isEmpty()) {
+            where+=(where.isEmpty()?" WHERE ":" AND ")+"status=?";
+            args.add(status);
+        }
         String relation=products ? "catalog_product_recipes" : name;
         long count=jdbc.queryForObject("SELECT count(*) FROM "+relation+where,Long.class,args.toArray());
         args.add(size); args.add((long)(page-1)*size);
@@ -136,11 +147,11 @@ public class CatalogAdministrationService {
             request.version()==null || !request.version().matches("[0-9]{1,10}")) invalid("记录凭证已失效，请刷新后重试");
         for (String key:table.keys()) {
             String value=request.keys().get(key);
-            if (value==null || value.isBlank() || value.length()>4000) invalid("记录编码无效");
+            if (!(table.name().equals("catalog_delivery_options") && key.equals("delivery_unit")) && (value==null || value.isBlank()) || (value!=null && value.length()>4000)) invalid("记录编码无效");
             parameters.add(value);
         }
         parameters.add(request.version());
-        return " WHERE "+table.keys().stream().map(k -> k+"::text=?").collect(Collectors.joining(" AND "))+" AND xmin::text=?";
+        return " WHERE "+table.keys().stream().map(k -> k+"::text IS NOT DISTINCT FROM ?").collect(Collectors.joining(" AND "))+" AND xmin::text=?";
     }
     private String columns(CatalogTables.Table table) { return table.fields().stream().map(CatalogTables.Field::name).collect(Collectors.joining(",")); }
     private void lockRecipe(Mutation request,String nextProduct) {

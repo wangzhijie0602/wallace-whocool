@@ -206,7 +206,7 @@ class GoodsCatalogMigrationTests {
                 var businessRecipes=jdbc.queryForList("SELECT * FROM catalog_recipe_lines ORDER BY id");
                 var businessDelivery=jdbc.queryForList("SELECT * FROM catalog_delivery_options ORDER BY delivery_code");
                 var businessSuppliers=jdbc.queryForList("SELECT remote_material_id AS manyibao_material_id,name AS material_name,supplier AS supplier_name,contact_phone,storage_condition FROM catalog_ledger_materials ORDER BY remote_material_id");
-                var finalized=Flyway.configure().dataSource(url,username,password).schemas(schema).defaultSchema(schema).cleanDisabled(true).load();
+                var finalized=Flyway.configure().dataSource(url,username,password).schemas(schema).defaultSchema(schema).cleanDisabled(true).target("15").load();
                 assertThat(finalized.migrate().migrationsExecuted).isEqualTo(1);
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? AND table_name IN ('catalog_imports','catalog_source_rows','catalog_import_issues','catalog_ledger_materials')",Integer.class,schema)).isZero();
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? AND table_type='BASE TABLE' AND table_name LIKE 'catalog_%'",Integer.class,schema)).isEqualTo(5);

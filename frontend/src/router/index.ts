@@ -5,6 +5,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/demand',
+      name: 'demand',
+      component: () => import('../views/DemandView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/catalog',
       name: 'catalog',
       component: () => import('../views/CatalogView.vue'),

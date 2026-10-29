@@ -1,0 +1,74 @@
+export interface DemandDelivery {
+  id: string
+  storeId: string
+  storeName: string
+  billNo: string
+  upBillNo: string
+  deliverDate: string
+  supplierId: string
+  supplierName: string
+  billType: string
+}
+export interface DemandPage {
+  items: DemandDelivery[]
+  total: number
+  page: number
+  size: number
+}
+export interface DemandLine {
+  id: string
+  code: string
+  name: string
+  specification: string
+  unit: string
+  quantity: string | null
+  requireQty: string | null
+  price: string | null
+  amount: string | null
+}
+export interface DemandMapping {
+  materialCode: string
+  materialName: string
+  standardUnit: string
+  factor: string | null
+  conversionUnit: string
+  quantity: string | null
+  status: string
+  correction?: string
+}
+export interface DemandGoods {
+  code: string
+  name: string
+  specification: string
+  unit: string
+  quantity: string | null
+  missingQuantityLines: number
+  mapping: DemandMapping
+  price: string | null
+  amount: string | null
+  priceVaries: boolean
+  unitPrice: string | null
+}
+export interface DemandStock {
+  code: string
+  name: string
+  unit: string
+  quantity: string | null
+  issueLines: number
+}
+export interface DemandSource {
+  info: DemandDelivery
+  fetchedAt: string
+  previouslyCached: boolean
+  lines: DemandLine[]
+}
+export interface DemandSummary {
+  orderCount: number
+  deliveryCount: number
+  lineCount: number
+  cachedCount: number
+  fetchedCount: number
+  goods: DemandGoods[]
+  stock: DemandStock[]
+  sources: DemandSource[]
+}
