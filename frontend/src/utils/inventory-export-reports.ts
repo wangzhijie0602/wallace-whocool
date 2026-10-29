@@ -9,12 +9,6 @@ const sourceHeaders = ['序号', '物料编码', '名称', '单位', '实盘数�
 const ledgerWidths = [42, 12, 12, 12, 12, 12, 12, 12, 12, 16, 16, 16, 16, 16, 12, 12]
 const sourceWidths = [14, 18, 38, 14, 14, 14, 14, 14]
 const theme = { text: '20283E', header: '24374C', adjustmentHeader: '63477E', border: 'CAD4E0', negative: 'C43C45' }
-const adjustmentNote = '绝对调整直接替换现存，再叠加相对调整；两者可以分别填写或同时填写，留空不修改，填 0 有效。'
-const inputNote = '浅黄色为可填写区域。无进货、销售时请填 0；缺少单价时金额留空。'
-const sourceNote = '实盘数用于下期昨存。此页保留盘点来源数据，供核对。'
-const reportTitle = (data: LedgerExportData) => `${data.storeName} ${data.period} 盘点台账`
-const metadata = (data: LedgerExportData) => `组织编码：${data.orgCode}    来源盘点日期：${data.inventoryDate}    单号：${data.billNo}`
-const reportNote = (data: LedgerExportData) => `台账名称：${data.name}${data.unsaved ? '    含尚未保存到网站的填写内容' : ''}`
 const rowLabel = (source: InventoryMaterial) => `${source.index + 1}-${source.name}${source.unit ? `（${source.unit}）` : ''}`
 const rawValues = (source: InventoryMaterial) => [source.index + 1, source.code, source.name, source.unit, source.factQty, source.theryQty, source.adjustedQty, source.accQty]
 const filename = (data: LedgerExportData) => (data.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 100) || '盘点台账')
@@ -58,29 +52,29 @@ function formulas(row: number): Record<string, string> {
   }
 }
 
-function prepareSheet(sheet: Worksheet, data: LedgerExportData, raw: boolean, preciseRows: number) {
+function prepareSheet(sheet: Worksheet, data: LedgerExportData, raw: boolean) {
   const headers = raw ? sourceHeaders : ledgerHeaders, widths = raw ? sourceWidths : ledgerWidths
-  const notes = [raw ? '本次盘点原始数据' : reportTitle(data), metadata(data), raw ? sourceNote : adjustmentNote,
-    raw ? '' : inputNote, reportNote(data) + (preciseRows && !raw ? `    ${preciseRows} 行高精度数据按只读快照保留，详见名称批注。` : '')]
-  for (let row = 1; row <= 5; row++) {
-    sheet.mergeCells(row, 1, row, headers.length)
-    const cell = sheet.getCell(row, 1)
-    cell.value = notes[row - 1] || null
-    cell.font = { name: 'Microsoft YaHei', size: row === 1 ? 16 : 10, bold: row === 1, color: { argb: 'FF' + theme.text } }
+  const headerRow = raw ? 1 : 3
+  if (!raw) {
+    sheet.mergeCells(1, 1, 1, headers.length)
+    const cell = sheet.getCell(1, 1)
+    cell.value = data.name
+    cell.font = { name: 'Microsoft YaHei', size: 16, bold: true, color: { argb: 'FF' + theme.text } }
     cell.alignment = { vertical: 'middle', wrapText: true }
-    sheet.getRow(row).height = row === 1 ? 28 : row === 5 ? 24 : 26
+    sheet.getRow(1).height = 28
+    sheet.getRow(2).height = 20
   }
-  sheet.getRow(6).values = headers
-  sheet.getRow(6).height = 30
-  sheet.getRow(6).eachCell((cell, column) => {
+  sheet.getRow(headerRow).values = headers
+  sheet.getRow(headerRow).height = 30
+  sheet.getRow(headerRow).eachCell((cell, column) => {
     cell.font = { name: 'Microsoft YaHei', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + (!raw && column >= 11 ? theme.adjustmentHeader : theme.header) } }
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
     cell.border = Object.fromEntries(['top', 'bottom', 'left', 'right'].map((side) => [side, { style: 'thin', color: { argb: 'FF' + theme.border } }]))
   })
   widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width })
-  sheet.autoFilter = { from: { row: 6, column: 1 }, to: { row: Math.max(6, data.rows.length + 6), column: headers.length } }
-  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:6', printArea: `A1:${raw ? 'H' : 'P'}${data.rows.length + 6}` }
+  sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: Math.max(headerRow, data.rows.length + headerRow), column: headers.length } }
+  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: `1:${headerRow}`, printArea: `A1:${raw ? 'H' : 'P'}${data.rows.length + headerRow}` }
   sheet.headerFooter.oddFooter = '&L' + data.storeName.replace(/&/g, '&&') + '&R第 &P 页 / 共 &N 页'
 }
 
@@ -91,12 +85,12 @@ export async function exportLedgerExcel(data: LedgerExportData) {
   workbook.title = data.name
   workbook.calcProperties.fullCalcOnLoad = true
   const precise = new Set(data.rows.filter((item) => item.cells.some((value) => typeof excelNumber(value) === 'string')).map((item) => item.source.index))
-  const sheet = workbook.addWorksheet('台账', { views: [{ state: 'frozen', xSplit: 1, ySplit: 6 }], properties: { tabColor: { argb: 'FF' + theme.header } } })
-  const raw = workbook.addWorksheet('原始数据', { views: [{ state: 'frozen', ySplit: 6 }], properties: { tabColor: { argb: 'FF' + theme.adjustmentHeader } } })
-  prepareSheet(sheet, data, false, precise.size)
-  prepareSheet(raw, data, true, 0)
+  const sheet = workbook.addWorksheet('台账', { views: [{ state: 'frozen', xSplit: 1, ySplit: 3 }], properties: { tabColor: { argb: 'FF' + theme.header } } })
+  const raw = workbook.addWorksheet('原始数据', { views: [{ state: 'frozen', ySplit: 1 }], properties: { tabColor: { argb: 'FF' + theme.adjustmentHeader } } })
+  prepareSheet(sheet, data, false)
+  prepareSheet(raw, data, true)
   for (const [index, item] of data.rows.entries()) {
-    const rowNumber = index + 7, snapshot = precise.has(item.source.index), rowFormulas = formulas(rowNumber)
+    const rowNumber = index + 4, snapshot = precise.has(item.source.index), rowFormulas = formulas(rowNumber)
     const values: CellValue[] = [rowLabel(item.source), ...item.cells.map((value, position) => {
       const formula = rowFormulas[ledgerColumns[position]![0]]
       const result = excelNumber(value)
@@ -129,9 +123,9 @@ export async function exportLedgerExcel(data: LedgerExportData) {
       cell.border = row.getCell(1).border
     }
   }
-  if (data.rows.length) sheet.addConditionalFormatting({ ref: `H7:P${data.rows.length + 6}`, rules: [{ type: 'cellIs', operator: 'lessThan', formulae: [0], priority: 1, style: { font: { color: { argb: 'FF' + theme.negative } } } }] })
+  if (data.rows.length) sheet.addConditionalFormatting({ ref: `H4:P${data.rows.length + 3}`, rules: [{ type: 'cellIs', operator: 'lessThan', formulae: [0], priority: 1, style: { font: { color: { argb: 'FF' + theme.negative } } } }] })
   for (const target of [sheet, raw]) await target.protect('123456', { autoFilter: true, selectLockedCells: true, selectUnlockedCells: true, spinCount: 10000 })
-  sheet.getCell('A4').note = '工作表保护口令：123456。保护用于避免误改来源数据和公式，不用于数据加密。'
+  sheet.getCell('A1').note = '工作表保护口令：123456。保护用于避免误改来源数据和公式，不用于数据加密。'
   const buffer = await workbook.xlsx.writeBuffer()
   download(new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename(data) + '.xlsx')
 }
@@ -163,22 +157,14 @@ export async function exportLedgerPdf(data: LedgerExportData) {
     defaultStyle: { font: 'NotoCJK', fontSize: 8.5, color: '#' + theme.text },
     footer: (page, count) => ({ text: `${data.storeName} · 第 ${page} / ${count} 页`, alignment: 'right', margin: [24, 8, 24, 0], fontSize: 8, color: '#75827b' }),
     content: [
-      { text: reportTitle(data), fontSize: 16, margin: [0, 0, 0, 8] },
-      { text: metadata(data), fontSize: 9, margin: [0, 0, 0, 7] },
-      { text: adjustmentNote, margin: [0, 0, 0, 5] },
-      { text: inputNote, margin: [0, 0, 0, 5] },
-      { text: reportNote(data), color: '#68748a', margin: [0, 0, 0, 12] },
+      { text: data.name, fontSize: 16, margin: [0, 0, 0, 20] },
       { table: { headerRows: 1, dontBreakRows: true, widths: widths(ledgerWidths),
         body: [header(ledgerHeaders), ...data.rows.map((item, index): TableCell[] => [
           { text: rowLabel(item.source), fillColor: '#' + bodyColor(index, 1) },
           ...item.cells.map((value, position): TableCell => ({ text: position >= 13 ? money(value) : value ?? '', fillColor: '#' + bodyColor(index, position + 2), alignment: 'right', color: '#' + (value?.startsWith('-') ? theme.negative : theme.text) })),
         ])],
       }, layout },
-      { text: '本次盘点原始数据', pageBreak: 'before', fontSize: 16, margin: [0, 0, 0, 8] },
-      { text: metadata(data), fontSize: 9, margin: [0, 0, 0, 7] },
-      { text: sourceNote, margin: [0, 0, 0, 5] },
-      { text: reportNote(data), color: '#68748a', margin: [0, 0, 0, 12] },
-      { table: { headerRows: 1, dontBreakRows: true, widths: widths(sourceWidths),
+      { pageBreak: 'before', table: { headerRows: 1, dontBreakRows: true, widths: widths(sourceWidths),
         body: [header(sourceHeaders, true), ...data.rows.map((item, index) => rawValues(item.source).map((value, position): TableCell => ({ text: value ?? '', fillColor: '#' + bodyColor(index, position + 1, true), alignment: position >= 4 ? 'right' : 'left' })))],
       }, layout },
     ],

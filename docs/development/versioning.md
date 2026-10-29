@@ -6,7 +6,7 @@
 
 产品版本代表一套经过验证的前后端组合，用于交付、发布说明和整体回滚。
 组件版本只在组件自身发生变化时递增；仅修改前端时，不必为了保持数字相同而升级后端。
-当前产品版本为 `0.7.1`，要货与盘点缓存保存完整JSON，汇总自动上报缺失资料，并优化汇总展示；历史版本保留在更新记录中。
+当前产品版本为 `0.7.2`，精简盘点Excel/PDF导出并优化账号管理弹窗；本次前端为 `0.7.2`，后端沿用 `0.7.1`；历史版本保留在更新记录中。
 
 ## 版本来源
 
@@ -57,9 +57,9 @@ pnpm --dir frontend build
 检查脚本会验证版本格式、清单与组件版本一致性，并支持校验产品或组件标签：
 
 ```powershell
-node scripts/check-versions.mjs --tag v0.7.1
+node scripts/check-versions.mjs --tag v0.7.2
 node scripts/check-versions.mjs --tag backend/v0.7.1
-node scripts/check-versions.mjs --tag frontend/v0.7.1
+node scripts/check-versions.mjs --tag frontend/v0.7.2
 ```
 
 ## 发布步骤
