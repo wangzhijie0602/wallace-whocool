@@ -21,7 +21,7 @@
 
 ## 永久明细缓存
 
-完整接口JSON回复直接保存在 `demand_documents.raw_list_json` 和 `raw_detail_json`，`detail_json` 仅为页面计算的派生数据。列表和合并单回复包含当前未使用字段，详见[完整响应缓存](response-cache.md)。不设置TTL，账号删除时级联删除。
+完整接口JSON回复直接保存在 `demand_documents.raw_list_json` 和 `raw_detail_json`，读取时统一解析，不再保存 `detail_json`。列表和合并单回复包含当前未使用字段，详见[完整响应缓存](response-cache.md)。不设置TTL，账号删除时级联删除。
 
 读取明细先直接查缓存，未命中后在账号锁内复查再请求，避免重复获取。缓存命中不解密密码、不登录、不请求满意堡，也不等待外部请求的随机间隔。缓存写入前后校验账号、门店和单据身份，合并响应中任一子单不符则整份响应不写入。
 

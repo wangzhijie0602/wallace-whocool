@@ -86,17 +86,28 @@ public class MaterialPriceService {
         }
     }
     public List<ScrapModels.Source> fillScrap(List<ScrapModels.Source> sources) {
-        var prices=prices();
-        return sources.stream().map(source->new ScrapModels.Source(source.info(),source.lines().stream().map(line->{
-            if(line.price()!=null) return line.amount()!=null || line.quantity()==null?line:
-                new ScrapModels.Line(line.id(),line.materialId(),line.code(),line.name(),line.unit(),line.quantity(),line.price(),line.price().multiply(line.quantity()));
-            // 有原始金额及数量时先保留来源金额并反算单价，再考虑共享参考价格。
-            if(line.amount()!=null && line.quantity()!=null && line.quantity().signum()>0)
-                return new ScrapModels.Line(line.id(),line.materialId(),line.code(),line.name(),line.unit(),line.quantity(),
-                    line.amount().divide(line.quantity(),8,RoundingMode.HALF_UP),line.amount());
-            var price=inUnit(prices.get(line.code()),line.unit());
-            return price==null?line:new ScrapModels.Line(line.id(),line.materialId(),line.code(),line.name(),line.unit(),line.quantity(),price,
-                line.amount()!=null?line.amount():line.quantity()==null?null:price.multiply(line.quantity()));
-        }).toList(),source.fetchedAt(),source.previouslyCached())).toList();
+        var stored=prices();
+        // 同批原始价格优先；同一编号存在多个价格时，优先使用日期及获取时间较新的单据。
+        var batch=sources.stream().filter(source->!source.info().awaitingAmounts())
+            .sorted(Comparator.comparing((ScrapModels.Source source)->source.info().billDate()).reversed()
+                .thenComparing(ScrapModels.Source::fetchedAt,Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(source->source.info().id())).toList();
+        Map<String,Map<String,BigDecimal>> batchPrices=new HashMap<>();
+        for(var original:batch) for(var line:original.lines()) if(line.price()!=null)
+            batchPrices.computeIfAbsent(line.materialId(),ignored->new LinkedHashMap<>()).putIfAbsent(line.unit(),line.price());
+        return sources.stream().map(source->{
+            if(!source.info().awaitingAmounts()) return source;
+            var lines=source.lines().stream().map(line->{
+                BigDecimal price=null;
+                for(var original:batchPrices.getOrDefault(line.materialId(),Map.of()).entrySet()) {
+                    var factor=MaterialUnits.factor(line.unit(),original.getKey());
+                    if(factor!=null) { price=original.getValue().multiply(factor);break; }
+                }
+                if(price==null) price=inUnit(stored.get(line.code()),line.unit());
+                return price==null?line:new ScrapModels.Line(line.id(),line.materialId(),line.code(),line.name(),line.unit(),
+                    line.quantity(),price,line.quantity()==null?null:price.multiply(line.quantity()));
+            }).toList();
+            return new ScrapModels.Source(source.info(),lines,source.fetchedAt(),source.previouslyCached());
+        }).toList();
     }
 }

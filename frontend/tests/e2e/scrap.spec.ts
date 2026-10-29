@@ -50,7 +50,7 @@ test('首次和刷新只取一页，筛选后手动续页，月份和搜索只�
   await page.goto('/scrap?accountId=11')
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
   expect(state.calls.map(call => call.page)).toEqual([1])
-  for (const text of ['BF0', '2026-10-29', '已审核', '1.01'])
+  for (const text of ['BF0', '2026-10-29', '督导审批通过', '1.01'])
     await expect(page.getByRole('table', { name: '报废单据' }).getByRole('row').nth(1)).toContainText(text)
   await page.getByLabel('搜索报废单', { exact: true }).fill('BF10')
   await expect(page.getByText('没有符合筛选条件的报废单。可重置筛选或继续加载。')).toBeVisible()

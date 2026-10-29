@@ -22,13 +22,13 @@ class DemandCacheConcurrencyTests {
     private final ManyibaoPasswordCipher cipher=mock(ManyibaoPasswordCipher.class);
     private final DemandGateway gateway=mock(DemandGateway.class);
     private final TransactionTemplate transactions=mock(TransactionTemplate.class);
-    private final DemandCacheService service=new DemandCacheService(accounts,documents,cipher,gateway,transactions,json);
+    private final DemandCacheService service=new DemandCacheService(accounts,documents,cipher,gateway,transactions,new ManyibaoResponseParser(json));
     private final OffsetDateTime timestamp=OffsetDateTime.parse("2026-10-28T03:00:00+08:00");
     private DemandDocument document(String id,boolean cached) {
         var info=new DemandModels.Delivery(id,"101","门店","PS"+id,"",LocalDate.of(2026,10,27),"9","供应商","YQS");
-        var detail=new DemandModels.Detail(info,List.of(new DemandModels.Line("1","D1","货物","规格","箱",BigDecimal.ONE,null,null,null)));
+        var detail=NativeReplies.demand(info,List.of(new DemandModels.Line("1","D1","货物","规格","箱",BigDecimal.ONE,null,null,null)));
         return new DemandDocument(1,11,id,"101","门店",info.billNo(),"",info.deliverDate(),"9","供应商","YQS",
-            cached?json.writeValueAsString(detail):null,cached?timestamp:null);
+            cached?detail.rawResponseJson():null,cached?timestamp:null);
     }
     private void account() {
         when(accounts.find(1,11)).thenReturn(new ManyibaoAccount(11,1,"store","encrypted","",timestamp,timestamp));

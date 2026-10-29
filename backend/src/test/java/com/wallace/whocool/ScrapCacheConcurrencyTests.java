@@ -1,0 +1,102 @@
+package com.wallace.whocool;
+
+import com.wallace.whocool.entity.ManyibaoAccount;
+import com.wallace.whocool.mapper.*;
+import com.wallace.whocool.service.*;
+import com.wallace.whocool.vo.*;
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.*;
+import tools.jackson.databind.json.JsonMapper;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ScrapCacheConcurrencyTests {
+    private final OffsetDateTime timestamp=OffsetDateTime.parse("2026-10-29T12:00:00+08:00");
+    private final ManyibaoAccount account=new ManyibaoAccount(11,1,"store","encrypted","",timestamp,timestamp);
+    private final ManyibaoAccountMapper accounts=mock(ManyibaoAccountMapper.class);
+    private final ScrapMapper documents=mock(ScrapMapper.class);
+    private final ManyibaoPasswordCipher cipher=mock(ManyibaoPasswordCipher.class);
+    private final ScrapGateway gateway=mock(ScrapGateway.class);
+    private final MaterialPriceService prices=mock(MaterialPriceService.class);
+    private final ScrapListings listings=new ScrapListings();
+    private final AtomicReference<ScrapModels.Cached> stored=new AtomicReference<>();
+    private final TransactionTemplate transactions=new TransactionTemplate() {
+        @Override public <T> T execute(TransactionCallback<T> callback) {return callback.doInTransaction(new SimpleTransactionStatus());}
+    };
+    private final ScrapService service=new ScrapService(accounts,documents,cipher,gateway,transactions,prices,
+        new ManyibaoResponseParser(JsonMapper.builder().build()),listings);
+    private ScrapModels.Bill bill(String status) {
+        return new ScrapModels.Bill("1001","101","门店","BF1001",LocalDate.of(2026,10,29),status,"",BigDecimal.TEN);
+    }
+    private ScrapModels.Cached cached(ScrapModels.Bill bill,String raw) {
+        return new ScrapModels.Cached(bill.id(),bill.storeId(),bill.storeName(),bill.billNo(),bill.billDate(),
+            bill.status(),bill.reason(),bill.amount(),raw,raw==null?null:timestamp);
+    }
+    private void prepare() {
+        when(accounts.find(1,11)).thenReturn(account);when(accounts.lock(1,11)).thenReturn(account);
+        when(cipher.decrypt(1,"store","encrypted")).thenReturn("password");
+        when(documents.cached(1,11,"1001")).thenAnswer(call->stored.get());
+        when(documents.upsert(eq(1L),eq(11L),any())).thenAnswer(call->{
+            var previous=stored.get();
+            stored.set(cached(call.getArgument(2),previous==null?null:previous.rawDetailJson()));return "1001";
+        });
+        when(documents.cache(eq(1L),eq(11L),eq("1001"),anyString())).thenAnswer(call->{
+            var previous=stored.get();
+            if(previous.rawDetailJson()!=null) return 0;
+            stored.set(cached(previous.info(),call.getArgument(3)));return 1;
+        });
+        when(documents.delete(1,11,"1001")).thenAnswer(call->stored.getAndSet(null)==null?0:1);
+        when(prices.fillScrap(anyList())).thenAnswer(call->call.getArgument(0));
+    }
+    @Test void aPendingListRefreshCannotBeOverwrittenByAnEarlierDetailRequest() throws Exception {
+        prepare();var approved=bill("approved");var pending=bill("approving");
+        when(gateway.page(any(),anyString(),anyInt())).thenReturn(new PageView<>(List.of(approved),1,1,10,"{}"));
+        service.query(1,11,1);
+        var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var refreshStarted=new CountDownLatch(1);
+        var original=NativeReplies.scrap(approved,List.of(new ScrapModels.Line("1","110","M1","物料","个",BigDecimal.ONE,BigDecimal.TEN,BigDecimal.TEN)),null);
+        when(gateway.detail(any(),anyString(),any())).thenAnswer(call->{
+            entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("Detail request was not released");return original;
+        });
+        var executor=Executors.newFixedThreadPool(2);
+        try {
+            var detail=executor.submit(()->service.summarize(1,11,List.of("1001")));
+            assertThat(entered.await(5,TimeUnit.SECONDS)).isTrue();
+            when(gateway.page(any(),anyString(),anyInt())).thenReturn(new PageView<>(List.of(pending),1,1,10,"{}"));
+            var refresh=executor.submit(()->{refreshStarted.countDown();return service.query(1,11,1);});
+            assertThat(refreshStarted.await(5,TimeUnit.SECONDS)).isTrue();
+            // 旧实现会先完成刷新并删缓存，随后较早发出的明细又将旧响应写回。
+            try {refresh.get(500,TimeUnit.MILLISECONDS);} catch(TimeoutException expected) { }
+            release.countDown();
+            detail.get(5,TimeUnit.SECONDS);refresh.get(5,TimeUnit.SECONDS);
+            assertThat(listings.get(account,"1001").awaitingAmounts()).isTrue();
+            assertThat(stored.get()).as("审核中列表更新完成后不能残留旧明细或列表记录").isNull();
+        } finally {release.countDown();executor.shutdownNow();executor.awaitTermination(5,TimeUnit.SECONDS);}
+    }
+    @Test void aCachedBillRemainsAvailableWhileTheSameAccountRefreshesItsList() throws Exception {
+        prepare();var approved=bill("approved");
+        var original=NativeReplies.scrap(approved,List.of(new ScrapModels.Line("1","110","M1","物料","个",BigDecimal.ONE,BigDecimal.TEN,BigDecimal.TEN)),null);
+        stored.set(cached(approved,original.rawResponseJson()));
+        var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        when(gateway.page(any(),anyString(),anyInt())).thenAnswer(call->{
+            entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("List request was not released");
+            return new PageView<>(List.of(approved),1,1,10,"{}");
+        });
+        var executor=Executors.newFixedThreadPool(2);
+        try {
+            var refresh=executor.submit(()->service.query(1,11,1));
+            assertThat(entered.await(5,TimeUnit.SECONDS)).isTrue();
+            var local=executor.submit(()->service.summarize(1,11,List.of("1001")));
+            assertThat(local.get(2,TimeUnit.SECONDS).cachedCount()).isEqualTo(1);
+            assertThat(refresh.isDone()).isFalse();
+            verify(gateway,never()).detail(any(),anyString(),any());
+            verify(cipher,times(1)).decrypt(1,"store","encrypted");
+            release.countDown();refresh.get(5,TimeUnit.SECONDS);
+        } finally {release.countDown();executor.shutdownNow();executor.awaitTermination(5,TimeUnit.SECONDS);}
+    }
+}

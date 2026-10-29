@@ -30,7 +30,7 @@ class ScrapClientTests {
                 request.path("headers").properties().forEach(header -> assertThat(upstream.headers.get(path).get(header.getKey())).isEqualTo(header.getValue().asString()));
             }
             assertThat(page.size()).isEqualTo(10);
-            assertThat(page.items().getFirst().status()).isEqualTo("区域经理通过");
+            assertThat(page.items().getFirst().status()).isEqualTo("督导审批通过");
             assertThat(catalog.items().getFirst().id()).isEqualTo("110");
             assertThat(detail.lines().getFirst().quantity().toPlainString()).isEqualTo("0.12345678");
             assertThat(detail.lines().getFirst().price().toPlainString()).isEqualTo("0.04170000");
@@ -80,7 +80,7 @@ class ScrapClientTests {
             upstream.failure="pending";
             var client=upstream.client();
             var bill=client.scrapPage(account(),"password",1).items().getFirst();
-            assertThat(bill.status()).isEqualTo("approving");
+            assertThat(bill.status()).isEqualTo("审核中");
             assertThat(bill.amount()).isNull();
             var detail=client.scrapDetail(account(),"password",bill);
             assertThat(detail.lines().getFirst().price()).isNull();

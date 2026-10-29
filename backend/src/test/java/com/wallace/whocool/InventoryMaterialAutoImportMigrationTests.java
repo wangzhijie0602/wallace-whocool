@@ -32,7 +32,7 @@ class InventoryMaterialAutoImportMigrationTests {
                         """,code,code);
                 }
                 jdbc.update("INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields) VALUES('catalog_delivery_options','{"+"\"delivery_code\":\"AUTO-DELIVERY\"}', '{}'::jsonb,'[]')");
-                var flyway=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).load();
+                var flyway=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("23").load();
                 assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
                 assertThat(jdbc.queryForObject("SELECT name FROM catalog_materials WHERE code='AUTO-NEW'",String.class)).isEqualTo("候选名称");
                 assertThat(jdbc.queryForObject("SELECT standard_unit FROM catalog_materials WHERE code='AUTO-NEW'",String.class)).isEqualTo("片");

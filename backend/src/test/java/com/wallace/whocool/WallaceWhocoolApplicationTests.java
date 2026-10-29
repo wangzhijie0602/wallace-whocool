@@ -586,11 +586,11 @@ class WallaceWhocoolApplicationTests {
             assertThat(browser.request("POST",path+"/sync",null,false).status()).isEqualTo(403);
             verifyNoInteractions(inventoryGateway);
             long document=browser.request("POST",path+"/sync",null,true).body().get(0).path("id").asLong();
-            doReturn(new InventoryModels.Snapshot(
+            doReturn(NativeReplies.inventory(
                 new InventoryModels.Summary("900","999","错误门店","X",LocalDate.of(2026,9,30),"INV900",""),List.of()))
                 .when(inventoryGateway).detail(any(),anyString(),anyString());
             assertThat(browser.request("POST",path+"/"+document+"/fetch",null,true).status()).isEqualTo(502);
-            assertThat(jdbc.queryForObject("SELECT detail_json IS NULL FROM inventory_documents WHERE id=?",Boolean.class,document)).isTrue();
+            assertThat(jdbc.queryForObject("SELECT raw_detail_json IS NULL FROM inventory_documents WHERE id=?",Boolean.class,document)).isTrue();
             var newAccount=businessAccounts.create(owner,"new-store",businessCipher.encrypt(owner,"new-store","before"),"");
             doAnswer(call -> {
                 businessAccounts.update(owner,newAccount.id(),"new-store",businessCipher.encrypt(owner,"new-store","changed"),"");
@@ -611,7 +611,7 @@ class WallaceWhocoolApplicationTests {
         jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES(?,?,?),(?,?,?)",existing,"已有名称","克",blank,"保留名称",null);
         var info=inventorySummary("store-a");
         java.util.function.Function<String,InventoryModels.Material> material=code -> new InventoryModels.Material(0,code,"盘点名称","片",BigDecimal.ONE,BigDecimal.ONE,null,null);
-        var snapshot=new InventoryModels.Snapshot(info,List.of(material.apply(fresh),material.apply(existing),material.apply(blank),material.apply(ambiguous),
+        var snapshot=NativeReplies.inventory(info,List.of(material.apply(fresh),material.apply(existing),material.apply(blank),material.apply(ambiguous),
             new InventoryModels.Material(4,ambiguous,"盘点名称","个",null,null,null,null)));
         doReturn(List.of(info)).when(inventoryGateway).recent(any(),anyString());
         doReturn(snapshot).when(inventoryGateway).detail(any(),anyString(),anyString());
@@ -696,9 +696,9 @@ class WallaceWhocoolApplicationTests {
             long aDocument=firstPage.body().path("items").get(0).path("id").asLong(),bDocument=secondPage.body().path("items").get(0).path("id").asLong();
             for(int index=0;index<13;index++) {
                 boolean own=index<12;long account=own?first.id():second.id(),document=own?aDocument:bDocument;
-                String source=JSON.writeValueAsString(Map.of("info",Map.of("remoteId","900","storeId",own?"101":"202","storeName",own?"门店A":"门店B","orgCode","ORG","busiDate","2026-09-30","billNo","INV900","status",""),
-                        "rows",List.of(Map.of("index",0,"code","M1","name","鸡肉","unit","千克","factQty","100"))));
-                jdbc.update("INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,source_json) VALUES(?,?,?,?,CAST(? AS jsonb))",UUID.randomUUID().toString(),owner,account,document,source);
+                var info=inventorySummary(own?"store-a":"store-b");
+                String source=NativeReplies.inventory(info,List.of(new InventoryModels.Material(0,"M1","鸡肉","千克",new BigDecimal("100"),null,null,null))).rawResponseJson();
+                jdbc.update("INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,raw_source_json,source_store_id,source_remote_id,source_store_name,inventory_date) VALUES(?,?,?,?,CAST(? AS jsonb),?,?,?,?)",UUID.randomUUID().toString(),owner,account,document,source,info.storeId(),info.remoteId(),info.storeName(),info.busiDate());
             }
             var ledgers=browser.request("GET",a+"/ledgers",null,false);
             assertThat(ledgers.status()).isEqualTo(200);assertThat(ledgers.body().path("size").asInt()).isEqualTo(10);
@@ -736,7 +736,7 @@ class WallaceWhocoolApplicationTests {
             browser.request("POST",root+"/"+document+"/fetch",null,true);
             var created=browser.request("POST",root+"/"+document+"/ledgers",null,true);
             String id=created.body().path("id").asString(),path=root+"/ledgers/"+id;
-            String source=jdbc.queryForObject("SELECT source_json::text FROM inventory_ledgers WHERE id=?",String.class,id);
+            String source=jdbc.queryForObject("SELECT raw_source_json::text FROM inventory_ledgers WHERE id=?",String.class,id);
             var inputs=Map.of("0",Map.of("C","12.5"));
             assertThat(browser.request("PUT",path,Map.of("version",0,"inputs",inputs),true).status()).isEqualTo(200);
             var rename=Map.of("version",1,"name","  十月门店台账  ");
@@ -754,7 +754,7 @@ class WallaceWhocoolApplicationTests {
             var loaded=browser.request("GET",path,null,false).body();
             assertThat(loaded.path("name").asString()).isEqualTo("十月门店台账");
             assertThat(loaded.path("rows").get(0).path("inputs").path("C").asString()).isEqualTo("12.5");
-            assertThat(jdbc.queryForObject("SELECT source_json::text FROM inventory_ledgers WHERE id=?",String.class,id)).isEqualTo(source);
+            assertThat(jdbc.queryForObject("SELECT raw_source_json::text FROM inventory_ledgers WHERE id=?",String.class,id)).isEqualTo(source);
             assertThat(browser.request("GET",root+"/ledgers",null,false).body().path("items").get(0).path("name").asString()).isEqualTo("十月门店台账");
             assertThat(browser.request("GET",root,null,false).body().path("items").get(0).path("ledgers").get(0).path("name").asString()).isEqualTo("十月门店台账");
             var saved=browser.request("PUT",path,Map.of("version",2,"inputs",inputs),true);
@@ -946,7 +946,7 @@ class WallaceWhocoolApplicationTests {
             fetches.incrementAndGet();
             var requested=(com.wallace.whocool.vo.DemandModels.Delivery)call.getArgument(2);
             return requested.id().equals("9003")?List.of(demandDetail(single,"4")):
-                List.of(demandDetail(a,"2"),demandDetail(b,"3"),demandDetail(unselected,"7"));
+                NativeReplies.merged(List.of(demandDetail(a,"2"),demandDetail(b,"3"),demandDetail(unselected,"7")));
         });
         try(Browser owner=new Browser();Browser other=new Browser();Browser guest=new Browser()) {
             owner.login("cache-owner@example.com");other.login("cache-other@example.com");
@@ -963,14 +963,14 @@ class WallaceWhocoolApplicationTests {
             var all=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001","9002","9003")),true);
             assertThat(all.status()).isEqualTo(200);assertThat(all.body().path("goods").get(0).path("quantity").asString()).isEqualTo("9");
             assertThat(all.body().path("orderCount").asInt()).isEqualTo(2);assertThat(fetches.get()).isEqualTo(2);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_documents WHERE account_id=? AND detail_json IS NOT NULL",Integer.class,account)).isEqualTo(4);
-            String before=jdbc.queryForObject("SELECT detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_documents WHERE account_id=? AND raw_detail_json IS NOT NULL",Integer.class,account)).isEqualTo(4);
+            String before=jdbc.queryForObject("SELECT raw_detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account);
             doThrow(new IllegalStateException("Cached requests must not reach upstream")).when(demandGateway).demandDetails(any(),anyString(),any());
             assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
             var cached=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001","9002","9003")),true);
             assertThat(cached.status()).isEqualTo(200);assertThat(cached.body().path("cachedCount").asInt()).isEqualTo(3);
             assertThat(cached.body().path("goods").get(0).path("quantity").asString()).isEqualTo("9");
-            assertThat(jdbc.queryForObject("SELECT detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account)).isEqualTo(before);
+            assertThat(jdbc.queryForObject("SELECT raw_detail_json::text FROM demand_documents WHERE account_id=? AND remote_id='9001'",String.class,account)).isEqualTo(before);
             // 普通用户上报全部未匹配项，服务端从缓存提取四项资料，并按编码去重。
             var selection=Map.of("deliveryIds",List.of("9001","9002","9003"));
             assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE data->>'delivery_code'='D-CACHE'",Integer.class)).isEqualTo(1);
@@ -1033,7 +1033,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(fetches.get()).isEqualTo(2);
             // A newly constructed cache service has no in-memory state and must still use the database.
             var mapper=demandDocuments;
-            var newCache=new com.wallace.whocool.service.DemandCacheService(businessAccounts,mapper,businessCipher,demandGateway,transactions,JSON);
+            var newCache=new com.wallace.whocool.service.DemandCacheService(businessAccounts,mapper,businessCipher,demandGateway,transactions,new com.wallace.whocool.service.ManyibaoResponseParser(JSON));
             long actualOwner=jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id=?",Long.class,account);
             assertThat(newCache.detail(actualOwner,account,"9001").detail().lines().getFirst().quantity()).isEqualByComparingTo("2");
             assertThat(other.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(404);
@@ -1063,7 +1063,7 @@ class WallaceWhocoolApplicationTests {
             String base="/manyibao-accounts/"+account+"/demand";
             assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
             assertThat(owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("1101")),true).status()).isEqualTo(502);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_documents WHERE account_id=? AND detail_json IS NOT NULL",Integer.class,account)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_documents WHERE account_id=? AND raw_detail_json IS NOT NULL",Integer.class,account)).isZero();
             when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(demandDetail(a,"2"),demandDetail(b,"3")));
             var retried=owner.request("POST",base+"/summary",Map.of("deliveryIds",List.of("1101","1102")),true);
             assertThat(retried.status()).isEqualTo(200);assertThat(retried.body().path("goods").get(0).path("quantity").asString()).isEqualTo("5");
@@ -1077,7 +1077,7 @@ class WallaceWhocoolApplicationTests {
         var line=new com.wallace.whocool.vo.DemandModels.Line("L1201","D-UNIT-REPORT","待核对腿肉","25片/包","包",new BigDecimal("2"),null,null,null);
         jdbc.update("INSERT INTO catalog_delivery_options(delivery_code,delivery_name,specification,delivery_unit,material_code,conversion_factor,conversion_unit) VALUES('D-UNIT-REPORT','原腿肉','150片/箱','箱','11003',150,'片')");
         when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30));
-        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(new com.wallace.whocool.vo.DemandModels.Detail(delivery,List.of(line))));
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(NativeReplies.demand(delivery,List.of(line))));
         try(Browser owner=new Browser();Browser admin=new Browser()) {
             owner.login("unit-report@example.com");admin.login("admin");
             var account=owner.request("POST","/manyibao-accounts",Map.of("username","unit-store","password","private-password","remark",""),true);
@@ -1132,7 +1132,7 @@ class WallaceWhocoolApplicationTests {
         try {
             // 读取永久缓存进行首次汇总即自动生成候选，无需调用上报接口。
             demandDocuments.upsert(adminId,account.id(),info);
-            demandDocuments.cache(adminId,account.id(),info.id(),JSON.writeValueAsString(new com.wallace.whocool.vo.DemandModels.Detail(info,source.lines())));
+            demandDocuments.cache(adminId,account.id(),info.id(),NativeReplies.demand(info,source.lines()).rawResponseJson());
             try(Browser admin=new Browser()) {
                 admin.login("admin");
                 String path="/manyibao-accounts/"+account.id()+"/demand/summary";
@@ -1171,7 +1171,7 @@ class WallaceWhocoolApplicationTests {
         return new com.wallace.whocool.vo.DemandModels.Delivery(id,store,"门店"+store,"PS"+id,order,LocalDate.of(2026,10,27),"9","供应商","YQS");
     }
     private com.wallace.whocool.vo.DemandModels.Detail demandDetail(com.wallace.whocool.vo.DemandModels.Delivery info,String quantity) {
-        return new com.wallace.whocool.vo.DemandModels.Detail(info,List.of(new com.wallace.whocool.vo.DemandModels.Line("L"+info.id(),"D-CACHE","测试货物","规格","箱",new BigDecimal(quantity),null,null,null)));
+        return NativeReplies.demand(info,List.of(new com.wallace.whocool.vo.DemandModels.Line("L"+info.id(),"D-CACHE","测试货物","规格","箱",new BigDecimal(quantity),null,null,null)));
     }
 
     @Test
@@ -1181,18 +1181,18 @@ class WallaceWhocoolApplicationTests {
         configureInventoryGateway();
         var listed=inventories.synchronize(adminId,account.id()).getFirst();
         var rows=List.of(new InventoryModels.Material(0,"RAW-MATERIAL","原件物料","克",new BigDecimal("0.12345678"),null,null,null));
-        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(new InventoryModels.Snapshot(inventorySummary("store-a"),rows,raw));
+        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(NativeReplies.inventory(inventorySummary("store-a"),rows,raw));
         inventories.fetchDetail(adminId,account.id(),listed.id());
         var ledger=inventories.createLedger(adminId,account.id(),listed.id());
         assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{data,exact}' FROM inventory_documents WHERE id=?",String.class,listed.id())).isEqualTo("0.12345678901234567890");
         assertThat(jdbc.queryForObject("SELECT raw_source_json#>>'{data,exact}' FROM inventory_ledgers WHERE id=?",String.class,ledger.id())).isEqualTo("0.12345678901234567890");
-        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(new InventoryModels.Snapshot(inventorySummary("store-a"),rows,raw.replace("0.12345678901234567890","9")));
+        when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(NativeReplies.inventory(inventorySummary("store-a"),rows,raw.replace("0.12345678901234567890","9")));
         inventories.fetchDetail(adminId,account.id(),listed.id());
         assertThat(jdbc.queryForObject("SELECT raw_source_json#>>'{data,exact}' FROM inventory_ledgers WHERE id=?",String.class,ledger.id())).isEqualTo("0.12345678901234567890");
         var delivery=demandDelivery("15001","","101");
         when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30,raw));
         var detail=demandDetail(delivery,"0.3333");
-        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(new com.wallace.whocool.vo.DemandModels.Detail(delivery,detail.lines(),raw)));
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(NativeReplies.demand(delivery,detail.lines(),raw)));
         try(Browser admin=new Browser()) {
             admin.login("admin");String base="/manyibao-accounts/"+account.id()+"/demand";
             assertThat(admin.request("POST",base+"/query",null,true).status()).isEqualTo(200);
@@ -1208,7 +1208,7 @@ class WallaceWhocoolApplicationTests {
         when(inventoryGateway.recent(any(),anyString())).thenAnswer(call -> List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())));
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenAnswer(call -> {
             var account=(com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0);
-            return new InventoryModels.Snapshot(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,"M1","鸡肉","千克",
+            return NativeReplies.inventory(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,"M1","鸡肉","千克",
                 new BigDecimal(account.username().equals("store-a")?"100":"200"),null,null,null)));
         });
     }
@@ -1234,12 +1234,12 @@ class WallaceWhocoolApplicationTests {
             var account=(com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0);
             return new com.wallace.whocool.vo.PageView<>(List.of(scrapBill(account.username())),1,1,10,"{\"code\":200,\"listOpaque\":123456789.123456789}");
         });
-        when(scrapGateway.catalog(any(),anyString())).thenReturn(new com.wallace.whocool.vo.ScrapModels.Catalog(List.of(
+        when(scrapGateway.catalog(any(),anyString())).thenReturn(NativeReplies.catalog(List.of(
             new com.wallace.whocool.vo.ScrapModels.Material("110","21003","鸡米花","份")),"{\"code\":200,\"catalogOpaque\":true}"));
         when(scrapGateway.detail(any(),anyString(),any())).thenAnswer(call->{
             var bill=(com.wallace.whocool.vo.ScrapModels.Bill)call.getArgument(2);
             var line=new com.wallace.whocool.vo.ScrapModels.Line("99","110","","","",new BigDecimal(bill.storeId().equals("101")?"0.1":"0.2"),new BigDecimal("2"),null);
-            return new com.wallace.whocool.vo.ScrapModels.Detail(bill,List.of(line),"{\"code\":200,\"detailOpaque\":123456789.123456789}");
+            return NativeReplies.scrap(bill,List.of(line),"{\"code\":200,\"detailOpaque\":123456789.123456789}");
         });
         try(Browser owner=new Browser();Browser other=new Browser();Browser guest=new Browser()) {
             owner.login("scrap-owner@example.com");other.login("scrap-other@example.com");
@@ -1273,7 +1273,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(secondResult.body().path("goods").get(0).path("quantity").asString()).isEqualTo("0.2");
             verify(scrapGateway,times(2)).detail(any(),anyString(),any());
             verify(scrapGateway,times(2)).catalog(any(),anyString());
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE raw_list_json->>'listOpaque'='123456789.123456789' AND raw_detail_json->>'detailOpaque'='123456789.123456789'",Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE raw_detail_json->>'detailOpaque'='123456789.123456789'",Integer.class)).isEqualTo(2);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_catalogs WHERE raw_response_json->>'catalogOpaque'='true'",Integer.class)).isEqualTo(2);
             assertThat(owner.request("PUT","/manyibao-accounts/"+first,Map.of("username","changed-store","password","private-password","remark",""),true).status()).isEqualTo(409);
             assertThat(owner.request("DELETE","/manyibao-accounts/"+first,null,true).status()).isEqualTo(204);
@@ -1287,11 +1287,11 @@ class WallaceWhocoolApplicationTests {
         createAccount("scrap-retry@example.com",userRoleId);
         var bill=scrapBill("scrap-a");
         when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(bill),1,1,10,"{}"));
-        when(scrapGateway.catalog(any(),anyString())).thenReturn(new com.wallace.whocool.vo.ScrapModels.Catalog(List.of(),"{}"));
+        when(scrapGateway.catalog(any(),anyString())).thenReturn(NativeReplies.catalog(List.of(),"{}"));
         var line=new com.wallace.whocool.vo.ScrapModels.Line("99","110","M1","鸡肉","份",new BigDecimal("2"),null,null);
         when(scrapGateway.detail(any(),anyString(),any())).thenReturn(
-            new com.wallace.whocool.vo.ScrapModels.Detail(scrapBill("scrap-b"),List.of(line),"{}"),
-            new com.wallace.whocool.vo.ScrapModels.Detail(bill,List.of(line),"{}"));
+            NativeReplies.scrap(scrapBill("scrap-b"),List.of(line),"{}"),
+            NativeReplies.scrap(bill,List.of(line),"{}"));
         try(Browser owner=new Browser()) {
             owner.login("scrap-retry@example.com");
             long id=owner.request("POST","/manyibao-accounts",Map.of("username","scrap-a","password","private-password"),true).body().path("id").asLong();
@@ -1299,7 +1299,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(owner.request("POST",endpoint+"/query",null,true).status()).isEqualTo(200);
             var selection=Map.of("billIds",List.of("1001"));
             assertThat(owner.request("POST",endpoint+"/summary",selection,true).status()).isEqualTo(502);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE detail_json IS NOT NULL",Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE raw_detail_json IS NOT NULL",Integer.class)).isZero();
             var result=owner.request("POST",endpoint+"/summary",selection,true);
             assertThat(result.status()).isEqualTo(200);
             assertThat(result.body().path("goods").get(0).path("amount").isNull()).isTrue();
@@ -1314,23 +1314,15 @@ class WallaceWhocoolApplicationTests {
         var pending=new com.wallace.whocool.vo.ScrapModels.Bill(original.id(),original.storeId(),original.storeName(),original.billNo(),original.billDate(),"approving","",BigDecimal.ZERO);
         var approved=new java.util.concurrent.atomic.AtomicBoolean(false);
         when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(pending),1,1,10,"{}"));
-        when(scrapGateway.catalog(any(),anyString())).thenReturn(new com.wallace.whocool.vo.ScrapModels.Catalog(List.of(),"{}"));
+        when(scrapGateway.catalog(any(),anyString())).thenReturn(NativeReplies.catalog(List.of(),"{}"));
         var line=new com.wallace.whocool.vo.ScrapModels.Line("99","110","M1","鸡肉","份",new BigDecimal("2"),new BigDecimal("5"),BigDecimal.ZERO);
-        when(scrapGateway.detail(any(),anyString(),any())).thenAnswer(call->new com.wallace.whocool.vo.ScrapModels.Detail(approved.get()?original:pending,List.of(line),"{\"code\":200}"));
+        when(scrapGateway.detail(any(),anyString(),any())).thenAnswer(call->NativeReplies.scrap(approved.get()?original:pending,List.of(line),"{\"code\":200}"));
         try(Browser owner=new Browser()) {
             owner.login("scrap-pending@example.com");
             long id=owner.request("POST","/manyibao-accounts",Map.of("username","scrap-a","password","private-password"),true).body().path("id").asLong();
             String endpoint="/manyibao-accounts/"+id+"/scrap";
             assertThat(owner.request("POST",endpoint+"/query",null,true).body().path("items").get(0).path("amount").isNull()).isTrue();
-            // 模拟旧版将审核中的金额0永久缓存，且列表状态随后变化的历史记录。
-            String old=JSON.writeValueAsString(new com.wallace.whocool.vo.ScrapModels.Detail(pending,List.of(line),null));
-            jdbc.update("UPDATE scrap_documents SET detail_json=CAST(? AS jsonb),raw_detail_json='{}',detail_fetched_at=CURRENT_TIMESTAMP WHERE account_id=?",old,id);
-            try(var input=getClass().getResourceAsStream("/db/migration/V27__clear_pending_scrap_detail_caches.sql")) {
-                jdbc.execute(new String(java.util.Objects.requireNonNull(input).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
-            }
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=? AND (detail_json IS NOT NULL OR raw_detail_json IS NOT NULL OR detail_fetched_at IS NOT NULL)",Integer.class,id)).isZero();
-            // 即使后来列表变成已审核，旧审核中明细也必须绕过并清除。
-            jdbc.update("UPDATE scrap_documents SET info_json=CAST(? AS jsonb),detail_json=CAST(? AS jsonb),raw_detail_json='{}',detail_fetched_at=CURRENT_TIMESTAMP WHERE account_id=?",JSON.writeValueAsString(original),old,id);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=?",Integer.class,id)).isZero();
             var selection=Map.of("billIds",List.of("1001"));
             for(int attempt=0;attempt<2;attempt++) {
                 var result=owner.request("POST",endpoint+"/summary",selection,true);
@@ -1339,59 +1331,51 @@ class WallaceWhocoolApplicationTests {
                 assertThat(result.body().path("goods").get(0).path("amount").isNull()).isTrue();
                 var returnedLine=result.body().path("sources").get(0).path("lines").get(0);
                 assertThat(returnedLine.path("price").isNull()).isTrue();assertThat(returnedLine.path("amount").isNull()).isTrue();
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=? AND (detail_json IS NOT NULL OR raw_detail_json IS NOT NULL OR detail_fetched_at IS NOT NULL)",Integer.class,id)).isZero();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=?",Integer.class,id)).isZero();
             }
             verify(scrapGateway,times(2)).detail(any(),anyString(),any());
             approved.set(true);
+            when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(original),1,1,10,"{}"));
+            assertThat(owner.request("POST",endpoint+"/query",null,true).status()).isEqualTo(200);
             assertThat(owner.request("POST",endpoint+"/summary",selection,true).body().path("fetchedCount").asInt()).isEqualTo(1);
             var cached=owner.request("POST",endpoint+"/summary",selection,true);
             assertThat(cached.body().path("cachedCount").asInt()).isEqualTo(1);
             assertThat(cached.body().path("goods").get(0).path("amount").asString()).isEqualTo("0");
             verify(scrapGateway,times(3)).detail(any(),anyString(),any());
-            // 列表重新返回审核中时，立刻清除已有明细，不能等到下次打开才失效。
+            // 列表重新返回审核中时，删除整个缓存记录。
+            when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(pending),1,1,10,"{}"));
             assertThat(owner.request("POST",endpoint+"/query",null,true).status()).isEqualTo(200);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=? AND detail_json IS NOT NULL",Integer.class,id)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=? AND raw_detail_json IS NOT NULL",Integer.class,id)).isZero();
         }
     }
 
     @Test
-    void scrapMissingOriginalPricesNeverCacheEvenWhenReferenceCalculationProvidesAPrice() throws Exception {
+    void scrapNonPendingCachesOriginalResponseWithoutAnExtraPriceCondition() throws Exception {
         createAccount("scrap-missing-price@example.com",userRoleId);
-        var bill=scrapBill("scrap-a");
-        var pricedBill=new com.wallace.whocool.vo.ScrapModels.Bill("1002",bill.storeId(),bill.storeName(),"BF1002",bill.billDate(),bill.status(),bill.reason(),bill.amount());
-        when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(bill,pricedBill),2,1,10,"{}"));
-        when(scrapGateway.catalog(any(),anyString())).thenReturn(new com.wallace.whocool.vo.ScrapModels.Catalog(List.of(),"{}"));
-        var originalPrice=new java.util.concurrent.atomic.AtomicBoolean(false);
-        var missingLine=new com.wallace.whocool.vo.ScrapModels.Line("99","110","CACHE-ONLY","物料","份",new BigDecimal("2"),null,new BigDecimal("6"));
-        var pricedLine=new com.wallace.whocool.vo.ScrapModels.Line("99","110","CACHE-ONLY","物料","份",new BigDecimal("2"),new BigDecimal("3"),new BigDecimal("6"));
-        when(scrapGateway.detail(any(),anyString(),any())).thenAnswer(call->new com.wallace.whocool.vo.ScrapModels.Detail(bill,List.of(originalPrice.get()?pricedLine:missingLine),"{}"));
+        var approved=scrapBill("scrap-a");
+        var reviewing=new com.wallace.whocool.vo.ScrapModels.Bill("1002",approved.storeId(),approved.storeName(),"BF1002",approved.billDate(),"reviewing","",null);
+        when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(approved,reviewing),2,1,10,"{}"));
+        when(scrapGateway.detail(any(),anyString(),any())).thenAnswer(call->NativeReplies.scrap(call.getArgument(2),List.of(
+            new com.wallace.whocool.vo.ScrapModels.Line("99","110","CACHE-ONLY","物料","份",new BigDecimal("2"),null,new BigDecimal("6"))),
+            "{\"unknown\":{\"precision\":123456789.123456789,\"array\":[null,true,\"原件\"]}}"));
         try(Browser owner=new Browser()) {
             owner.login("scrap-missing-price@example.com");
             long account=owner.request("POST","/manyibao-accounts",Map.of("username","scrap-a","password","private-password"),true).body().path("id").asLong();
             String endpoint="/manyibao-accounts/"+account+"/scrap";
             assertThat(owner.request("POST",endpoint+"/query",null,true).status()).isEqualTo(200);
-            String missingJson=JSON.writeValueAsString(new com.wallace.whocool.vo.ScrapModels.Detail(bill,List.of(missingLine),null));
-            String pricedJson=JSON.writeValueAsString(new com.wallace.whocool.vo.ScrapModels.Detail(pricedBill,List.of(pricedLine),null));
-            jdbc.update("UPDATE scrap_documents SET detail_json=CAST(CASE WHEN remote_id='1001' THEN ? ELSE ? END AS jsonb),raw_detail_json='{}',detail_fetched_at=CURRENT_TIMESTAMP WHERE account_id=?",missingJson,pricedJson,account);
-            try(var input=getClass().getResourceAsStream("/db/migration/V29__keep_only_original_priced_scrap_caches.sql")) {
-                jdbc.execute(new String(java.util.Objects.requireNonNull(input).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
-            }
-            assertThat(jdbc.queryForObject("SELECT detail_json IS NULL AND raw_detail_json IS NULL AND detail_fetched_at IS NULL FROM scrap_documents WHERE account_id=? AND remote_id='1001'",Boolean.class,account)).isTrue();
-            assertThat(jdbc.queryForObject("SELECT detail_json IS NOT NULL FROM scrap_documents WHERE account_id=? AND remote_id='1002'",Boolean.class,account)).isTrue();
-            jdbc.update("UPDATE scrap_documents SET detail_json=CAST(? AS jsonb),raw_detail_json='{}',detail_fetched_at=CURRENT_TIMESTAMP WHERE account_id=? AND remote_id='1001'",missingJson,account);
-            var selection=Map.of("billIds",List.of("1001"));
-            for(int attempt=0;attempt<2;attempt++) {
-                var result=owner.request("POST",endpoint+"/summary",selection,true);
-                assertThat(result.status()).isEqualTo(200);
-                assertThat(result.body().path("cachedCount").asInt()).isZero();
-                assertThat(new BigDecimal(result.body().path("sources").get(0).path("lines").get(0).path("price").asString())).isEqualByComparingTo("3");
-                assertThat(result.raw()).doesNotContain("estimated");
-                assertThat(jdbc.queryForObject("SELECT detail_json IS NULL AND raw_detail_json IS NULL AND detail_fetched_at IS NULL FROM scrap_documents WHERE account_id=? AND remote_id='1001'",Boolean.class,account)).isTrue();
-            }
-            originalPrice.set(true);
-            assertThat(owner.request("POST",endpoint+"/summary",selection,true).body().path("fetchedCount").asInt()).isEqualTo(1);
-            assertThat(owner.request("POST",endpoint+"/summary",selection,true).body().path("cachedCount").asInt()).isEqualTo(1);
-            verify(scrapGateway,times(3)).detail(any(),anyString(),any());
+            var selection=Map.of("billIds",List.of("1001","1002"));
+            var first=owner.request("POST",endpoint+"/summary",selection,true);
+            assertThat(first.status()).isEqualTo(200);
+            assertThat(first.body().path("fetchedCount").asInt()).isEqualTo(2);
+            String before=jdbc.queryForObject("SELECT raw_detail_json::text FROM scrap_documents WHERE account_id=? AND remote_id='1001'",String.class,account);
+            assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{unknown,precision}' FROM scrap_documents WHERE account_id=? AND remote_id='1001'",String.class,account)).isEqualTo("123456789.123456789");
+            doThrow(new IllegalStateException("Cache hit must remain local")).when(scrapGateway).detail(any(),anyString(),any());
+            var second=owner.request("POST",endpoint+"/summary",selection,true);
+            assertThat(second.status()).isEqualTo(200);
+            assertThat(second.body().path("cachedCount").asInt()).isEqualTo(2);
+            assertThat(second.body().path("sources").get(0).path("lines").get(0).path("price").isNull()).isTrue();
+            assertThat(second.body().path("goods").get(0).path("amount").asString()).isEqualTo("12");
+            assertThat(jdbc.queryForObject("SELECT raw_detail_json::text FROM scrap_documents WHERE account_id=? AND remote_id='1001'",String.class,account)).isEqualTo(before);
         }
     }
 
@@ -1407,16 +1391,16 @@ class WallaceWhocoolApplicationTests {
         createAccount("price-flow@example.com",userRoleId);
         var delivery=demandDelivery("9901","","101");
         when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30,"{}"));
-        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(new com.wallace.whocool.vo.DemandModels.Detail(delivery,List.of(
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(NativeReplies.demand(delivery,List.of(
             new com.wallace.whocool.vo.DemandModels.Line("L1",deliveryCode,"单价联动物料","1000克/箱","箱",new BigDecimal("2"),null,new BigDecimal("12"),new BigDecimal("24"))),"{}")));
         var inventoryInfo=new InventoryModels.Summary("9901","101","门店","ORG",LocalDate.of(2026,9,30),"INV-PRICE","approved");
         when(inventoryGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(inventoryInfo),1,1,10));
-        when(inventoryGateway.detail(any(),anyString(),anyString())).thenReturn(new InventoryModels.Snapshot(inventoryInfo,List.of(
+        when(inventoryGateway.detail(any(),anyString(),anyString())).thenReturn(NativeReplies.inventory(inventoryInfo,List.of(
             new InventoryModels.Material(0,code,"单价联动物料","千克",new BigDecimal("10"),null,null,null))));
         var pending=new com.wallace.whocool.vo.ScrapModels.Bill("9901","101","门店","BF-PRICE",LocalDate.of(2026,10,29),"approving","",BigDecimal.ZERO);
         when(scrapGateway.page(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(pending),1,1,10,"{}"));
-        when(scrapGateway.catalog(any(),anyString())).thenReturn(new com.wallace.whocool.vo.ScrapModels.Catalog(List.of(),"{}"));
-        when(scrapGateway.detail(any(),anyString(),any())).thenReturn(new com.wallace.whocool.vo.ScrapModels.Detail(pending,List.of(
+        when(scrapGateway.catalog(any(),anyString())).thenReturn(NativeReplies.catalog(List.of(),"{}"));
+        when(scrapGateway.detail(any(),anyString(),any())).thenReturn(NativeReplies.scrap(pending,List.of(
             new com.wallace.whocool.vo.ScrapModels.Line("L1","110",code,"单价联动物料","千克",new BigDecimal("2"),BigDecimal.ZERO,BigDecimal.ZERO)),"{}"));
         try(Browser owner=new Browser();Browser admin=new Browser()) {
             owner.login("price-flow@example.com");admin.login("admin");
@@ -1448,7 +1432,7 @@ class WallaceWhocoolApplicationTests {
                 assertThat(new BigDecimal(scrap.body().path("goods").get(0).path("amount").asString())).isEqualByComparingTo("24");
                 assertThat(scrap.body().path("sources").get(0).path("lines").get(0).has("estimated")).isFalse();
             }
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=? AND detail_json IS NOT NULL",Integer.class,account)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE account_id=? AND raw_detail_json IS NOT NULL",Integer.class,account)).isZero();
             assertThat(jdbc.queryForObject("SELECT unit_price_date::text FROM catalog_materials WHERE code=?",String.class,code)).isEqualTo(delivery.deliverDate().toString());
             verify(scrapGateway,times(2)).detail(any(),anyString(),any());
         } finally {
@@ -1472,7 +1456,7 @@ class WallaceWhocoolApplicationTests {
             var missing=new com.wallace.whocool.vo.ScrapModels.Line("1","110",code,"物料","千克",BigDecimal.ONE,null,null);
             var missingSource=new com.wallace.whocool.vo.ScrapModels.Source(newer,List.of(missing),observed.plusDays(1),false);
             materialPrices.observeScrap(1,1,List.of(missingSource));
-            assertThat(materialPrices.fillScrap(List.of(missingSource)).getFirst().lines().getFirst().price()).isEqualByComparingTo("15");
+            assertThat(materialPrices.fillScrap(List.of(missingSource)).getFirst().lines().getFirst().price()).isNull();
             var wrongUnit=new com.wallace.whocool.vo.ScrapModels.Line("1","110",code,"物料","箱",BigDecimal.ONE,new BigDecimal("999"),null);
             materialPrices.observeScrap(1,1,List.of(new com.wallace.whocool.vo.ScrapModels.Source(newer,List.of(wrongUnit),observed.plusDays(1),false)));
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.015");

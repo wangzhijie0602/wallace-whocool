@@ -36,7 +36,7 @@ public class DemandSummaryService {
         for(String id:ids) {
             var initial=selected.get(id);
             var detail=cache.detail(owner,account,id);
-            sources.add(new DemandModels.Source(initial.info(),detail.fetchedAt(),initial.detailJson()!=null,detail.detail().lines()));
+            sources.add(new DemandModels.Source(initial.info(),detail.fetchedAt(),initial.rawDetailJson()!=null,detail.detail().lines()));
         }
         DemandService.unchanged(before,accounts.find(owner,account));
         var conversions=documents.conversions();

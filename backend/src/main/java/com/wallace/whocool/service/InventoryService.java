@@ -33,14 +33,16 @@ public class InventoryService {
     private final JsonMapper json;
     private final InventoryMaterialSyncService materialSync;
     private final MaterialPriceService prices;
+    private final ManyibaoResponseParser parser;
 
     public InventoryService(ManyibaoAccountMapper accounts, InventoryMapper data, ManyibaoPasswordCipher cipher,
             InventoryGateway gateway, InventoryCalculator calculator, TransactionTemplate transactions, JsonMapper json,
-            InventoryMaterialSyncService materialSync,MaterialPriceService prices) {
+            InventoryMaterialSyncService materialSync,MaterialPriceService prices,ManyibaoResponseParser parser) {
         this.accounts = accounts; this.data = data; this.cipher = cipher; this.gateway = gateway;
         this.calculator = calculator; this.transactions = transactions; this.json = json;
         this.materialSync = materialSync;
         this.prices=prices;
+        this.parser=parser;
     }
 
     public PageView<InventoryModels.Document> documents(long owner, long account, int page, int size) {
@@ -83,8 +85,9 @@ public class InventoryService {
     public InventoryModels.Snapshot detail(long owner, long accountId, long documentId) {
         account(owner, accountId);
         var document = document(owner, accountId, documentId);
-        if (document.detailJson() == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_DETAIL_REQUIRED", "请先获取该盘点单的明细");
-        var snapshot = json.readValue(document.detailJson(), InventoryModels.Snapshot.class);
+        if (document.rawDetailJson() == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_DETAIL_REQUIRED", "请先获取该盘点单的明细");
+        var snapshot = parser.inventory(document.rawDetailJson(),document.storeId(),document.remoteId());
+        matches(document,snapshot);
         materialSync.synchronize(snapshot);
         return snapshot;
     }
@@ -92,13 +95,13 @@ public class InventoryService {
     public InventoryModels.Snapshot fetchDetail(long owner, long accountId, long documentId) {
         var account = account(owner, accountId);
         var document = document(owner, accountId, documentId);
-        var result = gateway.detail(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()), document.remoteId());
+        var fetched = gateway.detail(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()), document.remoteId());
+        var result = parser.inventory(fetched.rawResponseJson(),document.storeId(),document.remoteId());
         matches(document, result);
         transactions.executeWithoutResult(status -> {
             unchanged(account);
             matches(document(owner, accountId, documentId), result);
-            if (data.detail(owner, accountId, documentId, result.info().orgCode(), json.writeValueAsString(result)) != 1) throw missing();
-            data.saveRawDetail(owner,accountId,documentId,result.rawResponseJson());
+            if (data.saveRawDetail(owner,accountId,documentId,result.info().orgCode(),fetched.rawResponseJson()) != 1) throw missing();
             materialSync.synchronize(result);
         });
         return result;
@@ -108,8 +111,8 @@ public class InventoryService {
         return transactions.execute(status -> {
             var account = account(owner, accountId);
             unchanged(account);
-            var snapshot = detail(owner, accountId, documentId);
-            var saved = data.createLedger(UUID.randomUUID().toString(), owner, accountId, documentId, json.writeValueAsString(snapshot));
+            detail(owner, accountId, documentId);
+            var saved = data.createLedger(UUID.randomUUID().toString(), owner, accountId, documentId);
             return ledgerView(saved);
         });
     }
@@ -122,7 +125,7 @@ public class InventoryService {
     public InventoryModels.Ledger ledger(long owner, long accountId, String id) {
         account(owner, accountId);
         var ledger = requireLedger(owner, accountId, id);
-        materialSync.synchronize(json.readValue(ledger.sourceJson(), InventoryModels.Snapshot.class));
+        materialSync.synchronize(snapshot(ledger));
         return ledgerView(ledger);
     }
 
@@ -131,7 +134,7 @@ public class InventoryService {
             var account = account(owner, accountId);
             unchanged(account);
             var previous = requireLedger(owner, accountId, id);
-            var source = json.readValue(previous.sourceJson(), InventoryModels.Snapshot.class);
+            var source = snapshot(previous);
             calculator.validate(request.inputs(), source.rows().size());
             var saved = data.saveLedger(owner, accountId, id, request.version(), json.writeValueAsString(request.inputs()));
             if (saved == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请重新打开后再编辑");
@@ -150,7 +153,7 @@ public class InventoryService {
     }
 
     private InventoryModels.Ledger ledgerView(InventoryLedger ledger) {
-        var source = json.readValue(ledger.sourceJson(), InventoryModels.Snapshot.class);
+        var source = snapshot(ledger);
         Map<String, Map<String, BigDecimal>> inputs = json.readValue(ledger.inputsJson(), new TypeReference<>() { });
         var materialPrices=prices.prices();
         var rows = source.rows().stream().map(row -> calculator.row(row, inputs.getOrDefault(Integer.toString(row.index()), Map.of()),
@@ -160,9 +163,15 @@ public class InventoryService {
                 ledger.name(), ledger.inventoryDate(), ledger.module());
     }
 
+    private InventoryModels.Snapshot snapshot(InventoryLedger ledger) {
+        var source=parser.inventory(ledger.rawSourceJson(),ledger.sourceStoreId(),ledger.sourceRemoteId());
+        if(!source.info().busiDate().equals(ledger.inventoryDate()) || !source.info().storeName().equals(ledger.sourceStoreName())) throw mismatch();
+        return source;
+    }
+
     private InventoryModels.Document view(InventoryDocument row) {
         return new InventoryModels.Document(row.id(), row.accountId(), row.remoteId(), row.storeId(), row.storeName(), row.orgCode(),
-                row.busiDate(), row.billNo(), row.status(), row.detailJson() != null, row.fetchedAt(), List.of());
+                row.busiDate(), row.billNo(), row.status(), row.rawDetailJson() != null, row.fetchedAt(), List.of());
     }
     private List<InventoryModels.Document> views(long owner, long account, List<InventoryDocument> documents) {
         if (documents.isEmpty()) return List.of();
@@ -170,7 +179,7 @@ public class InventoryService {
         for (var link : data.ledgerLinks(owner, account, documents.stream().map(InventoryDocument::id).toList()))
             links.computeIfAbsent(link.documentId(), ignored -> new ArrayList<>()).add(new InventoryModels.LedgerLink(link.id(),link.name()));
         return documents.stream().map(row -> new InventoryModels.Document(row.id(),row.accountId(),row.remoteId(),row.storeId(),row.storeName(),row.orgCode(),
-                row.busiDate(),row.billNo(),row.status(),row.detailJson()!=null,row.fetchedAt(),links.getOrDefault(row.id(),List.of()))).toList();
+                row.busiDate(),row.billNo(),row.status(),row.rawDetailJson()!=null,row.fetchedAt(),links.getOrDefault(row.id(),List.of()))).toList();
     }
     private void matches(InventoryDocument document, InventoryModels.Snapshot snapshot) {
         if (!document.remoteId().equals(snapshot.info().remoteId()) || !document.storeId().equals(snapshot.info().storeId())

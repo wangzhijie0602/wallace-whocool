@@ -65,6 +65,7 @@ public class ManyibaoClient {
     private final HttpClient http;
     private final SecureRandom random = new SecureRandom();
     private final JsonMapper json;
+    private final ManyibaoResponseParser parser;
     private final String baseUrl;
     private final String passportKey;
     private final long intervalMillis;
@@ -91,6 +92,7 @@ public class ManyibaoClient {
                 .enable(tools.jackson.databind.cfg.JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .disable(tools.jackson.databind.cfg.JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
                 .build();
+        this.parser=new ManyibaoResponseParser(this.json);
         this.baseUrl = baseUrl.replaceAll("/$", "");
         this.passportKey = passportKey;
         this.intervalMillis = Math.max(0, intervalMillis);
@@ -121,7 +123,7 @@ public class ManyibaoClient {
         List<InventoryModels.Summary> summaries = new ArrayList<>();
         Set<String> ids = new HashSet<>();
         for (JsonNode record : records) {
-            var summary = summary(record, session.storeId(), false);
+            var summary = parser.inventorySummary(record, session.storeId(), false,lastRawResponseJson);
             if (!ids.add(summary.remoteId())) throw malformed();
             summaries.add(summary);
         }
@@ -131,22 +133,8 @@ public class ManyibaoClient {
     public synchronized InventoryModels.Snapshot detail(ManyibaoAccount account, String password, String remoteId) {
         if (!remoteId.matches("[0-9]{1,32}")) throw malformed();
         Session session = session(account, password);
-        JsonNode result = authenticated(account, session, DETAIL, ordered("id", remoteId, "operationType", "查看"));
-        JsonNode data = result.path("data"), info = data.path("info"), rows = data.path("list");
-        if (!info.isObject() || !rows.isArray() || rows.isEmpty() || rows.size() > 2000) throw malformed();
-        var summary = summary(info, session.storeId(), true);
-        if (!remoteId.equals(summary.remoteId())) throw malformed();
-        List<InventoryModels.Material> materials = new ArrayList<>();
-        int index = 0;
-        for (JsonNode row : rows) {
-            if (!row.isObject() || !row.has("factQty")) throw malformed();
-            String unit = text(row, "unitName", 128, false);
-            if (unit.isEmpty()) unit = text(row, "minUnitName", 128, false);
-            materials.add(new InventoryModels.Material(index++, text(row, "materialNum", 128, false),
-                    text(row, "materialName", 256, true), unit, number(row.get("factQty")),
-                    number(row.get("theryQty")), number(row.get("adjustedQty")), number(row.get("accQty"))));
-        }
-        return new InventoryModels.Snapshot(summary, materials,lastRawResponseJson);
+        authenticated(account, session, DETAIL, ordered("id", remoteId, "operationType", "查看"));
+        return parser.inventory(lastRawResponseJson,session.storeId(),remoteId);
     }
 
     public synchronized PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page) {
@@ -180,6 +168,7 @@ public class ManyibaoClient {
     public synchronized List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
         if (!requested.id().matches("[0-9]{1,32}")) throw malformedDemand();
         Session session = session(account,password);
+        if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
         boolean single = !requested.upBillNo().startsWith("YH");
         JsonNode data = authenticated(account,session,single ? DEMAND_SINGLE : DEMAND_MERGED,ordered("id",requested.id())).path("data");
         JsonNode initialRows = data.path("list");
@@ -188,65 +177,7 @@ public class ManyibaoClient {
             data = authenticated(account,session,DEMAND_SINGLE,ordered("id",requested.id())).path("data");
             single = true;
         }
-        try {
-            JsonNode info=data.path("info"), rows=data.path("list"), merges=data.path("mergeInfoList");
-            if (!info.isObject() || !rows.isArray() || rows.isEmpty() || rows.size()>20000
-                    || (!merges.isMissingNode() && !merges.isArray()) || merges.size()>2000) throw malformedDemand();
-            String store=text(info,"storeId",32,true), name=text(info,"storeName",256,true);
-            String upBill=text(info,"upBillNo",128,false), billNo=text(info,"billNo",128,true);
-            LocalDate day=LocalDate.parse(text(info,"deliverDate",64,true).substring(0,10));
-            String supplier=text(info,"supplierId",128,false), supplierName=text(info,"supplierName",256,false);
-            String billType=text(info,"billType",128,false);
-            if (billType.isEmpty()) billType=requested.billType();
-            String orderNo=upBill.isEmpty()?billNo:upBill, expectedOrder=requested.upBillNo().isEmpty()?requested.billNo():requested.upBillNo();
-            if (!store.equals(session.storeId()) || !store.equals(requested.storeId()) || !name.equals(requested.storeName())
-                    || !day.equals(requested.deliverDate()) || !orderNo.equals(expectedOrder)
-                    || !supplier.equals(requested.supplierId()) || !supplierName.equals(requested.supplierName())) throw malformedDemand();
-            Map<String,DemandModels.Delivery> children=new LinkedHashMap<>();
-            Map<String,String> billIds=new HashMap<>();
-            if (single) {
-                String id=text(info,"id",32,true);
-                if (!id.equals(requested.id()) || !billNo.equals(requested.billNo())) throw malformedDemand();
-                children.put(id,new DemandModels.Delivery(id,store,name,billNo,upBill,day,supplier,supplierName,billType));
-                billIds.put(billNo,id);
-            } else {
-                if (!merges.isArray() || merges.isEmpty()) throw malformedDemand();
-                for (JsonNode child:merges) {
-                    String id=text(child,"id",32,true), childBill=text(child,"originVoucherNo",128,false);
-                    if (childBill.isEmpty()) childBill=text(child,"billNo",128,true);
-                    String childSupplier=text(child,"supplierName",256,false), childType=text(child,"billType",128,false);
-                    if (!id.matches("[0-9]{1,32}") || children.containsKey(id) || billIds.containsKey(childBill)
-                            || (!childSupplier.isEmpty() && !childSupplier.equals(supplierName))) throw malformedDemand();
-                    children.put(id,new DemandModels.Delivery(id,store,name,childBill,upBill,day,supplier,supplierName,childType.isEmpty()?billType:childType));
-                    billIds.put(childBill,id);
-                }
-            }
-            if (!children.containsKey(requested.id()) || !children.get(requested.id()).billNo().equals(requested.billNo())) throw malformedDemand();
-            Map<String,Map<String,DemandModels.Line>> lines=new LinkedHashMap<>();
-            for (JsonNode row:rows) {
-                if (!row.isObject()) throw malformedDemand();
-                String childId=text(row,"billId",32,false), rowBill=text(row,"billNo",128,false);
-                if (single) {
-                    if ((!childId.isEmpty() && !childId.equals(requested.id())) || (!rowBill.isEmpty() && !rowBill.equals(billNo))) throw malformedDemand();
-                    childId=requested.id();
-                } else if (childId.isEmpty()) childId=billIds.getOrDefault(rowBill,"");
-                if (!children.containsKey(childId) || (!rowBill.isEmpty() && !rowBill.equals(children.get(childId).billNo()))) throw malformedDemand();
-                String lineId=text(row,"id",128,false);
-                if (lineId.isEmpty()) lineId=text(row,"cgeneralbid",128,true);
-                JsonNode quantity=row.get("materialDeliveryQty");
-                if (single && (quantity==null || quantity.isNull())) quantity=row.get("materialQty");
-                var line=new DemandModels.Line(lineId,text(row,"materialNum",128,true),text(row,"materialName",256,true),
-                    text(row,"materialModel",512,false),text(row,"unitName",128,false),number(quantity),number(row.get("requireQty")),number(row.get("price")),number(row.get("totalAmount")),
-                    text(row,"materialId",128,false),text(row,"supplierName",256,false));
-                var perChild=lines.computeIfAbsent(childId,ignored->new LinkedHashMap<>());
-                var old=perChild.putIfAbsent(lineId,line);
-                if (old!=null && !old.equals(line)) throw malformedDemand();
-            }
-            if (!lines.containsKey(requested.id())) throw malformedDemand();
-            List<DemandModels.Detail> result=new ArrayList<>();
-            for (var entry:lines.entrySet()) result.add(new DemandModels.Detail(children.get(entry.getKey()),List.copyOf(entry.getValue().values()),lastRawResponseJson));
-            return List.copyOf(result);
-        } catch (RuntimeException error) { throw malformedDemand(); }
+        return parser.demand(lastRawResponseJson,requested,single);
     }
 
     private ApiException malformedDemand() {
@@ -266,7 +197,7 @@ public class ManyibaoClient {
             var items=new ArrayList<ScrapModels.Bill>();
             var ids=new HashSet<String>();
             for (JsonNode row:records) {
-                var bill=scrapBill(row,session.storeId());
+                var bill=parser.scrapBill(row,session.storeId());
                 if (!ids.add(bill.id())) throw malformedScrap();
                 items.add(bill);
             }
@@ -276,65 +207,19 @@ public class ManyibaoClient {
 
     public synchronized ScrapModels.Catalog scrapCatalog(ManyibaoAccount account,String password) {
         Session session=session(account,password);
-        JsonNode rows=authenticated(account,session,SCRAP_CATALOG,ordered()).path("data");
-        try {
-            if (!rows.isArray() || rows.size()>20000) throw malformedScrap();
-            var ids=new HashSet<String>();
-            var items=new ArrayList<ScrapModels.Material>();
-            for (JsonNode row:rows) {
-                String id=text(row,"id",32,true);
-                if (!identifier(row.path("id")) || !ids.add(id)) throw malformedScrap();
-                items.add(new ScrapModels.Material(id,text(row,"materialNo",128,false),
-                        text(row,"materialName",256,true),text(row,"unitName",128,false)));
-            }
-            return new ScrapModels.Catalog(items,lastRawResponseJson);
-        } catch (RuntimeException error) { throw malformedScrap(); }
+        authenticated(account,session,SCRAP_CATALOG,ordered());
+        return parser.scrapCatalog(lastRawResponseJson);
     }
 
     public synchronized ScrapModels.Detail scrapDetail(ManyibaoAccount account,String password,ScrapModels.Bill requested) {
-        if (!requested.id().matches("[0-9]{1,32}")) throw malformedScrap();
+        if(!requested.id().matches("[0-9]{1,32}")) throw malformedScrap();
         Session session=session(account,password);
-        JsonNode data=authenticated(account,session,SCRAP_DETAIL,ordered("id",requested.id())).path("data");
-        try {
-            var info=scrapBill(data.path("info"),session.storeId());
-            if (!info.id().equals(requested.id()) || !info.storeId().equals(requested.storeId())
-                    || !info.storeName().equals(requested.storeName()) || !info.billNo().equals(requested.billNo())
-                    || !info.billDate().equals(requested.billDate())) throw malformedScrap();
-            JsonNode rows=data.path("list");
-            if (!rows.isArray() || rows.isEmpty() || rows.size()>20000) throw malformedScrap();
-            var ids=new HashSet<String>();
-            var lines=new ArrayList<ScrapModels.Line>();
-            int index=0;
-            for (JsonNode row:rows) {
-                if (!row.isObject() || !identifier(row.path("materialId"))) throw malformedScrap();
-                String billId=text(row,"billId",32,false), billNo=text(row,"billNo",128,false);
-                if ((!billId.isEmpty() && !billId.equals(info.id())) || (!billNo.isEmpty() && !billNo.equals(info.billNo()))) throw malformedScrap();
-                String id=text(row,"id",128,false);
-                if (id.isEmpty()) id="row:"+index;
-                index++;
-                BigDecimal quantity=number(row.get("scrapQuantity"));
-                if (!ids.add(id) || quantity==null) throw malformedScrap();
-                String code=text(row,"materialNum",128,false);
-                if (code.isEmpty()) code=text(row,"materialNo",128,false);
-                lines.add(new ScrapModels.Line(id,text(row,"materialId",32,true),code,text(row,"materialName",256,false),
-                        text(row,"unitName",128,false),quantity,number(row.get("materialPrice")),number(row.get("scrapAmount"))));
-            }
-            return new ScrapModels.Detail(info,lines,lastRawResponseJson);
-        } catch (RuntimeException error) { throw malformedScrap(); }
+        if(!session.storeId().equals(requested.storeId())) throw malformedScrap();
+        authenticated(account,session,SCRAP_DETAIL,ordered("id",requested.id()));
+        return parser.scrap(lastRawResponseJson,requested);
     }
 
-    private ScrapModels.Bill scrapBill(JsonNode row,String storeId) {
-        if (!row.isObject() || !identifier(row.path("id")) || !storeId.equals(text(row,"storeId",32,true))
-                || !"1".equals(text(row,"scrapType",16,true))) throw malformedScrap();
-        String status=text(row,"approvalStatus",256,false);
-        if (status.isEmpty()) status=text(row,"auditStatus",256,false);
-        if (ScrapModels.Bill.awaitingAmounts(text(row,"auditStatus",256,false))) status="approving";
-        return new ScrapModels.Bill(text(row,"id",32,true),storeId,text(row,"storeName",256,true),text(row,"billNo",128,true),
-                LocalDate.parse(text(row,"billDate",64,true).substring(0,10)),status,text(row,"scrapReason",512,false),number(row.get("scrapAmount")));
-    }
-    private ApiException malformedScrap() {
-        return new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_INVALID_SCRAP_DATA","满意堡返回的报废数据不完整或门店不匹配，请刷新后重试");
-    }
+    private ApiException malformedScrap() { return new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_INVALID_SCRAP_DATA","满意堡返回的报废数据不完整或门店不匹配，请刷新后重试"); }
 
     private Session session(ManyibaoAccount account, String password) {
         Session current = sessions.get(account.id());
@@ -475,34 +360,12 @@ public class ManyibaoClient {
         } catch (Exception error) { throw new IllegalStateException("满意堡签名初始化失败"); }
     }
 
-    private InventoryModels.Summary summary(JsonNode node, String storeId, boolean detail) {
-        if (!identifier(node.path("id"))) throw malformed();
-        String stockType = node.path("stockType").asString("");
-        if (!stockType.isEmpty() && !stockType.equals("month_inventory")) throw malformed();
-        String returnedStore = node.path("storeId").asString("");
-        if ((!returnedStore.isEmpty() && !returnedStore.equals(storeId)) || (!detail && returnedStore.isEmpty())) throw malformed();
-        String date = text(node, "busiDate", 64, true);
-        LocalDate day;
-        try { day = LocalDate.parse(date.substring(0, 10)); } catch (RuntimeException error) { throw malformed(); }
-        return new InventoryModels.Summary(node.path("id").asString(), storeId, text(node, "storeName", 256, true),
-                text(node, "orgCode", 128, detail), day, text(node, "billNo", 128, true), text(node, "auditStatus", 128, false),lastRawResponseJson);
-    }
-
     private boolean identifier(JsonNode node) { return node != null && node.asString("").matches("[0-9]{1,32}"); }
     private String text(JsonNode parent, String field, int max, boolean required) {
         JsonNode node = parent.path(field);
         String value = node.isNull() || node.isMissingNode() ? "" : node.asString("").strip();
         if (value.length() > max || value.indexOf('\0') >= 0 || (required && value.isEmpty())) throw malformed();
         return value;
-    }
-    private BigDecimal number(JsonNode node) {
-        if (node == null || node.isNull() || node.asString("").isEmpty()) return null;
-        try {
-            if (!node.isNumber() && !node.isString()) throw malformed();
-            BigDecimal value = new BigDecimal(node.asString());
-            if (value.precision() > 24 || value.scale() > 8 || value.abs().compareTo(new BigDecimal("1000000000000")) > 0) throw malformed();
-            return value;
-        } catch (RuntimeException error) { throw malformed(); }
     }
     private ApiException rejected(String path) {
         return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "MANYIBAO_AUTH_REJECTED", path.equals(LOGIN)
