@@ -50,6 +50,7 @@ import tools.jackson.databind.JsonNode;
 /** Java 原生 HTTP 客户端；目标地址和只读接口固定，认证会话按业务账号独立保存。 */
 @Component
 public class ManyibaoClient {
+    public static final String SALES_MODULES = "/report/module/load_modules";
     public static final String LOGIN = "/upcp/user/applets/login";
     public static final String PROFILE = "/upcp/user/info";
     public static final String LIST = "/pss/applets/business/inventory/store/inventory/get_list";
@@ -60,28 +61,52 @@ public class ManyibaoClient {
     public static final String SCRAP_LIST = "/pss/applets/business/inventory/store/scrap/get_list";
     public static final String SCRAP_DETAIL = "/pss/applets/business/inventory/store/scrap/get_one";
     public static final String SCRAP_CATALOG = "/pss/applets/business/inventory/store/scrap/get_scrap_material";
-    private static final Set<String> ALLOWED = Set.of(LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE,
+    private static final Set<String> ALLOWED = Set.of(SALES_MODULES, LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE,
             SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
     private final HttpClient http;
     private final SecureRandom random = new SecureRandom();
     private final JsonMapper json;
     private final ManyibaoResponseParser parser;
     private final String baseUrl;
+    private final String salesOrigin;
     private final String passportKey;
     private final long intervalMillis;
+    private final java.time.Clock clock;
+    private static final Duration MOBILE_SESSION_IDLE = Duration.ofHours(12);
+    private static final Duration SALES_SESSION_IDLE = Duration.ofHours(2);
+    private final Map<Long, Instant> sessionAccess = new HashMap<>();
     private final Map<Long, Session> sessions = new HashMap<>();
+    private final Map<Long, SalesSession> salesSessions = new HashMap<>();
+    private record SalesSession(Session mobile, Map<String,String> context, java.net.CookieManager cookies,
+            String csrf, Set<String> cookieNames, Instant expires) {
+        @Override public String toString() { return "SalesSession[redacted]"; }
+    }
     private long nextRequestAt;
     private String lastRawResponseJson;
     private record Reply(JsonNode node,String rawJson) {}
 
-    private record Session(long owner, String username, String ciphertext, String token, String storeId, Instant expires) {
+    private record Session(long owner, String username, String ciphertext, String token, String storeId) {
         @Override public String toString() { return "ManyibaoSession[redacted]"; }
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
     public ManyibaoClient(JsonMapper json,
             @Value("${app.manyibao.base-url:https://mobile.whocool.cn}") String baseUrl,
             @Value("${app.manyibao.passport-key}") String passportKey,
             @Value("${app.manyibao.request-interval-ms:1200}") long intervalMillis) {
+        this(json,baseUrl,passportKey,intervalMillis,"https://hkbi2.whocool.cn");
+    }
+
+    ManyibaoClient(JsonMapper json,String baseUrl,String passportKey,long intervalMillis,String salesOrigin) {
+        this(json,baseUrl,passportKey,intervalMillis,salesOrigin,java.time.Clock.systemUTC());
+    }
+    ManyibaoClient(JsonMapper json,String baseUrl,String passportKey,long intervalMillis,String salesOrigin,java.time.Clock clock) {
+        this.clock=clock;
+        URI bi=URI.create(salesOrigin);
+        if (!(salesOrigin.equals("https://hkbi2.whocool.cn") || ("http".equals(bi.getScheme()) && "127.0.0.1".equals(bi.getHost())
+                && bi.getUserInfo()==null && bi.getRawQuery()==null && bi.getFragment()==null && bi.getPath().isEmpty())))
+            throw new IllegalArgumentException("Invalid sales API origin");
+        this.salesOrigin=salesOrigin;
         URI target = URI.create(baseUrl);
         boolean production = "https".equals(target.getScheme()) && "mobile.whocool.cn".equals(target.getHost()) && target.getPort() == -1;
         boolean test = "http".equals(target.getScheme()) && "127.0.0.1".equals(target.getHost());
@@ -112,7 +137,7 @@ public class ManyibaoClient {
     public synchronized PageView<InventoryModels.Summary> page(ManyibaoAccount account, String password, int page) {
         if (page < 1) throw new IllegalArgumentException("Invalid inventory page");
         Session session = session(account, password);
-        JsonNode result = authenticated(account, session, LIST, ordered("stockType", "month_inventory",
+        JsonNode result = authenticated(account, session, password, LIST, ordered("stockType", "month_inventory",
                 "page", ordered("pageSize", 10, "currentPage", page), "desc", "id"));
         JsonNode data = result.path("data"), records = data.path("records");
         if (!records.isArray() || records.size() > 10) throw malformed();
@@ -133,14 +158,14 @@ public class ManyibaoClient {
     public synchronized InventoryModels.Snapshot detail(ManyibaoAccount account, String password, String remoteId) {
         if (!remoteId.matches("[0-9]{1,32}")) throw malformed();
         Session session = session(account, password);
-        authenticated(account, session, DETAIL, ordered("id", remoteId, "operationType", "查看"));
+        authenticated(account, session, password, DETAIL, ordered("id", remoteId, "operationType", "查看"));
         return parser.inventory(lastRawResponseJson,session.storeId(),remoteId);
     }
 
     public synchronized PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page) {
         if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid demand page");
         Session session = session(account, password);
-        JsonNode data = authenticated(account, session, DEMAND_LIST, ordered("billType", "YQS,DQS",
+        JsonNode data = authenticated(account, session, password, DEMAND_LIST, ordered("billType", "YQS,DQS",
                 "page", ordered("pageSize", 30, "currentPage", page))).path("data");
         JsonNode records = data.path("records");
         long total = data.path("total").asLong(-1);
@@ -170,11 +195,11 @@ public class ManyibaoClient {
         Session session = session(account,password);
         if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
         boolean single = !requested.upBillNo().startsWith("YH");
-        JsonNode data = authenticated(account,session,single ? DEMAND_SINGLE : DEMAND_MERGED,ordered("id",requested.id())).path("data");
+        JsonNode data = authenticated(account,session,password,single ? DEMAND_SINGLE : DEMAND_MERGED,ordered("id",requested.id())).path("data");
         JsonNode initialRows = data.path("list");
         if (!single && data.path("mergeInfoList").isEmpty() && initialRows.isArray()
                 && (initialRows.isEmpty() || (initialRows.size()==1 && initialRows.get(0).isNull()))) {
-            data = authenticated(account,session,DEMAND_SINGLE,ordered("id",requested.id())).path("data");
+            data = authenticated(account,session,password,DEMAND_SINGLE,ordered("id",requested.id())).path("data");
             single = true;
         }
         return parser.demand(lastRawResponseJson,requested,single);
@@ -186,7 +211,7 @@ public class ManyibaoClient {
     public synchronized PageView<ScrapModels.Bill> scrapPage(ManyibaoAccount account, String password, int page) {
         if (page < 1 || page > 1500) throw new IllegalArgumentException("Invalid scrap page");
         Session session = session(account,password);
-        JsonNode data = authenticated(account,session,SCRAP_LIST,ordered("page",ordered("pageSize",10,"currentPage",page),
+        JsonNode data = authenticated(account,session,password,SCRAP_LIST,ordered("page",ordered("pageSize",10,"currentPage",page),
                 "auditStatusName","单据状态","scrapType",1)).path("data");
         try {
             JsonNode records=data.path("records");
@@ -207,7 +232,7 @@ public class ManyibaoClient {
 
     public synchronized ScrapModels.Catalog scrapCatalog(ManyibaoAccount account,String password) {
         Session session=session(account,password);
-        authenticated(account,session,SCRAP_CATALOG,ordered());
+        authenticated(account,session,password,SCRAP_CATALOG,ordered());
         return parser.scrapCatalog(lastRawResponseJson);
     }
 
@@ -215,17 +240,146 @@ public class ManyibaoClient {
         if(!requested.id().matches("[0-9]{1,32}")) throw malformedScrap();
         Session session=session(account,password);
         if(!session.storeId().equals(requested.storeId())) throw malformedScrap();
-        authenticated(account,session,SCRAP_DETAIL,ordered("id",requested.id()));
+        authenticated(account,session,password,SCRAP_DETAIL,ordered("id",requested.id()));
         return parser.scrap(lastRawResponseJson,requested);
     }
 
     private ApiException malformedScrap() { return new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_INVALID_SCRAP_DATA","满意堡返回的报废数据不完整或门店不匹配，请刷新后重试"); }
 
+    /** 按账号复用BI会话；每次点击重新确认门店、权限并请求销售报表，不缓存结果。 */
+    public synchronized com.wallace.whocool.vo.SalesModels.Report sales(ManyibaoAccount account, String password,
+            LocalDate start, LocalDate end) {
+        if (start==null || end==null || start.getYear()<2000 || end.getYear()>2099 || start.isAfter(end))
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SALES_RANGE","请选择有效的日期范围");
+        Session current=session(account,password);
+        // 不经过原始响应缓存通道，BI仅接收当前用户的必要查询字段。
+        JsonNode profile=salesMobileRequest(account,current,password,PROFILE,null).path("data").path("loginUser").path("sysUser");
+        current=session(account,password);
+        var context=SalesReportProtocol.context(profile,current.storeId(),account.username());
+        if (!SalesReportProtocol.authorized(salesMobileRequest(account,current,password,SALES_MODULES,ordered("language","zh")).path("data"))) {
+            salesSessions.remove(account.id());
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SALES_NOT_AUTHORIZED","当前账号没有可用的菜品销售报表，请确认报表权限");
+        }
+        current=session(account,password);
+        String query=context.entrySet().stream().map(e->java.net.URLEncoder.encode(e.getKey(),StandardCharsets.UTF_8)
+                +"="+java.net.URLEncoder.encode(e.getValue(),StandardCharsets.UTF_8).replace("+","%20")).collect(java.util.stream.Collectors.joining("&"));
+        String referer=salesOrigin+SalesReportProtocol.DASHBOARD+"?"+query;
+        var cached=salesSessions.get(account.id());
+        boolean reused=cached!=null && cached.mobile()==current && cached.context().equals(context)
+                && clock.instant().isBefore(cached.expires()) && salesCookiesValid(cached);
+        if (!reused) salesSessions.remove(account.id());
+        var bi=reused ? cached : openSalesSession(current,context,referer);
+        try {
+            return fetchSalesReport(account.id(),bi,referer,start,end);
+        } catch(ApiException error) {
+            // 仅已复用会话明确认证或CSRF失效时重建一次；限流、网络及业务错误不自动重试。
+            if(reused && (error.code().equals("SALES_AUTH_REJECTED") || error.code().equals("SALES_CSRF_REJECTED")))
+                return fetchSalesReport(account.id(),openSalesSession(current,context,referer),referer,start,end);
+            throw error;
+        }
+    }
+
+    private SalesSession openSalesSession(Session mobile,Map<String,String> context,String referer) {
+        var cookies=new java.net.CookieManager(null,java.net.CookiePolicy.ACCEPT_ORIGINAL_SERVER);
+        String csrf=SalesReportProtocol.csrf(biRequest(SalesReportProtocol.DASHBOARD,referer,null,null,cookies));
+        return new SalesSession(mobile,java.util.Collections.unmodifiableMap(new LinkedHashMap<>(context)),cookies,csrf,salesCookieNames(cookies),clock.instant().plus(SALES_SESSION_IDLE));
+    }
+
+    private com.wallace.whocool.vo.SalesModels.Report fetchSalesReport(long accountId,SalesSession bi,String referer,
+            LocalDate start,LocalDate end) {
+        try {
+            String chartReferer=referer+"&conditions="+java.net.URLEncoder.encode(json.writeValueAsString(
+                    SalesReportProtocol.refererConditions(start,end)),StandardCharsets.UTF_8).replace("+","%20");
+            String raw=biRequest(SalesReportProtocol.CHART,chartReferer,SalesReportProtocol.payload(bi.context(),start,end),bi.csrf(),bi.cookies());
+            var report=SalesReportProtocol.parse(json.readTree(raw),start,end);
+            salesSessions.entrySet().removeIf(entry->!clock.instant().isBefore(entry.getValue().expires()));
+            if(salesSessions.size()>=512 && !salesSessions.containsKey(accountId)) salesSessions.clear();
+            // 本地2小时无操作清理；Cookie本身的服务器有效期由CookieManager单独遵守。
+            salesSessions.put(accountId,new SalesSession(bi.mobile(),bi.context(),bi.cookies(),bi.csrf(),bi.cookieNames(),clock.instant().plus(SALES_SESSION_IDLE)));
+            return report;
+        } catch(ApiException error) {
+            if(Set.of("SALES_AUTH_REJECTED","SALES_CSRF_REJECTED").contains(error.code())) salesSessions.remove(accountId);
+            throw error;
+        } catch(Exception error) {
+            throw SalesReportProtocol.invalid();
+        }
+    }
+
+    private static Set<String> salesCookieNames(java.net.CookieManager cookies) {
+        return cookies.getCookieStore().getCookies().stream().filter(cookie->!cookie.hasExpired())
+                .map(java.net.HttpCookie::getName).collect(java.util.stream.Collectors.toSet());
+    }
+    private static boolean salesCookiesValid(SalesSession session) {
+        return salesCookieNames(session.cookies()).containsAll(session.cookieNames());
+    }
+    private JsonNode salesMobileRequest(ManyibaoAccount account,Session session,String password,String path,Object body) {
+        return authenticatedReply(account,session,password,path,body,SALES_USER_AGENT).node();
+    }
+
+    private String biRequest(String path,String referer,Object payload,String csrf,java.net.CookieManager cookies) {
+        if (!path.equals(SalesReportProtocol.DASHBOARD) && !path.equals(SalesReportProtocol.CHART))
+            throw new IllegalArgumentException("Unsupported sales endpoint");
+        URI uri=URI.create(payload==null ? referer : salesOrigin+path);
+        try {
+            long wait=nextRequestAt-System.currentTimeMillis();
+            if(wait>0) Thread.sleep(wait);
+            // 原始BI抓包使用HTTP/1.1；与移动端HTTP/2分别设置。
+            var builder=HttpRequest.newBuilder(uri).version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(30))
+                    .header("User-Agent",SALES_USER_AGENT+" miniProgram/wxa143c11ac11ddcf1")
+                    .header("Accept-Encoding","gzip, deflate, br").header("Accept-Language","zh-CN,zh;q=0.9");
+            cookies.get(uri,Map.of()).forEach((key,values)->values.forEach(value->builder.header(key,value)));
+            if(payload==null) builder.header("Upgrade-Insecure-Requests","1")
+                    .header("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/wxpic,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
+                    .header("Sec-Fetch-Site","none").header("Sec-Fetch-Mode","navigate")
+                    .header("Sec-Fetch-User","?1").header("Sec-Fetch-Dest","document").GET();
+            else builder.header("Content-Type","application/json;charset=UTF-8").header("csrf-token",csrf)
+                    .header("Accept","application/json, text/plain, */*").header("Origin",salesOrigin).header("Referer",referer)
+                    .header("Sec-Fetch-Site","same-origin").header("Sec-Fetch-Mode","cors").header("Sec-Fetch-Dest","empty")
+                    .header("sugar-company", "").header("share-lang", "")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload),StandardCharsets.UTF_8));
+            var response=http.send(builder.build(),ignored->new LimitedBody());
+            cookies.put(uri,response.headers().map());
+            if(response.statusCode()==429) {
+                String retry=response.headers().firstValue("Retry-After").orElse("");
+                int seconds=retry.matches("[0-9]{1,8}") ? Math.min(300,Math.max(60,Integer.parseInt(retry))) : 60;
+                nextRequestAt=System.currentTimeMillis()+seconds*1000L;
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"MANYIBAO_RATE_LIMITED","销售报表要求暂停请求，请至少"+seconds+"秒后重试");
+            }
+            if(response.statusCode()==401)
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SALES_AUTH_REJECTED","销售报表会话已失效，请重新获取");
+            if(response.statusCode()==403) {
+                // 普通403是权限不足，不能一律当作CSRF过期。
+                String code="";
+                try { code=json.readTree(decode(response.body(),response.headers().firstValue("Content-Encoding").orElse(""),32*1024*1024)).path("code").asString(""); }
+                catch(Exception ignored) { }
+                if(Set.of("EBADCSRFTOKEN","INVALID_CSRF_TOKEN").contains(code))
+                    throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SALES_CSRF_REJECTED","销售报表校验已失效，请重新获取");
+                throw new ApiException(HttpStatus.FORBIDDEN,"SALES_FORBIDDEN","当前账号无权访问销售报表，请确认权限");
+            }
+            if(response.statusCode()!=200) throw SalesReportProtocol.invalid();
+            return new String(decode(response.body(),response.headers().firstValue("Content-Encoding").orElse(""),32*1024*1024),StandardCharsets.UTF_8);
+        } catch(ApiException error) { throw error; }
+        catch(InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"MANYIBAO_CANCELLED","销售查询已中断，请重试");
+        } catch(Exception error) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY,"SALES_NETWORK_ERROR","销售报表请求未完成，请稍后重试");
+        } finally { nextRequestAt=Math.max(nextRequestAt,System.currentTimeMillis()+quietIntervalMillis()); }
+    }
+
     private Session session(ManyibaoAccount account, String password) {
+        Instant now=clock.instant();
+        var stale=sessionAccess.entrySet().stream().filter(entry->!now.isBefore(entry.getValue().plus(MOBILE_SESSION_IDLE)))
+                .map(Map.Entry::getKey).toList();
+        stale.forEach(this::forgetSession);
+        salesSessions.entrySet().removeIf(entry->!now.isBefore(entry.getValue().expires()));
         Session current = sessions.get(account.id());
         if (current != null && current.owner() == account.ownerId() && current.username().equals(account.username())
-                && current.ciphertext().equals(account.passwordCiphertext()) && Instant.now().isBefore(current.expires())) return current;
-        sessions.remove(account.id());
+                && current.ciphertext().equals(account.passwordCiphertext())) {
+            sessionAccess.put(account.id(),now);
+            return current;
+        }
+        forgetSession(account.id());
         JsonNode login = request(LOGIN, ordered("passWord", password, "userName", account.username(),
                 "code", placeholderCode()), null);
         String token = text(login.path("data"), "token", 16384, true);
@@ -235,36 +389,55 @@ public class ManyibaoClient {
         if (!username.isEmpty() && !username.equals(account.username())) throw malformed();
         String storeId = profile.path("storeId").asString("");
         if (!storeId.matches("[0-9]{1,32}") || new BigDecimal(storeId).signum() <= 0) throw malformed();
-        current = new Session(account.ownerId(), account.username(), account.passwordCiphertext(), token, storeId, Instant.now().plus(Duration.ofHours(12)));
-        if (sessions.size() >= 512) sessions.clear();
+        current = new Session(account.ownerId(), account.username(), account.passwordCiphertext(), token, storeId);
+        if (sessions.size() >= 512) { sessions.clear(); sessionAccess.clear(); salesSessions.clear(); }
         sessions.put(account.id(), current);
+        sessionAccess.put(account.id(),clock.instant());
         return current;
     }
 
-    private JsonNode authenticated(ManyibaoAccount account, Session session, String path, Object body) {
-        try {
-            var reply=requestReply(path,body,session.token());
-            lastRawResponseJson=reply.rawJson();
-            return reply.node();
-        }
-        catch (ApiException error) {
-            if (!error.code().equals("MANYIBAO_RATE_LIMITED") && !error.code().equals("MANYIBAO_NETWORK_ERROR")) sessions.remove(account.id());
-            throw error;
+    private void forgetSession(long accountId) {
+        sessions.remove(accountId); sessionAccess.remove(accountId); salesSessions.remove(accountId);
+    }
+    private JsonNode authenticated(ManyibaoAccount account, Session original,String password,String path,Object body) {
+        var reply=authenticatedReply(account,original,password,path,body,USER_AGENT);
+        lastRawResponseJson=reply.rawJson();
+        return reply.node();
+    }
+    private Reply authenticatedReply(ManyibaoAccount account,Session original,String password,String path,Object body,String userAgent) {
+        Session active=session(account,password);
+        for(int attempt=0; ;attempt++) {
+            if(!original.storeId().equals(active.storeId())) {
+                forgetSession(account.id());
+                throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_STORE_CHANGED","满意堡账号所属门店已变化，请重新获取");
+            }
+            try { return requestReply(path,body,active.token(),userAgent); }
+            catch(ApiException error) {
+                if(!error.code().equals("MANYIBAO_SESSION_EXPIRED")) throw error;
+                forgetSession(account.id());
+                if(attempt!=0) throw error;
+                active=session(account,password);
+            }
         }
     }
 
     // Profile taken from the successful native mini-program captures in out/ (version 376).
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541d41) XWEB/25560";
+    // 最新销售原始抓包：out/20261030-022129-ca6fa544；仅更新销售链路，其他模块保留自身原始契约。
+    private static final String SALES_USER_AGENT = USER_AGENT.replace("0xf2541d41","0xf2541f38").replace("XWEB/25560","XWEB/25799");
     private static final String REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/376/page-frame.html";
 
     private JsonNode request(String path,Object body,String token) {return requestReply(path,body,token).node();}
     private Reply requestReply(String path, Object body, String token) {
+        return requestReply(path,body,token,USER_AGENT);
+    }
+    private Reply requestReply(String path, Object body, String token,String userAgent) {
         if (!ALLOWED.contains(path)) throw new IllegalArgumentException("Unsupported Manyibao endpoint");
         try {
             long wait = nextRequestAt - System.currentTimeMillis();
             if (wait > 0) Thread.sleep(wait);
             var builder = HttpRequest.newBuilder(URI.create(baseUrl + path + "?" + signedQuery(Instant.now().getEpochSecond())))
-                    .timeout(Duration.ofSeconds(15)).header("language", "zh").header("User-Agent", USER_AGENT)
+                    .timeout(Duration.ofSeconds(15)).header("language", "zh").header("User-Agent", userAgent)
                     .header("xweb_xhr", "1").header("Content-Type", "application/json").header("Accept", "*/*")
                     .header("Sec-Fetch-Site", "cross-site").header("Sec-Fetch-Mode", "cors").header("Sec-Fetch-Dest", "empty")
                     .header("Referer", REFERER).header("Accept-Encoding", "gzip, deflate, br")
@@ -283,13 +456,20 @@ public class ManyibaoClient {
                 nextRequestAt = System.currentTimeMillis() + seconds * 1000L;
                 throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "MANYIBAO_RATE_LIMITED", "满意堡要求暂停请求，请至少" + seconds + "秒后重试");
             }
-            if (status == 401 || status == 403) throw rejected(path);
+            if (status == 401) throw expired(path);
+            if (status == 403) throw new ApiException(HttpStatus.FORBIDDEN,"MANYIBAO_FORBIDDEN","当前账号无权访问该满意堡功能，请确认权限");
             if (status != 200) throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_UNAVAILABLE", "满意堡服务暂不可用，请稍后重试");
             int limit = path.equals(LOGIN) ? 2 * 1024 * 1024 : 32 * 1024 * 1024;
             byte[] bytes = decode(response.body(), response.headers().firstValue("Content-Encoding").orElse(""), limit);
             JsonNode decoded = json.readTree(bytes);
             if (!decoded.isObject()) throw malformed();
-            if (!"200".equals(decoded.path("code").asString(""))) throw rejected(path);
+            String code=decoded.path("code").asString("");
+            if (code.equals("401")) throw expired(path);
+            if (code.equals("403")) throw new ApiException(HttpStatus.FORBIDDEN,"MANYIBAO_FORBIDDEN","当前账号无权访问该满意堡功能，请确认权限");
+            if (!code.equals("200")) {
+                if(path.equals(LOGIN)) throw rejected(path);
+                throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_BUSINESS_REJECTED","满意堡业务请求未通过，请检查权限或稍后重试");
+            }
             return new Reply(decoded,new String(bytes,StandardCharsets.UTF_8));
         } catch (ApiException error) { throw error; }
         catch (InterruptedException error) {
@@ -366,6 +546,10 @@ public class ManyibaoClient {
         String value = node.isNull() || node.isMissingNode() ? "" : node.asString("").strip();
         if (value.length() > max || value.indexOf('\0') >= 0 || (required && value.isEmpty())) throw malformed();
         return value;
+    }
+    private ApiException expired(String path) {
+        return path.equals(LOGIN) ? rejected(path) : new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                "MANYIBAO_SESSION_EXPIRED","满意堡登录已失效，请重新获取");
     }
     private ApiException rejected(String path) {
         return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "MANYIBAO_AUTH_REJECTED", path.equals(LOGIN)

@@ -1,0 +1,1256 @@
+{
+  "source": "Native flow.json + request.bin + response.bin; no Python client executed",
+  "sourceCaptureDirectory": "20261030-022129-ca6fa544",
+  "validatedSalesResponses": 2,
+  "requests": {
+    "dashboard": {
+      "sourceFlow": "2421ed15-54e0-42e7-bcca-9ab87aa1d384/flow.json",
+      "sourceRequestSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sourceResponseSha256": "2bad3d997e741fe755391a4afeaab069bed4e22dc20b3e9efae8fea86b6756ce",
+      "method": "GET",
+      "path": "/dashboard/a491bc2e2ad0fc0a5002c70d2a68bed3",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "upgrade-insecure-requests": "1",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541f38) XWEB/25799 miniProgram/wxa143c11ac11ddcf1",
+        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/wxpic,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "sec-fetch-site": "none",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-user": "?1",
+        "sec-fetch-dest": "document",
+        "accept-encoding": "gzip, deflate, br",
+        "accept-language": "zh-CN,zh;q=0.9"
+      },
+      "query": "organId=90&ifWholeStore=false&jobTitle=storeManager&userName=fixture&userId=25"
+    },
+    "modules": {
+      "sourceFlow": "3c44785b-b25f-4801-8f03-fd6d6f2ce0be/flow.json",
+      "sourceRequestSha256": "84fca1805f6e12a1c1100e3d94d29867b6681ba953cfa08302c9afde7ebd351d",
+      "method": "POST",
+      "path": "/report/module/load_modules",
+      "httpVersion": "HTTP/2.0",
+      "body": "{\"language\":\"zh\"}",
+      "headers": {
+        "language": "zh",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541f38) XWEB/25799",
+        "xweb_xhr": "1",
+        "content-type": "application/json",
+        "accept": "*/*",
+        "sec-fetch-site": "cross-site",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "referer": "https://servicewechat.com/wxa143c11ac11ddcf1/376/page-frame.html",
+        "accept-encoding": "gzip, deflate, br",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "priority": "u=1, i"
+      }
+    },
+    "range": {
+      "sourceFlow": "5b4e87ed-4155-463d-8b71-0a8ae2b7db7d/flow.json",
+      "sourceRequestSha256": "c32d7414182ea68b099f40d879b3546df4746bd2eed568d269f1a4916ef82389",
+      "sourceResponseSha256": "33ee8cdba5b3938bb0575835414e431648a4e46ffad24715fdde3ce25d5f0700",
+      "method": "POST",
+      "path": "/api/dashboardShare/a491bc2e2ad0fc0a5002c70d2a68bed3/dashboard/d_ada15-64ehfiyz-3235bk/chart-data/dc_ada15-2i3vswv7-28dg4k",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "sugar-company": "",
+        "share-lang": "",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541f38) XWEB/25799 miniProgram/wxa143c11ac11ddcf1",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json;charset=UTF-8",
+        "origin": "https://hkbi2.whocool.cn",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "accept-encoding": "gzip, deflate, br",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "csrf-token": "fresh-csrf",
+        "referer": "https://hkbi2.whocool.cn/dashboard/a491bc2e2ad0fc0a5002c70d2a68bed3?organId=90&ifWholeStore=false&jobTitle=storeManager&userName=fixture&userId=25&conditions=%7B%22select1%22%3A%221%22%2C%22select%22%3A%223%22%2C%22date2%22%3A%222026-10-29%22%2C%22date1%22%3A%222026-10-01%22%7D"
+      },
+      "body": "{\"querys\":{\"organId\":\"90\",\"ifWholeStore\":\"false\",\"jobTitle\":\"storeManager\",\"userName\":\"fixture\",\"userId\":\"25\"},\"conditions\":[{\"k\":\"select1\",\"t\":\"select\",\"v\":\"1\"},{\"k\":\"select\",\"t\":\"select\",\"v\":\"3\"},{\"k\":\"date2\",\"t\":\"date\",\"v\":\"2026-10-29\"},{\"k\":\"date1\",\"t\":\"date\",\"v\":\"2026-10-01\"}],\"conditionsDisplayValue\":{\"select1\":\"门店\",\"select\":\"单品+明细\"},\"resourceHash\":\"dc_ada15-2i3vswv7-28dg4k\",\"pageHash\":\"d_ada15-64ehfiyz-3235bk\"}",
+      "startDate": "2026-10-01",
+      "endDate": "2026-10-29",
+      "originalResponseRowCount": 150,
+      "originalDataFields": [
+        "dataset",
+        "openRow2Col",
+        "columns",
+        "rows",
+        "superHeaders",
+        "hideButExportColumns"
+      ],
+      "response": {
+        "status": 0,
+        "data": {
+          "columns": [
+            {
+              "id": "item_num",
+              "name": "菜品编码"
+            },
+            {
+              "id": "item_name",
+              "name": "菜品"
+            },
+            {
+              "id": "item_count",
+              "name": "销量"
+            }
+          ],
+          "rows": [
+            {
+              "item_num": "001",
+              "item_name": "fixture-1",
+              "item_count": 1
+            },
+            {
+              "item_num": "002",
+              "item_name": "fixture-2",
+              "item_count": 2
+            },
+            {
+              "item_num": "003",
+              "item_name": "fixture-3",
+              "item_count": 3
+            },
+            {
+              "item_num": "004",
+              "item_name": "fixture-4",
+              "item_count": 4
+            },
+            {
+              "item_num": "005",
+              "item_name": "fixture-5",
+              "item_count": 5
+            },
+            {
+              "item_num": "006",
+              "item_name": "fixture-6",
+              "item_count": 6
+            },
+            {
+              "item_num": "007",
+              "item_name": "fixture-7",
+              "item_count": 7
+            },
+            {
+              "item_num": "008",
+              "item_name": "fixture-8",
+              "item_count": 8
+            },
+            {
+              "item_num": "009",
+              "item_name": "fixture-9",
+              "item_count": 9
+            },
+            {
+              "item_num": "010",
+              "item_name": "fixture-10",
+              "item_count": 10
+            },
+            {
+              "item_num": "011",
+              "item_name": "fixture-11",
+              "item_count": 11
+            },
+            {
+              "item_num": "012",
+              "item_name": "fixture-12",
+              "item_count": 12
+            },
+            {
+              "item_num": "013",
+              "item_name": "fixture-13",
+              "item_count": 13
+            },
+            {
+              "item_num": "014",
+              "item_name": "fixture-14",
+              "item_count": 14
+            },
+            {
+              "item_num": "015",
+              "item_name": "fixture-15",
+              "item_count": 15
+            },
+            {
+              "item_num": "016",
+              "item_name": "fixture-16",
+              "item_count": 16
+            },
+            {
+              "item_num": "017",
+              "item_name": "fixture-17",
+              "item_count": 17
+            },
+            {
+              "item_num": "018",
+              "item_name": "fixture-18",
+              "item_count": 18
+            },
+            {
+              "item_num": "019",
+              "item_name": "fixture-19",
+              "item_count": 19
+            },
+            {
+              "item_num": "020",
+              "item_name": "fixture-20",
+              "item_count": 20
+            },
+            {
+              "item_num": "021",
+              "item_name": "fixture-21",
+              "item_count": 21
+            },
+            {
+              "item_num": "022",
+              "item_name": "fixture-22",
+              "item_count": 22
+            },
+            {
+              "item_num": "023",
+              "item_name": "fixture-23",
+              "item_count": 23
+            },
+            {
+              "item_num": "024",
+              "item_name": "fixture-24",
+              "item_count": 24
+            },
+            {
+              "item_num": "025",
+              "item_name": "fixture-25",
+              "item_count": 25
+            },
+            {
+              "item_num": "026",
+              "item_name": "fixture-26",
+              "item_count": 26
+            },
+            {
+              "item_num": "027",
+              "item_name": "fixture-27",
+              "item_count": 27
+            },
+            {
+              "item_num": "028",
+              "item_name": "fixture-28",
+              "item_count": 28
+            },
+            {
+              "item_num": "029",
+              "item_name": "fixture-29",
+              "item_count": 29
+            },
+            {
+              "item_num": "030",
+              "item_name": "fixture-30",
+              "item_count": 30
+            },
+            {
+              "item_num": "031",
+              "item_name": "fixture-31",
+              "item_count": 31
+            },
+            {
+              "item_num": "032",
+              "item_name": "fixture-32",
+              "item_count": 32
+            },
+            {
+              "item_num": "033",
+              "item_name": "fixture-33",
+              "item_count": 33
+            },
+            {
+              "item_num": "034",
+              "item_name": "fixture-34",
+              "item_count": 34
+            },
+            {
+              "item_num": "035",
+              "item_name": "fixture-35",
+              "item_count": 35
+            },
+            {
+              "item_num": "036",
+              "item_name": "fixture-36",
+              "item_count": 36
+            },
+            {
+              "item_num": "037",
+              "item_name": "fixture-37",
+              "item_count": 37
+            },
+            {
+              "item_num": "038",
+              "item_name": "fixture-38",
+              "item_count": 38
+            },
+            {
+              "item_num": "039",
+              "item_name": "fixture-39",
+              "item_count": 39
+            },
+            {
+              "item_num": "040",
+              "item_name": "fixture-40",
+              "item_count": 40
+            },
+            {
+              "item_num": "041",
+              "item_name": "fixture-41",
+              "item_count": 41
+            },
+            {
+              "item_num": "042",
+              "item_name": "fixture-42",
+              "item_count": 42
+            },
+            {
+              "item_num": "043",
+              "item_name": "fixture-43",
+              "item_count": 43
+            },
+            {
+              "item_num": "044",
+              "item_name": "fixture-44",
+              "item_count": 44
+            },
+            {
+              "item_num": "045",
+              "item_name": "fixture-45",
+              "item_count": 45
+            },
+            {
+              "item_num": "046",
+              "item_name": "fixture-46",
+              "item_count": 46
+            },
+            {
+              "item_num": "047",
+              "item_name": "fixture-47",
+              "item_count": 47
+            },
+            {
+              "item_num": "048",
+              "item_name": "fixture-48",
+              "item_count": 48
+            },
+            {
+              "item_num": "049",
+              "item_name": "fixture-49",
+              "item_count": 49
+            },
+            {
+              "item_num": "050",
+              "item_name": "fixture-50",
+              "item_count": 50
+            },
+            {
+              "item_num": "051",
+              "item_name": "fixture-51",
+              "item_count": 51
+            },
+            {
+              "item_num": "052",
+              "item_name": "fixture-52",
+              "item_count": 52
+            },
+            {
+              "item_num": "053",
+              "item_name": "fixture-53",
+              "item_count": 53
+            },
+            {
+              "item_num": "054",
+              "item_name": "fixture-54",
+              "item_count": 54
+            },
+            {
+              "item_num": "055",
+              "item_name": "fixture-55",
+              "item_count": 55
+            },
+            {
+              "item_num": "056",
+              "item_name": "fixture-56",
+              "item_count": 56
+            },
+            {
+              "item_num": "057",
+              "item_name": "fixture-57",
+              "item_count": 57
+            },
+            {
+              "item_num": "058",
+              "item_name": "fixture-58",
+              "item_count": 58
+            },
+            {
+              "item_num": "059",
+              "item_name": "fixture-59",
+              "item_count": 59
+            },
+            {
+              "item_num": "060",
+              "item_name": "fixture-60",
+              "item_count": 60
+            },
+            {
+              "item_num": "061",
+              "item_name": "fixture-61",
+              "item_count": 61
+            },
+            {
+              "item_num": "062",
+              "item_name": "fixture-62",
+              "item_count": 62
+            },
+            {
+              "item_num": "063",
+              "item_name": "fixture-63",
+              "item_count": 63
+            },
+            {
+              "item_num": "064",
+              "item_name": "fixture-64",
+              "item_count": 64
+            },
+            {
+              "item_num": "065",
+              "item_name": "fixture-65",
+              "item_count": 65
+            },
+            {
+              "item_num": "066",
+              "item_name": "fixture-66",
+              "item_count": 66
+            },
+            {
+              "item_num": "067",
+              "item_name": "fixture-67",
+              "item_count": 67
+            },
+            {
+              "item_num": "068",
+              "item_name": "fixture-68",
+              "item_count": 68
+            },
+            {
+              "item_num": "069",
+              "item_name": "fixture-69",
+              "item_count": 69
+            },
+            {
+              "item_num": "070",
+              "item_name": "fixture-70",
+              "item_count": 70
+            },
+            {
+              "item_num": "071",
+              "item_name": "fixture-71",
+              "item_count": 71
+            },
+            {
+              "item_num": "072",
+              "item_name": "fixture-72",
+              "item_count": 72
+            },
+            {
+              "item_num": "073",
+              "item_name": "fixture-73",
+              "item_count": 73
+            },
+            {
+              "item_num": "074",
+              "item_name": "fixture-74",
+              "item_count": 74
+            },
+            {
+              "item_num": "075",
+              "item_name": "fixture-75",
+              "item_count": 75
+            },
+            {
+              "item_num": "076",
+              "item_name": "fixture-76",
+              "item_count": 76
+            },
+            {
+              "item_num": "077",
+              "item_name": "fixture-77",
+              "item_count": 77
+            },
+            {
+              "item_num": "078",
+              "item_name": "fixture-78",
+              "item_count": 78
+            },
+            {
+              "item_num": "079",
+              "item_name": "fixture-79",
+              "item_count": 79
+            },
+            {
+              "item_num": "080",
+              "item_name": "fixture-80",
+              "item_count": 80
+            },
+            {
+              "item_num": "081",
+              "item_name": "fixture-81",
+              "item_count": 81
+            },
+            {
+              "item_num": "082",
+              "item_name": "fixture-82",
+              "item_count": 82
+            },
+            {
+              "item_num": "083",
+              "item_name": "fixture-83",
+              "item_count": 83
+            },
+            {
+              "item_num": "084",
+              "item_name": "fixture-84",
+              "item_count": 84
+            },
+            {
+              "item_num": "085",
+              "item_name": "fixture-85",
+              "item_count": 85
+            },
+            {
+              "item_num": "086",
+              "item_name": "fixture-86",
+              "item_count": 86
+            },
+            {
+              "item_num": "087",
+              "item_name": "fixture-87",
+              "item_count": 87
+            },
+            {
+              "item_num": "088",
+              "item_name": "fixture-88",
+              "item_count": 88
+            },
+            {
+              "item_num": "089",
+              "item_name": "fixture-89",
+              "item_count": 89
+            },
+            {
+              "item_num": "090",
+              "item_name": "fixture-90",
+              "item_count": 90
+            },
+            {
+              "item_num": "091",
+              "item_name": "fixture-91",
+              "item_count": 91
+            },
+            {
+              "item_num": "092",
+              "item_name": "fixture-92",
+              "item_count": 92
+            },
+            {
+              "item_num": "093",
+              "item_name": "fixture-93",
+              "item_count": 93
+            },
+            {
+              "item_num": "094",
+              "item_name": "fixture-94",
+              "item_count": 94
+            },
+            {
+              "item_num": "095",
+              "item_name": "fixture-95",
+              "item_count": 95
+            },
+            {
+              "item_num": "096",
+              "item_name": "fixture-96",
+              "item_count": 96
+            },
+            {
+              "item_num": "097",
+              "item_name": "fixture-97",
+              "item_count": 97
+            },
+            {
+              "item_num": "098",
+              "item_name": "fixture-98",
+              "item_count": 98
+            },
+            {
+              "item_num": "099",
+              "item_name": "fixture-99",
+              "item_count": 99
+            },
+            {
+              "item_num": "100",
+              "item_name": "fixture-100",
+              "item_count": 100
+            },
+            {
+              "item_num": "101",
+              "item_name": "fixture-101",
+              "item_count": 101
+            },
+            {
+              "item_num": "102",
+              "item_name": "fixture-102",
+              "item_count": 102
+            },
+            {
+              "item_num": "103",
+              "item_name": "fixture-103",
+              "item_count": 103
+            },
+            {
+              "item_num": "104",
+              "item_name": "fixture-104",
+              "item_count": 104
+            },
+            {
+              "item_num": "105",
+              "item_name": "fixture-105",
+              "item_count": 105
+            },
+            {
+              "item_num": "106",
+              "item_name": "fixture-106",
+              "item_count": 106
+            },
+            {
+              "item_num": "107",
+              "item_name": "fixture-107",
+              "item_count": 107
+            },
+            {
+              "item_num": "108",
+              "item_name": "fixture-108",
+              "item_count": 108
+            },
+            {
+              "item_num": "109",
+              "item_name": "fixture-109",
+              "item_count": 109
+            },
+            {
+              "item_num": "110",
+              "item_name": "fixture-110",
+              "item_count": 110
+            },
+            {
+              "item_num": "111",
+              "item_name": "fixture-111",
+              "item_count": 111
+            },
+            {
+              "item_num": "112",
+              "item_name": "fixture-112",
+              "item_count": 112
+            },
+            {
+              "item_num": "113",
+              "item_name": "fixture-113",
+              "item_count": 113
+            },
+            {
+              "item_num": "114",
+              "item_name": "fixture-114",
+              "item_count": 114
+            },
+            {
+              "item_num": "115",
+              "item_name": "fixture-115",
+              "item_count": 115
+            },
+            {
+              "item_num": "116",
+              "item_name": "fixture-116",
+              "item_count": 116
+            },
+            {
+              "item_num": "117",
+              "item_name": "fixture-117",
+              "item_count": 117
+            },
+            {
+              "item_num": "118",
+              "item_name": "fixture-118",
+              "item_count": 118
+            },
+            {
+              "item_num": "119",
+              "item_name": "fixture-119",
+              "item_count": 119
+            },
+            {
+              "item_num": "120",
+              "item_name": "fixture-120",
+              "item_count": 120
+            },
+            {
+              "item_num": "121",
+              "item_name": "fixture-121",
+              "item_count": 121
+            },
+            {
+              "item_num": "122",
+              "item_name": "fixture-122",
+              "item_count": 122
+            },
+            {
+              "item_num": "123",
+              "item_name": "fixture-123",
+              "item_count": 123
+            },
+            {
+              "item_num": "124",
+              "item_name": "fixture-124",
+              "item_count": 124
+            },
+            {
+              "item_num": "125",
+              "item_name": "fixture-125",
+              "item_count": 125
+            },
+            {
+              "item_num": "126",
+              "item_name": "fixture-126",
+              "item_count": 126
+            },
+            {
+              "item_num": "127",
+              "item_name": "fixture-127",
+              "item_count": 127
+            },
+            {
+              "item_num": "128",
+              "item_name": "fixture-128",
+              "item_count": 128
+            },
+            {
+              "item_num": "129",
+              "item_name": "fixture-129",
+              "item_count": 129
+            },
+            {
+              "item_num": "130",
+              "item_name": "fixture-130",
+              "item_count": 130
+            },
+            {
+              "item_num": "131",
+              "item_name": "fixture-131",
+              "item_count": 131
+            },
+            {
+              "item_num": "132",
+              "item_name": "fixture-132",
+              "item_count": 132
+            },
+            {
+              "item_num": "133",
+              "item_name": "fixture-133",
+              "item_count": 133
+            },
+            {
+              "item_num": "134",
+              "item_name": "fixture-134",
+              "item_count": 134
+            },
+            {
+              "item_num": "135",
+              "item_name": "fixture-135",
+              "item_count": 135
+            },
+            {
+              "item_num": "136",
+              "item_name": "fixture-136",
+              "item_count": 136
+            },
+            {
+              "item_num": "137",
+              "item_name": "fixture-137",
+              "item_count": 137
+            },
+            {
+              "item_num": "138",
+              "item_name": "fixture-138",
+              "item_count": 138
+            },
+            {
+              "item_num": "139",
+              "item_name": "fixture-139",
+              "item_count": 139
+            },
+            {
+              "item_num": "140",
+              "item_name": "fixture-140",
+              "item_count": 140
+            },
+            {
+              "item_num": "141",
+              "item_name": "fixture-141",
+              "item_count": 141
+            },
+            {
+              "item_num": "142",
+              "item_name": "fixture-142",
+              "item_count": 142
+            },
+            {
+              "item_num": "143",
+              "item_name": "fixture-143",
+              "item_count": 143
+            },
+            {
+              "item_num": "144",
+              "item_name": "fixture-144",
+              "item_count": 144
+            },
+            {
+              "item_num": "145",
+              "item_name": "fixture-145",
+              "item_count": 145
+            },
+            {
+              "item_num": "146",
+              "item_name": "fixture-146",
+              "item_count": 146
+            },
+            {
+              "item_num": "147",
+              "item_name": "fixture-147",
+              "item_count": 147
+            },
+            {
+              "item_num": "148",
+              "item_name": "fixture-148",
+              "item_count": 148
+            },
+            {
+              "item_num": "149",
+              "item_name": "fixture-149",
+              "item_count": 149
+            },
+            {
+              "item_num": "150",
+              "item_name": "fixture-150",
+              "item_count": 150
+            }
+          ]
+        }
+      }
+    },
+    "same-day": {
+      "sourceFlow": "d8637afb-26d6-4019-8ea2-a288e3662706/flow.json",
+      "sourceRequestSha256": "e0f296d139273cdbfed0527078902ac7f73670a687a605d813974649bb44d393",
+      "sourceResponseSha256": "5be51ee4ce1a2b0c499a8dbfed3e9ddf9be730b6a95ce23261fd71010163e70c",
+      "method": "POST",
+      "path": "/api/dashboardShare/a491bc2e2ad0fc0a5002c70d2a68bed3/dashboard/d_ada15-64ehfiyz-3235bk/chart-data/dc_ada15-2i3vswv7-28dg4k",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "sugar-company": "",
+        "share-lang": "",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541f38) XWEB/25799 miniProgram/wxa143c11ac11ddcf1",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json;charset=UTF-8",
+        "origin": "https://hkbi2.whocool.cn",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "accept-encoding": "gzip, deflate, br",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "csrf-token": "fresh-csrf",
+        "referer": "https://hkbi2.whocool.cn/dashboard/a491bc2e2ad0fc0a5002c70d2a68bed3?organId=90&ifWholeStore=false&jobTitle=storeManager&userName=fixture&userId=25&conditions=%7B%22select1%22%3A%221%22%2C%22select%22%3A%223%22%2C%22date2%22%3A%222026-10-29%22%2C%22date1%22%3A%222026-10-29%22%7D"
+      },
+      "body": "{\"querys\":{\"organId\":\"90\",\"ifWholeStore\":\"false\",\"jobTitle\":\"storeManager\",\"userName\":\"fixture\",\"userId\":\"25\"},\"conditions\":[{\"k\":\"select1\",\"t\":\"select\",\"v\":\"1\"},{\"k\":\"select\",\"t\":\"select\",\"v\":\"3\"},{\"k\":\"date2\",\"t\":\"date\",\"v\":\"2026-10-29\"},{\"k\":\"date1\",\"t\":\"date\",\"v\":\"2026-10-29\"}],\"conditionsDisplayValue\":{\"select1\":\"门店\",\"select\":\"单品+明细\"},\"resourceHash\":\"dc_ada15-2i3vswv7-28dg4k\",\"pageHash\":\"d_ada15-64ehfiyz-3235bk\"}",
+      "startDate": "2026-10-29",
+      "endDate": "2026-10-29",
+      "originalResponseRowCount": 69,
+      "originalDataFields": [
+        "dataset",
+        "openRow2Col",
+        "columns",
+        "rows",
+        "superHeaders",
+        "hideButExportColumns"
+      ],
+      "response": {
+        "status": 0,
+        "data": {
+          "columns": [
+            {
+              "id": "item_num",
+              "name": "菜品编码"
+            },
+            {
+              "id": "item_name",
+              "name": "菜品"
+            },
+            {
+              "id": "item_count",
+              "name": "销量"
+            }
+          ],
+          "rows": [
+            {
+              "item_num": "001",
+              "item_name": "fixture-1",
+              "item_count": 1
+            },
+            {
+              "item_num": "002",
+              "item_name": "fixture-2",
+              "item_count": 2
+            },
+            {
+              "item_num": "003",
+              "item_name": "fixture-3",
+              "item_count": 3
+            },
+            {
+              "item_num": "004",
+              "item_name": "fixture-4",
+              "item_count": 4
+            },
+            {
+              "item_num": "005",
+              "item_name": "fixture-5",
+              "item_count": 5
+            },
+            {
+              "item_num": "006",
+              "item_name": "fixture-6",
+              "item_count": 6
+            },
+            {
+              "item_num": "007",
+              "item_name": "fixture-7",
+              "item_count": 7
+            },
+            {
+              "item_num": "008",
+              "item_name": "fixture-8",
+              "item_count": 8
+            },
+            {
+              "item_num": "009",
+              "item_name": "fixture-9",
+              "item_count": 9
+            },
+            {
+              "item_num": "010",
+              "item_name": "fixture-10",
+              "item_count": 10
+            },
+            {
+              "item_num": "011",
+              "item_name": "fixture-11",
+              "item_count": 11
+            },
+            {
+              "item_num": "012",
+              "item_name": "fixture-12",
+              "item_count": 12
+            },
+            {
+              "item_num": "013",
+              "item_name": "fixture-13",
+              "item_count": 13
+            },
+            {
+              "item_num": "014",
+              "item_name": "fixture-14",
+              "item_count": 14
+            },
+            {
+              "item_num": "015",
+              "item_name": "fixture-15",
+              "item_count": 15
+            },
+            {
+              "item_num": "016",
+              "item_name": "fixture-16",
+              "item_count": 16
+            },
+            {
+              "item_num": "017",
+              "item_name": "fixture-17",
+              "item_count": 17
+            },
+            {
+              "item_num": "018",
+              "item_name": "fixture-18",
+              "item_count": 18
+            },
+            {
+              "item_num": "019",
+              "item_name": "fixture-19",
+              "item_count": 19
+            },
+            {
+              "item_num": "020",
+              "item_name": "fixture-20",
+              "item_count": 20
+            },
+            {
+              "item_num": "021",
+              "item_name": "fixture-21",
+              "item_count": 21
+            },
+            {
+              "item_num": "022",
+              "item_name": "fixture-22",
+              "item_count": 22
+            },
+            {
+              "item_num": "023",
+              "item_name": "fixture-23",
+              "item_count": 23
+            },
+            {
+              "item_num": "024",
+              "item_name": "fixture-24",
+              "item_count": 24
+            },
+            {
+              "item_num": "025",
+              "item_name": "fixture-25",
+              "item_count": 25
+            },
+            {
+              "item_num": "026",
+              "item_name": "fixture-26",
+              "item_count": 26
+            },
+            {
+              "item_num": "027",
+              "item_name": "fixture-27",
+              "item_count": 27
+            },
+            {
+              "item_num": "028",
+              "item_name": "fixture-28",
+              "item_count": 28
+            },
+            {
+              "item_num": "029",
+              "item_name": "fixture-29",
+              "item_count": 29
+            },
+            {
+              "item_num": "030",
+              "item_name": "fixture-30",
+              "item_count": 30
+            },
+            {
+              "item_num": "031",
+              "item_name": "fixture-31",
+              "item_count": 31
+            },
+            {
+              "item_num": "032",
+              "item_name": "fixture-32",
+              "item_count": 32
+            },
+            {
+              "item_num": "033",
+              "item_name": "fixture-33",
+              "item_count": 33
+            },
+            {
+              "item_num": "034",
+              "item_name": "fixture-34",
+              "item_count": 34
+            },
+            {
+              "item_num": "035",
+              "item_name": "fixture-35",
+              "item_count": 35
+            },
+            {
+              "item_num": "036",
+              "item_name": "fixture-36",
+              "item_count": 36
+            },
+            {
+              "item_num": "037",
+              "item_name": "fixture-37",
+              "item_count": 37
+            },
+            {
+              "item_num": "038",
+              "item_name": "fixture-38",
+              "item_count": 38
+            },
+            {
+              "item_num": "039",
+              "item_name": "fixture-39",
+              "item_count": 39
+            },
+            {
+              "item_num": "040",
+              "item_name": "fixture-40",
+              "item_count": 40
+            },
+            {
+              "item_num": "041",
+              "item_name": "fixture-41",
+              "item_count": 41
+            },
+            {
+              "item_num": "042",
+              "item_name": "fixture-42",
+              "item_count": 42
+            },
+            {
+              "item_num": "043",
+              "item_name": "fixture-43",
+              "item_count": 43
+            },
+            {
+              "item_num": "044",
+              "item_name": "fixture-44",
+              "item_count": 44
+            },
+            {
+              "item_num": "045",
+              "item_name": "fixture-45",
+              "item_count": 45
+            },
+            {
+              "item_num": "046",
+              "item_name": "fixture-46",
+              "item_count": 46
+            },
+            {
+              "item_num": "047",
+              "item_name": "fixture-47",
+              "item_count": 47
+            },
+            {
+              "item_num": "048",
+              "item_name": "fixture-48",
+              "item_count": 48
+            },
+            {
+              "item_num": "049",
+              "item_name": "fixture-49",
+              "item_count": 49
+            },
+            {
+              "item_num": "050",
+              "item_name": "fixture-50",
+              "item_count": 50
+            },
+            {
+              "item_num": "051",
+              "item_name": "fixture-51",
+              "item_count": 51
+            },
+            {
+              "item_num": "052",
+              "item_name": "fixture-52",
+              "item_count": 52
+            },
+            {
+              "item_num": "053",
+              "item_name": "fixture-53",
+              "item_count": 53
+            },
+            {
+              "item_num": "054",
+              "item_name": "fixture-54",
+              "item_count": 54
+            },
+            {
+              "item_num": "055",
+              "item_name": "fixture-55",
+              "item_count": 55
+            },
+            {
+              "item_num": "056",
+              "item_name": "fixture-56",
+              "item_count": 56
+            },
+            {
+              "item_num": "057",
+              "item_name": "fixture-57",
+              "item_count": 57
+            },
+            {
+              "item_num": "058",
+              "item_name": "fixture-58",
+              "item_count": 58
+            },
+            {
+              "item_num": "059",
+              "item_name": "fixture-59",
+              "item_count": 59
+            },
+            {
+              "item_num": "060",
+              "item_name": "fixture-60",
+              "item_count": 60
+            },
+            {
+              "item_num": "061",
+              "item_name": "fixture-61",
+              "item_count": 61
+            },
+            {
+              "item_num": "062",
+              "item_name": "fixture-62",
+              "item_count": 62
+            },
+            {
+              "item_num": "063",
+              "item_name": "fixture-63",
+              "item_count": 63
+            },
+            {
+              "item_num": "064",
+              "item_name": "fixture-64",
+              "item_count": 64
+            },
+            {
+              "item_num": "065",
+              "item_name": "fixture-65",
+              "item_count": 65
+            },
+            {
+              "item_num": "066",
+              "item_name": "fixture-66",
+              "item_count": 66
+            },
+            {
+              "item_num": "067",
+              "item_name": "fixture-67",
+              "item_count": 67
+            },
+            {
+              "item_num": "068",
+              "item_name": "fixture-68",
+              "item_count": 68
+            },
+            {
+              "item_num": "069",
+              "item_name": "fixture-69",
+              "item_count": 69
+            }
+          ]
+        }
+      }
+    }
+  }
+}

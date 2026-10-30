@@ -1,5 +1,7 @@
 # 项目文档
 
+- [销售实时查询](development/sales.md)
+
 - [货物基础数据库与导入说明](development/goods-catalog.md)
 - [系统物料单价与缺价计算](development/material-prices.md)
 
