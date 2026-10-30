@@ -20,7 +20,9 @@ application-local.yaml
 
 # 日志和临时文件
 *.log
+log/
 logs/
+backup/
 tmp/
 *.tmp
 

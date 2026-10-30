@@ -1,0 +1,17 @@
+{
+  "name": "wallace-whocool-static-server",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": { "node": ">=24.15.0" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "http-proxy-middleware": "4.2.1",
+    "rotating-file-stream": "3.2.10",
+    "sirv": "3.0.2"
+  }
+}

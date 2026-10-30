@@ -11,6 +11,7 @@ const semver = new RegExp(`^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-${i
 try {
   const release = JSON.parse(read('release.json'))
   const frontend = JSON.parse(read('frontend/package.json'))
+  const frontendServer = JSON.parse(read('frontend/server/package.json'))
   const backendVersion = read('backend/gradle.properties').match(/^version\s*=\s*(\S+)\s*$/m)?.[1]
 
   assert.equal(release.schemaVersion, 1, 'Unknown release manifest schema')
@@ -21,6 +22,8 @@ try {
   }
   assert.equal(release.components.backend, backendVersion, 'Backend version differs from release.json')
   assert.equal(release.components.frontend, frontend.version, 'Frontend version differs from release.json')
+  assert.equal(frontend.version, frontendServer.version, 'Frontend production server version differs from frontend')
+  assert.equal(read('.env.example').match(/^IMAGE_TAG=(\S+)$/m)?.[1], release.version, 'Example image tag differs from release.json')
 
   const tagIndex = process.argv.indexOf('--tag')
   const tag = tagIndex >= 0

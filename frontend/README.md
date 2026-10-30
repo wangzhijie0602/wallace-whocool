@@ -66,6 +66,10 @@ pnpm --dir frontend preview
 生产环境需要由 Web 服务器将 `/api/` 转发到后端并去掉 `/api` 前缀，同时为前端历史路由配置回退到 `index.html`。
 Vite 的开发代理不会写入生产构建。
 
+服务器部署使用 `Dockerfile` 构建静态文件，由 `server/` 中的 Node.js 生产服务监听 `3000` 端口，支持历史路由回退、静态资源缓存和 `/api/` 同源代理。Compose 不运行 Nginx 或 PostgreSQL，宿主机已有 Nginx 可直接转发至前端端口。无需运行 Vite dev/preview。根目录 `.env` 控制前端服务日志级别与轮转，文件绑定至 `log/frontend`；浏览器 JavaScript 异常不自动上传。详见 [Docker Compose 部署](../docs/development/deployment.md)。
+
+前端生产服务的依赖和锁文件单独维护在 `server/`，不会打入浏览器。验证命令为 `pnpm --dir frontend/server install --frozen-lockfile` 和 `pnpm --dir frontend/server test`；测试覆盖静态路由、资源缓存、API 请求体/Cookie/CSRF 转发、日志级别与敏感数据过滤，以及压缩轮转和保留数量。
+
 `VITE_` 变量会进入浏览器，请勿存放密码或服务端密钥。
 实际 `.env` 文件不纳入 Git，示例和依赖锁文件纳入 Git。
 

@@ -1,5 +1,7 @@
 # 项目文档
 
+- [Docker Compose 部署与日志配置](development/deployment.md)
+
 - [Excel 工时计算与我的工时](development/work-hours.md)
 
 - [销售实时查询](development/sales.md)

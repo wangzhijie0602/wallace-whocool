@@ -1,9 +1,6 @@
 server:
+  forward-headers-strategy: framework
   servlet:
     session:
       cookie:
-        secure: true
-logging:
-  level:
-    root: INFO
-    com.wallace.whocool: INFO
+        secure: ${SESSION_COOKIE_SECURE:true}

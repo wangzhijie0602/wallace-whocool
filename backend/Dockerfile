@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+FROM eclipse-temurin:21-jdk-jammy AS build
+WORKDIR /workspace
+
+COPY gradlew build.gradle settings.gradle gradle.properties ./
+COPY gradle ./gradle
+COPY src/main ./src/main
+RUN --mount=type=cache,target=/root/.gradle \
+    sh ./gradlew bootJar --no-daemon --console=plain
+
+FROM eclipse-temurin:21-jre-jammy AS runtime
+ARG APP_VERSION=local
+ARG VCS_REF=unknown
+LABEL org.opencontainers.image.source="https://github.com/wangzhijie0602/wallace-whocool" \
+    org.opencontainers.image.version="${APP_VERSION}" \
+    org.opencontainers.image.revision="${VCS_REF}"
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /app/log /app/data \
+    && chown -R app:app /app
+WORKDIR /app
+
+ENV TZ=Asia/Shanghai \
+    SPRING_PROFILES_ACTIVE=prod \
+    BACKEND_LOG_DIR=/app/log \
+    MANYIBAO_KEY_FILE=/app/data/manyibao-accounts.key
+
+COPY --from=build /workspace/build/libs/*.jar /app/app.jar
+COPY docker/entrypoint.sh /usr/local/bin/app-entrypoint.sh
+RUN chmod 755 /usr/local/bin/app-entrypoint.sh
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/app-entrypoint.sh"]

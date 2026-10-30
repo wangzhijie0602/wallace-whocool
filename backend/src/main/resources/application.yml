@@ -63,3 +63,17 @@ management:
   endpoint:
     health:
       show-details: never
+
+logging:
+  level:
+    root: ${BACKEND_ROOT_LOG_LEVEL:info}
+    com.wallace.whocool: ${BACKEND_LOG_LEVEL:info}
+  file:
+    name: ${BACKEND_LOG_DIR:./log/backend}/application.log
+  logback:
+    rollingpolicy:
+      file-name-pattern: ${BACKEND_LOG_DIR:./log/backend}/archive/application.%d{yyyy-MM-dd}.%i.log.gz
+      max-file-size: ${BACKEND_LOG_MAX_FILE_SIZE:20MB}
+      max-history: ${BACKEND_LOG_MAX_HISTORY:14}
+      total-size-cap: ${BACKEND_LOG_TOTAL_SIZE_CAP:1GB}
+      clean-history-on-start: true

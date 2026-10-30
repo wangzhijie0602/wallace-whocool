@@ -6,7 +6,7 @@
 
 产品版本代表一套经过验证的前后端组合，用于交付、发布说明和整体回滚。
 组件版本只在组件自身发生变化时递增；仅修改前端时，不必为了保持数字相同而升级后端。
-当前产品版本为 `1.0.0`，前后端均为 `1.0.0`，包含 Excel 工时计算与保存、统一页面布局和跳转图标，并关闭公开注册；历史版本保留在更新记录中。
+当前产品版本为 `1.0.1`，前后端均为 `1.0.1`，新增 Docker Compose 部署、Node.js 前端生产服务、文件日志及 GHCR 镜像发布；历史版本保留在更新记录中。
 
 ## 版本来源
 
@@ -16,6 +16,8 @@
 | `backend/gradle.properties` | 后端构建版本，Gradle 自动读取 `version` |
 | `frontend/package.json` | 前端组件版本，Vite 从中读取并展示版本 |
 | `frontend/pnpm-lock.yaml` | 前端依赖锁定；与组件版本一并提交 |
+| `frontend/server/package.json` / `pnpm-lock.yaml` | 前端生产服务版本与运行依赖；服务版本跟随前端组件 |
+| `.env.example` 的 `IMAGE_TAG` | 与产品版本一致的默认部署镜像标签 |
 | `CHANGELOG.md` | 产品版本的变更说明和组件组合 |
 
 `release.json` 在开发分支上表示下一次计划发布的组合；已发布组合以不可变的 Git 标签为准。
@@ -81,7 +83,7 @@ git push --atomic origin main refs/tags/v0.1.0-alpha.1 refs/tags/backend/v0.1.0-
 ```
 
 GitHub Actions 会在 `main` 推送、PR 和产品版本标签推送时执行版本检查、前后端构建及后端测试。
-构建输出作为 Actions 附件保存 14 天，不会自动部署，也不会自动创建 GitHub Release。
+构建输出作为 Actions 附件保存 14 天。产品版本标签触发的工作流在全部检查及 Compose 登录验证通过后，将两个镜像推送至 GHCR；分支、PR 和手动触发不会发布镜像。不会自动部署服务器或创建 GitHub Release。
 组件独立发布时，应先确认该组件提交已通过构建，再为其单独创建组件标签。
 
 回滚产品时使用旧产品标签对应的代码或构建产物，整体恢复该标签记录的组件组合。

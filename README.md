@@ -42,7 +42,7 @@
 
 ## 项目状态
 
-首个 `1.0.0` 正式版本。
+当前稳定版本为 `1.0.1`，新增 Docker Compose 部署、前端生产服务和可配置文件日志。
 
 已实现 PostgreSQL 接入、登录和角色权限管理；公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
@@ -64,9 +64,15 @@
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品版本为 `1.0.0`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品版本为 `1.0.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
+
+## 服务器部署
+
+使用 Docker Compose 部署 Spring Boot 后端和 Node.js 前端静态服务，Nginx 与 PostgreSQL 沿用宿主机已有实例。复制根目录 `.env.example` 为 `.env`，填写数据库连接和首次管理员密码后执行 `docker compose up -d --build --wait --wait-timeout 180`。
+
+前端默认端口为 `3000`，后端默认端口为 `8080`，均绑定宿主机回环地址；可通过配置开放前端端口直接访问，或由宿主机 Nginx 提供 HTTPS。前端服务同时代理 `/api`，支持完整业务访问。日志分别保存在 `log/backend`、`log/frontend`，级别与轮转参数均由 `.env` 配置，满意堡加密密钥由命名卷持久化。完整步骤见 [Docker Compose 部署](docs/development/deployment.md)。
 
 ## 许可
 

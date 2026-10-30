@@ -59,16 +59,21 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | 数据库账号和密码 |
 | `SPRING_PROFILES_ACTIVE` | 默认 dev，生产使用 prod |
 | `SERVER_PORT` | 默认 8080 |
-| `SESSION_COOKIE_SECURE` | 开发默认 false；prod profile 强制 true |
+| `SESSION_COOKIE_SECURE` | 开发默认 false；prod 默认 true，可设为 false 用于 HTTP 联调 |
 | `APP_BOOTSTRAP_ADMIN_USERNAME` | 内置超级管理员登录名，仅允许 admin |
 | `APP_BOOTSTRAP_ADMIN_PASSWORD` | 显式设置后才创建管理员 |
 | `APP_BOOTSTRAP_ADMIN_DISPLAY_NAME` | 管理员显示名称，默认 admin |
 | `MANYIBAO_ENCRYPTION_KEY` | 满意堡密码加密密钥，Base64 编码的 32 字节；可使用独立密钥文件替代 |
 | `MANYIBAO_KEY_FILE` | 默认 `./manyibao-accounts.key`，首次启动生成，后续复用；备份数据库时一并备份 |
+| `BACKEND_LOG_LEVEL` / `BACKEND_ROOT_LOG_LEVEL` | 业务/框架日志级别，默认 info，支持 debug、warn、error 等 |
+| `BACKEND_LOG_DIR` | 默认 `./log/backend`，保存 `application.log` 和 `archive/` 下的压缩归档 |
+| `BACKEND_LOG_MAX_FILE_SIZE` / `BACKEND_LOG_MAX_HISTORY` / `BACKEND_LOG_TOTAL_SIZE_CAP` | 后端轮转大小、保留天数、归档总量，默认 20MB / 14 / 1GB |
 
 本地文件支持相同的 Spring 配置项；当前本地连接使用环境变量占位符，显式设置环境变量可覆盖本机默认值。
 示例数据库名和账号统一使用 `wallace-whocool`；已有环境的本地配置或环境变量应填写实际数据库名和账号。
 生产通过同源 HTTPS 反向代理访问。浏览器 `/api/` 代理至后端并去掉前缀，保留 Cookie 和 CSRF 请求头。
+
+Docker 镜像使用 Java 21 多阶段构建，运行时以普通用户启动 JVM；Compose 已配置健康检查、日志绑定目录和持久化密钥卷。完整步骤见 [服务器部署](../docs/development/deployment.md)。
 
 ## 测试和构建
 

@@ -1,3 +1,3 @@
 logging:
   level:
-    com.wallace.whocool: INFO
+    com.wallace.whocool: ${BACKEND_LOG_LEVEL:info}
