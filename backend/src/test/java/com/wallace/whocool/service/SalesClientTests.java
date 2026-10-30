@@ -234,7 +234,7 @@ class SalesClientTests {
     }
     @Test void invalidRangeAndForeignAccountNeverContactUpstream() {
         var accounts=mock(ManyibaoAccountMapper.class); var cipher=mock(ManyibaoPasswordCipher.class); var client=mock(ManyibaoClient.class);
-        var service=new SalesService(accounts,cipher,client);
+        var service=new SalesService(accounts,cipher,client,mock(SalesRecordService.class));
         assertThatThrownBy(()->service.query(3,11,end,start)).isInstanceOf(ApiException.class);
         verifyNoInteractions(accounts,cipher,client);
         assertThatThrownBy(()->service.query(4,11,start,end)).isInstanceOf(ApiException.class);
@@ -244,7 +244,7 @@ class SalesClientTests {
         var accounts=mock(ManyibaoAccountMapper.class); var cipher=mock(ManyibaoPasswordCipher.class); var client=mock(ManyibaoClient.class);
         var before=account("enc"); when(accounts.find(3,11)).thenReturn(before,before,before,account("changed"));
         when(cipher.decrypt(3,"fixture","enc")).thenReturn("private");
-        var service=new SalesService(accounts,cipher,client);
+        var service=new SalesService(accounts,cipher,client,mock(SalesRecordService.class));
         service.query(3,11,start,end);
         assertThatThrownBy(()->service.query(3,11,start,end)).isInstanceOf(ApiException.class);
         verify(accounts,times(4)).find(3,11); verifyNoMoreInteractions(accounts);

@@ -1,0 +1,76 @@
+package com.wallace.whocool.service;
+
+import java.time.*;
+import java.util.*;
+import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.entity.ManyibaoAccount;
+import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.vo.PageView;
+import com.wallace.whocool.vo.SalesModels;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.*;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+public class SalesRecordService {
+    private final JdbcTemplate jdbc;
+    private final ManyibaoAccountMapper accounts;
+    private final JsonMapper json;
+    public SalesRecordService(JdbcTemplate jdbc,ManyibaoAccountMapper accounts,JsonMapper json) {
+        this.jdbc=jdbc;this.accounts=accounts;
+        this.json=json.rebuild().enable(tools.jackson.databind.cfg.JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(tools.jackson.databind.cfg.JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES).build();
+    }
+    private void requireAccount(long owner,long account) {
+        if(accounts.find(owner,account)==null) throw missing();
+    }
+    @Transactional(isolation=Isolation.REPEATABLE_READ)
+    public SalesModels.Detail save(ManyibaoAccount account,SalesModels.Report report) {
+        DemandService.unchanged(account,accounts.lock(account.ownerId(),account.id()));
+        if(report==null || report.rawResponseJson()==null) throw SalesReportProtocol.invalid();
+        var parsed=SalesReportProtocol.parse(json.readTree(report.rawResponseJson()),report.startDate(),report.endDate());
+        var record=new SalesModels.Record(UUID.randomUUID().toString(),report.startDate(),report.endDate(),report.fetchedAt(),parsed.rows().size());
+        jdbc.update("INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,raw_response_json) VALUES(?,?,?,?,?,?,?,?)",
+            record.id(),account.ownerId(),account.id(),record.startDate(),record.endDate(),record.fetchedAt(),record.lineCount(),report.rawResponseJson());
+        return detail(record,parsed.rows(),report.rawResponseJson());
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public PageView<SalesModels.Record> list(long owner,long account,int page) {
+        requireAccount(owner,account);
+        if(page<1 || page>1000000) throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_PAGE","销售记录页码无效");
+        long total=jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE owner_id=? AND account_id=?",Long.class,owner,account);
+        var rows=jdbc.query("SELECT id,start_date,end_date,fetched_at,line_count FROM sales_records WHERE owner_id=? AND account_id=? ORDER BY fetched_at DESC,id DESC LIMIT 10 OFFSET ?",
+            (rs,n)->new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count")),owner,account,(long)(page-1)*10);
+        return new PageView<>(rows,total,page,10);
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public SalesModels.Detail get(long owner,long account,String id) {
+        requireAccount(owner,account);
+        var rows=jdbc.query("SELECT id,start_date,end_date,fetched_at,line_count,raw_response_json FROM sales_records WHERE owner_id=? AND account_id=? AND id=?",
+            (rs,n)-> {
+                var record=new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count"));
+                String raw=rs.getString("raw_response_json");
+                return new AbstractMap.SimpleImmutableEntry<>(record,raw);
+            },owner,account,id);
+        if(rows.isEmpty()) throw missing();
+        var saved=rows.getFirst();
+        return detail(saved.getKey(),SalesReportProtocol.parse(json.readTree(saved.getValue()),saved.getKey().startDate(),saved.getKey().endDate()).rows(),saved.getValue());
+    }
+    private SalesModels.Detail detail(SalesModels.Record record,List<SalesModels.Row> rows,String raw) {
+        var products=new HashMap<String,SalesUsageCalculator.Product>();
+        var codes=rows.stream().map(SalesModels.Row::code).distinct().sorted().toList();
+        for(int offset=0;offset<codes.size();offset+=500) {
+            var batch=codes.subList(offset,Math.min(offset+500,codes.size()));
+            String placeholders=String.join(",",Collections.nCopies(batch.size(),"?"));
+            jdbc.query("SELECT p.code,p.status,r.material_code,r.material_name,r.unit,r.quantity FROM catalog_products p LEFT JOIN catalog_recipe_details r ON r.product_code=p.code WHERE p.code IN ("+placeholders+") ORDER BY p.code,r.id",rs->{
+                String status=rs.getString("status");
+                var product=products.computeIfAbsent(rs.getString("code"),key->new SalesUsageCalculator.Product(status,new ArrayList<>()));
+                if(rs.getString("material_code")!=null) product.ingredients().add(new SalesUsageCalculator.Ingredient(rs.getString("material_code"),rs.getString("material_name"),rs.getString("unit"),rs.getBigDecimal("quantity")));
+            },batch.toArray());
+        }
+        return new SalesModels.Detail(record,rows,SalesUsageCalculator.calculate(rows,products),raw);
+    }
+    private static ApiException missing() { return new ApiException(HttpStatus.NOT_FOUND,"SALES_RECORD_NOT_FOUND","销售记录或满意堡账号不存在"); }
+}

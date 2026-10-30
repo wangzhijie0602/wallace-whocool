@@ -56,13 +56,13 @@
 
 新增报废工作区：按满意堡账号获取报废单，支持分页、月份筛选、多选品类汇总和独立明细缓存，见 [报废单据](docs/development/scrap.md)。
 
-新增销售查询：选择日期范围后实时获取菜品编码、名称和销量，不保存销售缓存，见 [销售实时查询](docs/development/sales.md)。
+新增销售查询：选择日期范围后实时获取并保存原始销售JSON，在“我的销售”管理历史记录，弹窗展示原材料耗用和原始数据，见 [销售实时查询](docs/development/sales.md)。
 
 要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，来源为 `database.xlsx`，详见 [货物数据库](docs/development/goods-catalog.md)。
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品版本为 `0.9.0`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品版本为 `0.9.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 

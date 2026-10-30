@@ -16,10 +16,20 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/manyibao-accounts/{accountId}/sales")
 public class SalesController {
     private final SalesService sales;
-    public SalesController(SalesService sales) { this.sales=sales; }
+    private final com.wallace.whocool.service.SalesRecordService records;
+    public SalesController(SalesService sales,com.wallace.whocool.service.SalesRecordService records) { this.sales=sales;this.records=records; }
+    @GetMapping
+    public ResponseEntity<com.wallace.whocool.vo.PageView<SalesModels.Record>> list(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId,@RequestParam(defaultValue="1") int page) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.list(user.id(),accountId,page));
+    }
+    @GetMapping("/{id}")
+    public ResponseEntity<SalesModels.Detail> get(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,@PathVariable String id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.get(user.id(),accountId,id));
+    }
     public record Query(@NotNull LocalDate startDate, @NotNull LocalDate endDate) { }
     @PostMapping("/query")
-    public ResponseEntity<SalesModels.Report> query(@AuthenticationPrincipal SessionPrincipal user,
+    public ResponseEntity<SalesModels.Detail> query(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @Valid @RequestBody Query body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(sales.query(user.id(),accountId,body.startDate(),body.endDate()));

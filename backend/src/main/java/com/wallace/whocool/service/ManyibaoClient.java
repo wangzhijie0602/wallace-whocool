@@ -296,7 +296,7 @@ public class ManyibaoClient {
             if(salesSessions.size()>=512 && !salesSessions.containsKey(accountId)) salesSessions.clear();
             // 本地2小时无操作清理；Cookie本身的服务器有效期由CookieManager单独遵守。
             salesSessions.put(accountId,new SalesSession(bi.mobile(),bi.context(),bi.cookies(),bi.csrf(),bi.cookieNames(),clock.instant().plus(SALES_SESSION_IDLE)));
-            return report;
+            return new com.wallace.whocool.vo.SalesModels.Report(report.startDate(),report.endDate(),report.fetchedAt(),report.rows(),raw);
         } catch(ApiException error) {
             if(Set.of("SALES_AUTH_REJECTED","SALES_CSRF_REJECTED").contains(error.code())) salesSessions.remove(accountId);
             throw error;

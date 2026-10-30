@@ -73,6 +73,7 @@ class WallaceWhocoolApplicationTests {
     @MockitoBean private InventoryGateway inventoryGateway;
     @MockitoBean private com.wallace.whocool.service.DemandGateway demandGateway;
     @MockitoBean private com.wallace.whocool.service.ScrapGateway scrapGateway;
+    @MockitoBean private com.wallace.whocool.service.ManyibaoClient salesClient;
     private long adminId;
     private long userRoleId;
     private long adminRoleId;
@@ -1517,6 +1518,54 @@ class WallaceWhocoolApplicationTests {
         var user = users.create(username, username.contains("@") ? username : null, "测试用户", passwords.encode(PASSWORD));
         access.assignRole(user.id(), roleId);
         return user.id();
+    }
+
+    @Test
+    void salesRecordsPersistOriginalJsonRecalculateRecipesAndStayAccountScoped() throws Exception {
+        createAccount("sales-owner@example.com",userRoleId);createAccount("sales-other@example.com",userRoleId);
+        String product="SALE-P-"+UUID.randomUUID(),material="SALE-M-"+UUID.randomUUID();
+        jdbc.update("INSERT INTO catalog_products(code,name) VALUES(?,?)",product,"测试菜品");
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES(?,?,?)",material,"测试原料","克");
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,?,1.5)",product,material);
+        String raw=" {\"status\":0,\"opaque\":\"keep-original\",\"data\":{\"columns\":[{\"id\":\"item_num\"},{\"id\":\"item_name\"},{\"id\":\"item_count\"}],\"rows\":[{\"item_num\":\""+product+"\",\"item_name\":\"销售菜品\",\"item_count\":2}]}} ";
+        when(salesClient.sales(any(),anyString(),any(),any())).thenReturn(new com.wallace.whocool.vo.SalesModels.Report(LocalDate.of(2026,10,1),LocalDate.of(2026,10,29),java.time.OffsetDateTime.now(),List.of(),raw));
+        try(Browser owner=new Browser();Browser other=new Browser();Browser guest=new Browser()) {
+            owner.login("sales-owner@example.com");other.login("sales-other@example.com");
+            long account=owner.request("POST","/manyibao-accounts",Map.of("username","sales-store","password","private-password","remark",""),true).body().path("id").asLong();
+            long second=owner.request("POST","/manyibao-accounts",Map.of("username","sales-second","password","private-password","remark",""),true).body().path("id").asLong();
+            String base="/manyibao-accounts/"+account+"/sales";
+            var body=Map.of("startDate","2026-10-01","endDate","2026-10-29");
+            assertThat(guest.request("GET",base,null,false).status()).isEqualTo(401);
+            assertThat(other.request("POST",base+"/query",body,true).status()).isEqualTo(404);
+            assertThat(owner.request("POST",base+"/query",body,false).status()).isEqualTo(403);
+            assertThat(owner.request("POST",base+"/query",Map.of("startDate","2026-10-30","endDate","2026-10-01"),true).status()).isEqualTo(400);
+            verifyNoInteractions(salesClient);
+            var result=owner.request("POST",base+"/query",body,true);
+            assertThat(result.status()).isEqualTo(200);
+            String id=result.body().path("record").path("id").asString();
+            assertThat(new BigDecimal(result.body().path("usage").path("materials").get(0).path("quantity").asString())).isEqualByComparingTo("3");
+            assertThat(result.body().path("rawResponseJson").asString()).isEqualTo(raw);
+            assertThat(jdbc.queryForObject("SELECT raw_response_json FROM sales_records WHERE id=?",String.class,id)).isEqualTo(raw);
+            var listed=owner.request("GET",base,null,false);
+            assertThat(listed.body().path("total").asInt()).isEqualTo(1);
+            assertThat(listed.raw()).doesNotContain("rawResponseJson");
+            assertThat(other.request("GET",base+"/"+id,null,false).status()).isEqualTo(404);
+            assertThat(owner.request("GET","/manyibao-accounts/"+second+"/sales/"+id,null,false).status()).isEqualTo(404);
+            jdbc.update("UPDATE catalog_recipe_lines SET quantity=2 WHERE product_code=?",product);
+            var reopened=owner.request("GET",base+"/"+id,null,false);
+            assertThat(new BigDecimal(reopened.body().path("usage").path("materials").get(0).path("quantity").asString())).isEqualByComparingTo("4");
+            assertThat(reopened.body().path("rawResponseJson").asString()).isEqualTo(raw);
+            verify(salesClient,times(1)).sales(any(),anyString(),any(),any());
+            var again=owner.request("POST",base+"/query",body,true);
+            assertThat(again.status()).isEqualTo(200);assertThat(again.body().path("record").path("id").asString()).isNotEqualTo(id);
+            assertThat(owner.request("GET",base,null,false).body().path("total").asInt()).isEqualTo(2);
+            when(salesClient.sales(any(),anyString(),any(),any())).thenReturn(new com.wallace.whocool.vo.SalesModels.Report(LocalDate.of(2026,10,1),LocalDate.of(2026,10,29),java.time.OffsetDateTime.now(),List.of(),"{}"));
+            assertThat(owner.request("POST",base+"/query",body,true).status()).isEqualTo(502);
+            assertThat(owner.request("GET",base,null,false).body().path("total").asInt()).isEqualTo(2);
+            assertThat(owner.request("PUT","/manyibao-accounts/"+account,Map.of("username","changed-sales-store","password","private-password","remark",""),true).status()).isEqualTo(409);
+            assertThat(owner.request("DELETE","/manyibao-accounts/"+account,null,true).status()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE account_id=?",Integer.class,account)).isZero();
+        }
     }
 
     private record Response(int status, JsonNode body, String raw) { }

@@ -1,24 +1,58 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElDatePicker } from 'element-plus'
+import { ElAlert, ElButton, ElDatePicker, ElPagination } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
+import SalesSummaryDialog from '../components/SalesSummaryDialog.vue'
 import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
-import { salesApi, type SalesReport } from '../api/sales'
+import { salesApi, type SalesReport, type SalesRecord } from '../api/sales'
 import { errorMessage } from '../api/errors'
 
 const route = useRoute(), router = useRouter()
 const accounts = ref<ManyibaoAccount[]>([]), accountId = ref<number>()
 const accountLoading = ref(true), loading = ref(false), accountManagerOpen = ref(false)
 const error = ref(''), report = ref<SalesReport | null>(null)
+const records = ref<SalesRecord[]>([]), recordTotal = ref(0), recordPage = ref(1), recordsLoading = ref(false), recordsError = ref('')
+const dialogOpen = ref(false), detailLoading = ref(false), detailError = ref('')
+let listController: AbortController | undefined, listGeneration = 0
+let detailController: AbortController | undefined, detailGeneration = 0, detailId = ''
+function closeDialog() {
+  detailGeneration++; detailController?.abort(); dialogOpen.value = false; detailLoading.value = false; detailError.value = ''; report.value = null
+}
+async function loadRecords(page = recordPage.value) {
+  const id = accountId.value
+  listController?.abort(); const token = ++listGeneration
+  if (!id) { recordsLoading.value = false; return }
+  listController = new AbortController(); recordsLoading.value = true; recordsError.value = ''
+  try {
+    const { data } = await salesApi.list(id, page, listController.signal)
+    if (alive && token === listGeneration) { records.value = data.items; recordTotal.value = data.total; recordPage.value = page }
+  } catch (cause) { if (alive && token === listGeneration) recordsError.value = errorMessage(cause) }
+  finally { if (alive && token === listGeneration) recordsLoading.value = false }
+}
+async function openRecord(id: string) {
+  const account = accountId.value
+  if (!account) return
+  closeDialog(); detailId = id; dialogOpen.value = true; detailLoading.value = true
+  detailController = new AbortController(); const token = detailGeneration
+  try {
+    const { data } = await salesApi.get(account, id, detailController.signal)
+    if (alive && token === detailGeneration) report.value = data
+  } catch (cause) { if (alive && token === detailGeneration) detailError.value = errorMessage(cause) }
+  finally { if (alive && token === detailGeneration) detailLoading.value = false }
+}
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const range = ref<[string, string] | null>([today.slice(0, 7) + '-01', today])
 let controller: AbortController | undefined, generation = 0, alive = true
 function clearResult() {
-  generation++; controller?.abort(); loading.value = false; report.value = null; error.value = ''
+  generation++; controller?.abort(); loading.value = false; error.value = ''; closeDialog()
 }
-watch([accountId, range], clearResult, { deep: true, flush: 'sync' })
+watch(range, clearResult, { deep: true, flush: 'sync' })
+watch(accountId, () => {
+  clearResult(); records.value = []; recordTotal.value = 0; recordPage.value = 1
+  void loadRecords(1)
+}, { flush: 'sync' })
 watch(() => route.query.accountId, value => {
   const id = Number(value)
   accountId.value = accounts.value.some(account => account.id === id) ? id : undefined
@@ -54,7 +88,10 @@ async function fetchSales() {
   controller = new AbortController(); loading.value = true
   try {
     const { data } = await salesApi.query(id, start, end, controller.signal)
-    if (alive && token === generation) report.value = data
+    if (alive && token === generation) {
+      report.value = data; detailId = data.record.id; dialogOpen.value = true
+      void loadRecords(1)
+    }
   } catch (cause) { if (alive && token === generation) error.value = errorMessage(cause) }
   finally { if (alive && token === generation) loading.value = false }
 }
@@ -62,7 +99,7 @@ function fetchedTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value))
 }
 onMounted(loadAccounts)
-onBeforeUnmount(() => { alive = false; clearResult() })
+onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listController?.abort() })
 </script>
 
 <template>
@@ -92,18 +129,19 @@ onBeforeUnmount(() => { alive = false; clearResult() })
       <p v-else-if="!accounts.length" class="description">请先添加满意堡账号，再获取销售。<ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton></p>
       <p v-else-if="!accountId" class="description">请选择要查询的门店。</p>
       <p v-else-if="loading" class="description" role="status">正在获取销售，请稍候…</p>
-      <template v-if="report">
-        <p class="description" role="status">{{ report.startDate }} 至 {{ report.endDate }} · 共 {{ report.rows.length }} 条销售明细 · 获取时间 {{ fetchedTime(report.fetchedAt) }}</p>
-        <div v-if="report.rows.length" class="table-wrap">
-          <table class="data-table" aria-label="销售明细">
-            <thead><tr><th>菜品编码</th><th>菜品名称</th><th>销量</th></tr></thead>
-            <tbody><tr v-for="(row, index) in report.rows" :key="index"><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.quantity }}</td></tr></tbody>
-          </table>
-        </div>
-        <p v-else class="sales-empty">所选日期范围内暂无销售数据。</p>
-      </template>
-      <p v-else-if="accountId && !loading && !error" class="sales-empty">选择日期后，点击“获取销售”查看明细。</p>
+      <div class="sales-record-header"><h2>我的销售</h2><ElButton :disabled="!accountId" :loading="recordsLoading" @click="loadRecords()">刷新记录</ElButton></div>
+      <ElAlert v-if="recordsError" :title="recordsError" type="error" :closable="false" show-icon />
+      <div v-if="records.length" class="table-wrap" :aria-busy="recordsLoading">
+        <table class="data-table" aria-label="我的销售">
+          <thead><tr><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="item in records" :key="item.id"><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看明细</ElButton></td></tr></tbody>
+        </table>
+      </div>
+      <p v-else-if="accountId && !recordsLoading && !recordsError" class="sales-empty">暂无销售记录，选择日期后点击“获取销售”。</p>
+      <p v-if="recordsLoading && !records.length" role="status">正在读取销售记录…</p>
+      <ElPagination v-if="recordTotal > 10" layout="prev, pager, next" :total="recordTotal" :page-size="10" :current-page="recordPage" :disabled="recordsLoading" @current-change="page => loadRecords(page)" />
     </section>
+    <SalesSummaryDialog :open="dialogOpen" :report="report" :loading="detailLoading" :error="detailError" @close="closeDialog" @retry="openRecord(detailId)" />
   </AppShell>
 </template>
 
@@ -112,14 +150,16 @@ onBeforeUnmount(() => { alive = false; clearResult() })
 .sales-panel { display: grid; gap: 24px; min-width: 0; }
 .sales-panel > p { margin: 0; }
 .table-wrap { overflow-x: auto; min-width: 0; border: 1px solid #e7ede8; border-radius: 8px; }
-.data-table { width: 100%; min-width: 460px; border-collapse: collapse; }
-.data-table th, .data-table td { padding: 16px 18px; text-align: left; border-bottom: 1px solid #e7ede8; font-size: 14px; }
+.data-table { width: 100%; min-width: 680px; border-collapse: collapse; }
+.data-table th, .data-table td { padding: 16px 18px; text-align: left; border-bottom: 1px solid #e7ede8; font-size: 14px; white-space: nowrap; }
 .data-table th { background: #fafbf9; color: #687d70; font-size: 13px; font-weight: 500; }
 .data-table tr:last-child td { border-bottom: 0; }
 .data-table :is(th, td):first-child { width: 24%; }
 .data-table :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .data-table td:nth-child(2) { overflow-wrap: anywhere; }
 .data-table tbody tr:hover { background: #f5f8f5; }
+.sales-record-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.sales-record-header h2 { margin:0; font-size:20px; }
 .sales-panel h1 { margin: 0 0 8px; }
 .sales-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
 .sales-range { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
