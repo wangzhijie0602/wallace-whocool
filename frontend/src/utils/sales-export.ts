@@ -24,8 +24,7 @@ function reports(data: SalesReport, excel: boolean): Report[] {
   return [materials('原材料耗用', data.usage.materials), details('耗用明细', data.usage.details), sales('原始销售', data.rows),
     { title: '无配方与待完善', headers: ['菜品编码', '菜品名称', '销量', '原因'], widths: [22, 38, 20, 48], numeric: [2],
       rows: data.usage.issues.map(row => [row.code, row.name, number(row.quantity), row.reason]) },
-    ...(data.usage.categories || []).flatMap(category => [materials(`${category.label}-耗用`, category.materials),
-      details(`${category.label}-明细`, category.details), sales(`${category.label}-销售`, category.rows)]),
+    ...(data.usage.categories || []).map(category => sales(`${category.label}-销售`, category.rows)),
   ]
 }
 function download(blob: Blob, name: string) {

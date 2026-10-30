@@ -27,7 +27,7 @@ public final class SalesModels {
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity) { }
     public record Issue(String code,String name,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,String reason) { }
-    public record Category(String label,List<Row> rows,List<Material> materials,List<Consumption> details) { }
+    public record Category(String label,List<Row> rows) { }
     public record Usage(List<Material> materials,List<Consumption> details,List<Issue> issues,List<Category> categories) { }
     public record Detail(Record record,List<Row> rows,Usage usage,String rawResponseJson) { }
 }

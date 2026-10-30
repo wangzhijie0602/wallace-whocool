@@ -50,7 +50,7 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
 }
 async function setRange(page: Page, start: string, end: string) {
   await page.getByPlaceholder('开始日期').fill(start); await page.getByPlaceholder('结束日期').fill(end)
-  await page.getByPlaceholder('结束日期').press('Enter'); await page.getByRole('heading', { name: '销售', exact: true }).click()
+  await page.getByPlaceholder('结束日期').press('Enter'); await page.getByText('销售日期', { exact: true }).click()
 }
 async function close(page: Page) { await page.getByRole('button', { name: '关闭', exact: true }).click(); await expect(page.getByRole('dialog')).toBeHidden() }
 
@@ -140,34 +140,31 @@ test('窄屏的记录列表与耗用弹窗不撑宽页面', async ({ page }) => 
 })
 
 
-test('标签分别展示耗用和销售，无配方商品集中在同一个页签', async ({ page }) => {
+test('标签只显示商品数量，普通商品显示配方耗用，页面按标注精简', async ({ page }) => {
   const state = await setup(page, { initial: 1 })
   const report = state.reports.get('11-saved-0')!
-  const gift = { code: 'GIFT', name: '礼品套餐', quantity: '3' }
-  const bag = { code: 'BAG', name: '外带包材', quantity: '2' }
-  report.usage.materials = [{ code: 'M001', name: '鸡腿肉', unit: '克', quantity: '9' }]
-  report.usage.categories = [
-    { label: '礼品', rows: [gift], materials: [{ code: 'M001', name: '鸡腿肉', unit: '克', quantity: '6' }], details: [{ productCode: 'GIFT', productName: '礼品套餐', salesQuantity: '3', materialCode: 'M001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '2', quantity: '6' }] },
-    { label: '包材', rows: [bag], materials: [{ code: 'M002', name: '包装纸', unit: '张', quantity: '2' }], details: [] },
-  ]
-  report.usage.issues = [{ code: 'UNKNOWN', name: '未匹配商品', quantity: '1', reason: '商品编码未匹配' }, { code: 'EMPTY', name: '无配方商品', quantity: '2', reason: '未填写原料配方' }]
-  await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
-  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('9')
-  await page.getByRole('tab', { name: '礼品', exact: true }).click()
-  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('6')
-  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).not.toContainText('包装纸')
-  await page.getByRole('tab', { name: '分类耗用明细', exact: true }).click()
-  await expect(page.getByRole('table', { name: '耗用明细', exact: true })).toContainText('礼品套餐')
-  await page.getByRole('tab', { name: '分类销售', exact: true }).click()
-  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('礼品套餐')
-  await page.getByRole('tab', { name: '包材', exact: true }).click()
-  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('包装纸')
+  report.usage.categories = [{ label: '已下架', rows: [{ code: 'OLD', name: '已下架商品', quantity: '4' }] }]
+  report.usage.issues = [{ code: 'EMPTY', name: '无配方商品', quantity: '2', reason: '未填写原料配方' }]
+  await page.goto('/sales?accountId=11')
+  await expect(page.getByRole('heading', { name: '销售', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '刷新记录' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '查看销售 11-saved-0' })).toHaveText('查看')
+  await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
+  await expect(page.getByRole('heading', { name: '销售与原材料耗用' })).toHaveCount(0)
+  await expect(page.locator('.sales-summary-dialog p.description')).toHaveText('2026-10-01 至 2026-10-19')
+  await page.getByRole('tab', { name: '已下架', exact: true }).click()
+  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('已下架商品')
+  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('4')
+  await expect(page.getByRole('tab', { name: '分类耗用', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: '分类销售', exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
-  await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('未匹配商品')
   await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('无配方商品')
-  await page.screenshot({ path: '../tmp/sales-categories.png', fullPage: true, animations: 'disabled' })
+  await expect(page.getByRole('table', { name: '未参与耗用的销售' }).getByRole('columnheader')).toHaveText(['菜品编码', '菜品名称', '销量'])
+  const dates = await page.locator('.summary-header .description').boundingBox()
+  const download = await page.getByRole('button', { name: '下载', exact: true }).boundingBox()
+  expect(Math.abs(dates!.y + dates!.height / 2 - download!.y - download!.height / 2)).toBeLessThan(2)
+  expect(dates!.x + dates!.width).toBeLessThan(download!.x)
 })
-
 
 test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且不受搜索页签影响', async ({ page }, testInfo) => {
   test.setTimeout(90000)
@@ -177,7 +174,7 @@ test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且
   report.usage.materials = [{ code: '00001', name: '鸡腿肉', unit: '克', quantity: '12345678.12345678' }]
   report.usage.details = report.rows.map(row => ({ productCode: row.code, productName: row.name, salesQuantity: row.quantity, materialCode: '00001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '0.12345678', quantity: row.quantity }))
   report.usage.issues = [{ code: 'EMPTY', name: '未配方商品', quantity: '3', reason: '未填写原料配方' }]
-  report.usage.categories = [{ label: '礼品', rows: [report.rows[0]!], materials: report.usage.materials, details: [report.usage.details[0]!] }]
+  report.usage.categories = [{ label: '礼品', rows: [report.rows[0]!] }]
   await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
   await page.getByRole('tab', { name: '礼品', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索销售与原材料' }).fill('不会匹配的搜索')
@@ -190,7 +187,7 @@ test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且
   expect(excel.suggestedFilename()).toMatch(/^销售_2026-10-01_2026-10-19_.*\.xlsx$/)
   await excel.saveAs(excelPath)
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.readFile(excelPath)
-  expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['原材料耗用', '耗用明细', '原始销售', '无配方与待完善', '礼品-耗用', '礼品-明细', '礼品-销售'])
+  expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['原材料耗用', '耗用明细', '原始销售', '无配方与待完善', '礼品-销售'])
   const totals = workbook.getWorksheet('原材料耗用')!, raw = workbook.getWorksheet('原始销售')!
   expect(totals.getCell('A4').value).toBe('00001')
   expect(totals.getCell('D4').value).toBe('12345678.12345678')
@@ -246,26 +243,25 @@ test('缺配方商品仍显示标签和分类销售，下载入口位于弹窗�
     const bag = { code: 'B1', name: '料包测试', quantity: '7' }
     report.rows.push(gift, bag)
     report.usage.categories = [
-      { label: '礼品', rows: [gift], materials: [], details: [] },
-      { label: '料包', rows: [bag], materials: [], details: [] },
+      { label: '礼品', rows: [gift] },
+      { label: '料包', rows: [bag] },
     ]
-    report.usage.issues = [gift, bag].map(row => ({ ...row, reason: '未填写原料配方' }))
+    report.usage.issues = []
   }
   await page.goto('/sales?accountId=11')
   for (const id of ['11-saved-0', '11-saved-1']) {
     await page.getByRole('button', { name: `查看销售 ${id}`, exact: true }).click()
     const download = page.getByRole('button', { name: '下载', exact: true })
     await expect(page.locator('.el-dialog__header').getByRole('button', { name: '下载', exact: true })).toBeVisible()
-    expect((await download.boundingBox())!.x).toBeGreaterThan((await page.getByRole('heading', { name: '销售与原材料耗用' }).boundingBox())!.x)
+    expect((await download.boundingBox())!.x).toBeGreaterThan((await page.getByRole('dialog').boundingBox())!.x + 100)
     await page.getByRole('tab', { name: '礼品', exact: true }).click()
     await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('礼品测试')
     await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('17')
-    await expect(page.getByText('此分类有 1 条销售明细缺少完整配方', { exact: false })).toBeVisible()
     await page.getByRole('tab', { name: '料包', exact: true }).click()
     await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('料包测试')
     await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
-    await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('礼品测试')
-    await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('料包测试')
+    await expect(page.getByRole('table', { name: '未参与耗用的销售' })).not.toContainText('礼品测试')
+    await expect(page.getByRole('table', { name: '未参与耗用的销售' })).not.toContainText('料包测试')
     await close(page)
   }
 })

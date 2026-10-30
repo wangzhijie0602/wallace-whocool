@@ -31,6 +31,7 @@ public class SalesRecordService {
         DemandService.unchanged(account,accounts.lock(account.ownerId(),account.id()));
         if(report==null || report.rawResponseJson()==null) throw SalesReportProtocol.invalid();
         var parsed=SalesReportProtocol.parse(json.readTree(report.rawResponseJson()),report.startDate(),report.endDate());
+        supplementProducts(parsed.rows());
         var record=new SalesModels.Record(UUID.randomUUID().toString(),report.startDate(),report.endDate(),report.fetchedAt(),parsed.rows().size());
         jdbc.update("INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,raw_response_json) VALUES(?,?,?,?,?,?,?,?)",
             record.id(),account.ownerId(),account.id(),record.startDate(),record.endDate(),record.fetchedAt(),record.lineCount(),report.rawResponseJson());
@@ -58,13 +59,20 @@ public class SalesRecordService {
         var saved=rows.getFirst();
         return detail(saved.getKey(),SalesReportProtocol.parse(json.readTree(saved.getValue()),saved.getKey().startDate(),saved.getKey().endDate()).rows(),saved.getValue());
     }
+    private void supplementProducts(List<SalesModels.Row> rows) {
+        // 同一编码只补一次；按编码排序写入，已有名称、标签和配方均不覆盖。
+        var products=new TreeMap<String,String>();
+        rows.forEach(row->products.putIfAbsent(row.code(),row.name()));
+        var values=products.entrySet().stream().map(entry->new Object[]{entry.getKey(),entry.getValue()}).toList();
+        if(!values.isEmpty()) jdbc.batchUpdate("INSERT INTO catalog_products(code,name) VALUES(?,?) ON CONFLICT(code) DO NOTHING",values);
+    }
     private SalesModels.Detail detail(SalesModels.Record record,List<SalesModels.Row> rows,String raw) {
         var products=new HashMap<String,SalesUsageCalculator.Product>();
         var codes=rows.stream().map(SalesModels.Row::code).distinct().sorted().toList();
         for(int offset=0;offset<codes.size();offset+=500) {
             var batch=codes.subList(offset,Math.min(offset+500,codes.size()));
             String placeholders=String.join(",",Collections.nCopies(batch.size(),"?"));
-            jdbc.query("SELECT p.code,p.status,r.material_code,r.material_name,r.unit,r.quantity FROM catalog_products p LEFT JOIN catalog_recipe_details r ON r.product_code=p.code WHERE p.code IN ("+placeholders+") ORDER BY p.code,r.id",rs->{
+            jdbc.query("SELECT p.code,p.status,r.material_code,r.material_name,r.unit,r.quantity FROM catalog_products p LEFT JOIN catalog_recipe_details r ON r.product_code=p.code AND (p.status IS NULL OR btrim(p.status)='' OR p.status='已记录') WHERE p.code IN ("+placeholders+") ORDER BY p.code,r.id",rs->{
                 String status=rs.getString("status");
                 var product=products.computeIfAbsent(rs.getString("code"),key->new SalesUsageCalculator.Product(status,new ArrayList<>()));
                 if(rs.getString("material_code")!=null) product.ingredients().add(new SalesUsageCalculator.Ingredient(rs.getString("material_code"),rs.getString("material_name"),rs.getString("unit"),rs.getBigDecimal("quantity")));

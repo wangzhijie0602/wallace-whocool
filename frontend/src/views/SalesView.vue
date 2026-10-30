@@ -115,7 +115,6 @@ onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listCont
       <ElButton class="inventory-manage-accounts" @click="accountManagerOpen = true">管理账号</ElButton>
     </section>
     <section class="surface demand-panel sales-panel" :aria-busy="loading">
-      <div><p class="eyebrow">门店经营</p><h1>销售</h1><p class="description">选择日期范围，获取该时段的菜品销量。</p></div>
       <div class="sales-controls">
         <div class="sales-range"><span id="sales-range-label">销售日期</span>
           <ElDatePicker v-model="range" type="daterange" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" range-separator="至"
@@ -129,12 +128,12 @@ onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listCont
       <p v-else-if="!accounts.length" class="description">请先添加满意堡账号，再获取销售。<ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton></p>
       <p v-else-if="!accountId" class="description">请选择要查询的门店。</p>
       <p v-else-if="loading" class="description" role="status">正在获取销售，请稍候…</p>
-      <div class="sales-record-header"><h2>我的销售</h2><ElButton :disabled="!accountId" :loading="recordsLoading" @click="loadRecords()">刷新记录</ElButton></div>
+      <div class="sales-record-header"><h2>我的销售</h2></div>
       <ElAlert v-if="recordsError" :title="recordsError" type="error" :closable="false" show-icon />
       <div v-if="records.length" class="table-wrap" :aria-busy="recordsLoading">
         <table class="data-table" aria-label="我的销售">
           <thead><tr><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="item in records" :key="item.id"><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看明细</ElButton></td></tr></tbody>
+          <tbody><tr v-for="item in records" :key="item.id"><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton></td></tr></tbody>
         </table>
       </div>
       <p v-else-if="accountId && !recordsLoading && !recordsError" class="sales-empty">暂无销售记录，选择日期后点击“获取销售”。</p>
@@ -160,7 +159,6 @@ onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listCont
 .data-table tbody tr:hover { background: #f5f8f5; }
 .sales-record-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .sales-record-header h2 { margin:0; font-size:20px; }
-.sales-panel h1 { margin: 0 0 8px; }
 .sales-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
 .sales-range { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
 .sales-range > span { font-size: 14px; }

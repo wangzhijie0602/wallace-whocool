@@ -6,7 +6,7 @@ export interface SalesReport {
   usage: {
     materials: { code: string; name: string; unit: string; quantity: string }[]
     details: { productCode: string; productName: string; salesQuantity: string; materialCode: string; materialName: string; unit: string; recipeQuantity: string; quantity: string }[]
-    categories: { label: string; rows: SalesRow[]; materials: SalesReport['usage']['materials']; details: SalesReport['usage']['details'] }[]
+    categories: { label: string; rows: SalesRow[] }[]
     issues: (SalesRow & { reason: string })[]
   }
   rawResponseJson: string

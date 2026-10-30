@@ -1527,7 +1527,9 @@ class WallaceWhocoolApplicationTests {
         jdbc.update("INSERT INTO catalog_products(code,name) VALUES(?,?)",product,"测试菜品");
         jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES(?,?,?)",material,"测试原料","克");
         jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,?,1.5)",product,material);
-        String raw=" {\"status\":0,\"opaque\":\"keep-original\",\"data\":{\"columns\":[{\"id\":\"item_num\"},{\"id\":\"item_name\"},{\"id\":\"item_count\"}],\"rows\":[{\"item_num\":\""+product+"\",\"item_name\":\"销售菜品\",\"item_count\":2}]}} ";
+        String added="000"+UUID.randomUUID(),tagged="SALE-T-"+UUID.randomUUID();
+        jdbc.update("INSERT INTO catalog_products(code,name,status) VALUES(?,?,?)",tagged,"已有礼品名称","_礼品");
+        String raw=" {\"status\":0,\"opaque\":\"keep-original\",\"data\":{\"columns\":[{\"id\":\"item_num\"},{\"id\":\"item_name\"},{\"id\":\"item_count\"}],\"rows\":[{\"item_num\":\""+product+"\",\"item_name\":\"销售菜品\",\"item_count\":2},{\"item_num\":\""+added+"\",\"item_name\":\"自动补充商品\",\"item_count\":1},{\"item_num\":\""+added+"\",\"item_name\":\"同编码其他名称\",\"item_count\":-0.5},{\"item_num\":\""+tagged+"\",\"item_name\":\"销售中的礼品名称\",\"item_count\":3}]}} ";
         when(salesClient.sales(any(),anyString(),any(),any())).thenReturn(new com.wallace.whocool.vo.SalesModels.Report(LocalDate.of(2026,10,1),LocalDate.of(2026,10,29),java.time.OffsetDateTime.now(),List.of(),raw));
         try(Browser owner=new Browser();Browser other=new Browser();Browser guest=new Browser()) {
             owner.login("sales-owner@example.com");other.login("sales-other@example.com");
@@ -1543,6 +1545,14 @@ class WallaceWhocoolApplicationTests {
             var result=owner.request("POST",base+"/query",body,true);
             assertThat(result.status()).isEqualTo(200);
             String id=result.body().path("record").path("id").asString();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_products WHERE code=?",Integer.class,added)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?",String.class,added)).isEqualTo("自动补充商品");
+            assertThat(jdbc.queryForObject("SELECT status FROM catalog_product_recipes WHERE code=?",String.class,added)).isEqualTo("未记录");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?",String.class,product)).isEqualTo("测试菜品");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?",String.class,tagged)).isEqualTo("已有礼品名称");
+            assertThat(jdbc.queryForObject("SELECT status FROM catalog_products WHERE code=?",String.class,tagged)).isEqualTo("_礼品");
+            assertThat(result.body().path("usage").path("issues").get(0).path("reason").asString()).isEqualTo("未填写原料配方");
+
             assertThat(new BigDecimal(result.body().path("usage").path("materials").get(0).path("quantity").asString())).isEqualByComparingTo("3");
             assertThat(result.body().path("rawResponseJson").asString()).isEqualTo(raw);
             assertThat(jdbc.queryForObject("SELECT raw_response_json FROM sales_records WHERE id=?",String.class,id)).isEqualTo(raw);
@@ -1557,6 +1567,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(reopened.body().path("rawResponseJson").asString()).isEqualTo(raw);
             verify(salesClient,times(1)).sales(any(),anyString(),any(),any());
             var again=owner.request("POST",base+"/query",body,true);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_products WHERE code=?",Integer.class,added)).isEqualTo(1);
             assertThat(again.status()).isEqualTo(200);assertThat(again.body().path("record").path("id").asString()).isNotEqualTo(id);
             assertThat(owner.request("GET",base,null,false).body().path("total").asInt()).isEqualTo(2);
             when(salesClient.sales(any(),anyString(),any(),any())).thenReturn(new com.wallace.whocool.vo.SalesModels.Report(LocalDate.of(2026,10,1),LocalDate.of(2026,10,29),java.time.OffsetDateTime.now(),List.of(),"{}"));
