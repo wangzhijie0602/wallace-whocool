@@ -15,7 +15,7 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
         details: options.empty ? [] : [{ productCode: '001', productName: '鸡腿堡', salesQuantity: '2.5', materialCode: 'M001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '0.12345678', quantity: '0.30864195' }], issues: [], categories: [] } }
   }
   for (const account of ['11', '22']) {
-    const list = Array.from({ length: options.initial || 0 }, (_, index) => ({ id: `${account}-saved-${index}`, startDate: '2026-10-01', endDate: '2026-10-19', fetchedAt: '2026-10-30T10:00:00+08:00', lineCount: 1 }))
+    const list = Array.from({ length: options.initial || 0 }, (_, index) => ({ id: `${account}-saved-${index}`, name: `门店${account} 销售记录 ${index}`, version: 0, startDate: '2026-10-01', endDate: '2026-10-19', fetchedAt: '2026-10-30T10:00:00+08:00', lineCount: 1 }))
     records.set(account, list); list.forEach(record => reports.set(record.id, detail(record)))
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
@@ -34,12 +34,30 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
       const dates = route.request().postDataJSON(); calls.push({ accountId: query[1]!, ...dates })
       if (options.delay) await gate
       if (options.fail) return route.fulfill({ status: 502, json: { message: '销售报表请求未完成，请稍后重试' } })
-      const record = { id: `${query[1]}-new-${calls.length}`, ...dates, fetchedAt: '2026-10-30T10:00:00+08:00', lineCount: options.empty ? 0 : 1 } as SalesRecord
+      const record = { id: `${query[1]}-new-${calls.length}`, name: `门店${query[1]} ${dates.startDate} 至 ${dates.endDate} 销售 · ${calls.length}`, version: 0, ...dates, fetchedAt: '2026-10-30T10:00:00+08:00', lineCount: options.empty ? 0 : 1 } as SalesRecord
       records.get(query[1]!)!.unshift(record); const report = detail(record); reports.set(record.id, report)
       return route.fulfill({ json: report })
     }
+    const rename = path.match(/^\/manyibao-accounts\/(\d+)\/sales\/([^/]+)\/name$/)
+    if (rename) {
+      expect(route.request().method()).toBe('PATCH')
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      const body = route.request().postDataJSON(), report = reports.get(rename[2]!)
+      if (!report) return route.fulfill({ status: 404, json: { message: '销售记录不存在' } })
+      if (body.version !== report.record.version) return route.fulfill({ status: 409, json: { message: '销售名称已更新，请刷新' } })
+      const record = { ...report.record, name: body.name, version: report.record.version + 1 }
+      records.set(rename[1]!, records.get(rename[1]!)!.map(item => item.id === record.id ? record : item))
+      reports.set(record.id, { ...report, record })
+      return route.fulfill({ json: record })
+    }
     const saved = path.match(/^\/manyibao-accounts\/(\d+)\/sales\/([^/]+)$/)
     if (saved) {
+      if (route.request().method() === 'DELETE') {
+        expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+        records.set(saved[1]!, records.get(saved[1]!)!.filter(record => record.id !== saved[2]))
+        reports.delete(saved[2]!)
+        return route.fulfill({ status: 204 })
+      }
       reads.push(saved[2]!); if (options.detailDelay) await gate
       const report = reports.get(saved[2]!)
       return report ? route.fulfill({ json: report }) : route.fulfill({ status: 404, json: { message: '销售记录不存在' } })
@@ -69,7 +87,7 @@ test('获取后保存记录并自动弹出耗用，保留原始销售且刷新�
   await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('001')
   await expect(page.getByRole('tab', { name: '原始 JSON', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '下载原始 JSON' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '下载', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toBeVisible()
   await close(page); await expect(page.getByRole('table', { name: '我的销售', exact: true }).getByRole('row')).toHaveCount(2)
   await page.reload(); await expect(page.getByRole('button', { name: '查看销售 11-new-1', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '查看销售 11-new-1', exact: true }).click()
@@ -151,7 +169,7 @@ test('标签只显示商品数量，普通商品显示配方耗用，页面按�
   await expect(page.getByRole('button', { name: '查看销售 11-saved-0' })).toHaveText('查看')
   await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
   await expect(page.getByRole('heading', { name: '销售与原材料耗用' })).toHaveCount(0)
-  await expect(page.locator('.sales-summary-dialog p.description')).toHaveText('2026-10-01 至 2026-10-19')
+  await expect(page.locator('.sales-summary-dialog .description')).toContainText('2026-10-01 至 2026-10-19')
   await page.getByRole('tab', { name: '已下架', exact: true }).click()
   await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('已下架商品')
   await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('4')
@@ -161,12 +179,12 @@ test('标签只显示商品数量，普通商品显示配方耗用，页面按�
   await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('无配方商品')
   await expect(page.getByRole('table', { name: '未参与耗用的销售' }).getByRole('columnheader')).toHaveText(['菜品编码', '菜品名称', '销量'])
   const dates = await page.locator('.summary-header .description').boundingBox()
-  const download = await page.getByRole('button', { name: '下载', exact: true }).boundingBox()
+  const download = await page.getByRole('button', { name: '导出 Excel', exact: true }).boundingBox()
   expect(Math.abs(dates!.y + dates!.height / 2 - download!.y - download!.height / 2)).toBeLessThan(2)
   expect(dates!.x + dates!.width).toBeLessThan(download!.x)
 })
 
-test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且不受搜索页签影响', async ({ page }, testInfo) => {
+test('独立按钮导出全部Excel和中文PDF，保留分类与精度且不受搜索页签影响', async ({ page }, testInfo) => {
   test.setTimeout(90000)
   const state = await setup(page, { initial: 1 })
   const report = state.reports.get('11-saved-0')!
@@ -178,11 +196,11 @@ test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且
   await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
   await page.getByRole('tab', { name: '礼品', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索销售与原材料' }).fill('不会匹配的搜索')
-  await page.getByRole('button', { name: '下载', exact: true }).click()
-  await expect(page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true })).toBeVisible()
-  await page.screenshot({ path: '../tmp/sales-download-menu.png', fullPage: true, animations: 'disabled' })
+  await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '导出 PDF', exact: true })).toBeVisible()
+  await page.screenshot({ path: '../tmp/sales-download-buttons.png', fullPage: true, animations: 'disabled' })
   const excelEvent = page.waitForEvent('download')
-  await page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true }).click()
+  await page.getByRole('button', { name: '导出 Excel', exact: true }).click()
   const excel = await excelEvent, excelPath = testInfo.outputPath('sales.xlsx')
   expect(excel.suggestedFilename()).toMatch(/^销售_2026-10-01_2026-10-19_.*\.xlsx$/)
   await excel.saveAs(excelPath)
@@ -201,16 +219,15 @@ test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且
   expect(raw.getCell('A1').text).toContain('2026-10-01 至 2026-10-19')
   expect(workbook.getWorksheet('礼品-销售')!.rowCount).toBe(4)
   expect(workbook.getWorksheet('无配方与待完善')!.getCell('D4').text).toBe('未填写原料配方')
-  await page.getByRole('button', { name: '下载', exact: true }).click()
   const pdfEvent = page.waitForEvent('download')
-  await page.getByRole('menuitem', { name: 'PDF（.pdf）', exact: true }).click()
+  await page.getByRole('button', { name: '导出 PDF', exact: true }).click()
   const pdf = await pdfEvent
   expect(pdf.suggestedFilename()).toMatch(/\.pdf$/)
   await pdf.saveAs('../tmp/sales-export-preview.pdf')
   const bytes = await readFile('../tmp/sales-export-preview.pdf')
   expect(bytes.subarray(0, 5).toString()).toBe('%PDF-')
   expect(bytes.length).toBeGreaterThan(10000)
-  await expect(page.getByRole('button', { name: '下载', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toBeEnabled()
   expect(state.calls).toHaveLength(0); expect(state.reads).toHaveLength(1)
 })
 
@@ -218,19 +235,16 @@ test('空销售仍能导出Excel，PDF失败后允许重试下载', async ({ pag
   test.setTimeout(60000)
   await setup(page, { initial: 1, empty: true }); await page.goto('/sales?accountId=11')
   await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
-  await page.getByRole('button', { name: '下载', exact: true }).click()
   const fileEvent = page.waitForEvent('download')
-  await page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true }).click()
+  await page.getByRole('button', { name: '导出 Excel', exact: true }).click()
   expect((await fileEvent).suggestedFilename()).toMatch(/\.xlsx$/)
   await page.route('**/fonts/NotoSansCJKsc-Regular.otf', route => route.abort())
-  await page.getByRole('button', { name: '下载', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'PDF（.pdf）', exact: true }).click()
+  await page.getByRole('button', { name: '导出 PDF', exact: true }).click()
   await expect(page.getByText('下载失败，请重试。')).toBeVisible()
-  await expect(page.getByRole('button', { name: '下载', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toBeEnabled()
   await page.unroute('**/fonts/NotoSansCJKsc-Regular.otf')
-  await page.getByRole('button', { name: '下载', exact: true }).click()
   const pdfEvent = page.waitForEvent('download')
-  await page.getByRole('menuitem', { name: 'PDF（.pdf）', exact: true }).click()
+  await page.getByRole('button', { name: '导出 PDF', exact: true }).click()
   expect((await pdfEvent).suggestedFilename()).toMatch(/\.pdf$/)
   await expect(page.getByText('下载失败，请重试。')).toHaveCount(0)
 })
@@ -251,8 +265,8 @@ test('缺配方商品仍显示标签和分类销售，下载入口位于弹窗�
   await page.goto('/sales?accountId=11')
   for (const id of ['11-saved-0', '11-saved-1']) {
     await page.getByRole('button', { name: `查看销售 ${id}`, exact: true }).click()
-    const download = page.getByRole('button', { name: '下载', exact: true })
-    await expect(page.locator('.el-dialog__header').getByRole('button', { name: '下载', exact: true })).toBeVisible()
+    const download = page.getByRole('button', { name: '导出 Excel', exact: true })
+    await expect(page.locator('.el-dialog__header').getByRole('button', { name: '导出 Excel', exact: true })).toBeVisible()
     expect((await download.boundingBox())!.x).toBeGreaterThan((await page.getByRole('dialog').boundingBox())!.x + 100)
     await page.getByRole('tab', { name: '礼品', exact: true }).click()
     await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('礼品测试')
@@ -264,4 +278,78 @@ test('缺配方商品仍显示标签和分类销售，下载入口位于弹窗�
     await expect(page.getByRole('table', { name: '未参与耗用的销售' })).not.toContainText('料包测试')
     await close(page)
   }
+})
+
+
+test('删除需确认，取消保留记录，删除末页最后一条后返回上一页', async ({ page }) => {
+  const state = await setup(page, { initial: 11 })
+  await page.goto('/sales?accountId=11')
+  await page.getByRole('button', { name: '下一页' }).click()
+  const button = page.getByRole('button', { name: '删除销售 11-saved-10', exact: true })
+  await button.click()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(button).toBeEnabled()
+  expect(state.records.get('11')).toHaveLength(11)
+  await button.click()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(button).toHaveCount(0)
+  await expect(page.getByRole('table', { name: '我的销售', exact: true }).getByRole('row')).toHaveCount(11)
+  expect(state.records.get('11')).toHaveLength(10)
+  expect(state.records.get('22')).toHaveLength(11)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '查看销售 11-saved-10', exact: true })).toHaveCount(0)
+})
+
+test('删除失败保留销售记录并显示错误', async ({ page }) => {
+  const state = await setup(page, { initial: 1 })
+  await page.route('**/api/manyibao-accounts/11/sales/11-saved-0', route => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 500, json: { message: '删除失败，请重试' } }) : route.fallback())
+  await page.goto('/sales?accountId=11')
+  await page.getByRole('button', { name: '删除销售 11-saved-0', exact: true }).click()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByText('删除失败，请重试', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '删除销售 11-saved-0', exact: true })).toBeEnabled()
+  expect(state.records.get('11')).toHaveLength(1)
+})
+
+
+test('销售自动命名，参照盘点行内重命名并持久显示，取消和空名称不保存', async ({ page }) => {
+  const state = await setup(page, { initial: 1 })
+  await page.goto('/sales?accountId=11')
+  await page.getByRole('button', { name: '重命名销售 门店11 销售记录 0', exact: true }).click()
+  await page.getByRole('textbox', { name: '销售名称', exact: true }).fill('   ')
+  await page.getByRole('button', { name: '保存名称', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('请输入 1–120')
+  await page.getByRole('textbox', { name: '销售名称', exact: true }).fill('取消的名称')
+  await page.getByRole('button', { name: '取消重命名', exact: true }).click()
+  expect(state.records.get('11')![0]!.version).toBe(0)
+  await page.getByRole('button', { name: '重命名销售 门店11 销售记录 0', exact: true }).click()
+  await page.getByRole('textbox', { name: '销售名称', exact: true }).fill('十月门店销售')
+  await page.getByRole('textbox', { name: '销售名称', exact: true }).press('Enter')
+  await expect(page.getByRole('button', { name: '重命名销售 十月门店销售', exact: true })).toBeVisible()
+  expect(state.records.get('11')![0]!.version).toBe(1)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '重命名销售 十月门店销售', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '查看销售 11-saved-0', exact: true }).click()
+  await expect(page.locator('.summary-header')).toContainText('十月门店销售')
+  await page.getByRole('dialog').getByRole('button', { name: '重命名销售 十月门店销售', exact: true }).click()
+  await page.getByRole('textbox', { name: '销售名称', exact: true }).fill('销售详情新名称')
+  await page.getByRole('button', { name: '保存名称', exact: true }).click()
+  await expect(page.locator('.summary-header')).toContainText('销售详情新名称')
+  await close(page)
+  await expect(page.getByRole('button', { name: '重命名销售 销售详情新名称', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '获取销售', exact: true }).click()
+  await expect(page.locator('.summary-header')).toContainText('门店11')
+})
+
+
+test('销售重命名冲突保留输入并显示错误', async ({ page }) => {
+  await setup(page, { initial: 1 })
+  await page.route('**/api/manyibao-accounts/11/sales/11-saved-0/name', route => route.fulfill({ status: 409, json: { message: '销售名称已更新，请刷新' } }))
+  await page.goto('/sales?accountId=11')
+  await page.getByRole('button', { name: '重命名销售 门店11 销售记录 0', exact: true }).click()
+  await page.getByRole('textbox', { name: '销售名称', exact: true }).fill('我的新名称')
+  await page.getByRole('button', { name: '保存名称', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('销售名称已更新，请刷新')
+  await expect(page.getByRole('textbox', { name: '销售名称', exact: true })).toHaveValue('我的新名称')
 })

@@ -32,9 +32,14 @@ public class SalesRecordService {
         if(report==null || report.rawResponseJson()==null) throw SalesReportProtocol.invalid();
         var parsed=SalesReportProtocol.parse(json.readTree(report.rawResponseJson()),report.startDate(),report.endDate());
         supplementProducts(parsed.rows());
-        var record=new SalesModels.Record(UUID.randomUUID().toString(),report.startDate(),report.endDate(),report.fetchedAt(),parsed.rows().size());
-        jdbc.update("INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,raw_response_json) VALUES(?,?,?,?,?,?,?,?)",
-            record.id(),account.ownerId(),account.id(),record.startDate(),record.endDate(),record.fetchedAt(),record.lineCount(),report.rawResponseJson());
+        String id=UUID.randomUUID().toString();
+        String store=account.remark()==null || account.remark().isBlank()?account.username():account.remark().strip();
+        store=store.replaceAll("[\\p{Cntrl}]", " ");
+        if(store.length()>60) store=store.substring(0,60);
+        String name=store+" "+report.startDate()+" 至 "+report.endDate()+" 销售 · "+id.substring(0,8);
+        var record=new SalesModels.Record(id,report.startDate(),report.endDate(),report.fetchedAt(),parsed.rows().size(),name,0);
+        jdbc.update("INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,raw_response_json,name) VALUES(?,?,?,?,?,?,?,?,?)",
+            record.id(),account.ownerId(),account.id(),record.startDate(),record.endDate(),record.fetchedAt(),record.lineCount(),report.rawResponseJson(),record.name());
         return detail(record,parsed.rows(),report.rawResponseJson());
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -42,22 +47,42 @@ public class SalesRecordService {
         requireAccount(owner,account);
         if(page<1 || page>1000000) throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_PAGE","销售记录页码无效");
         long total=jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE owner_id=? AND account_id=?",Long.class,owner,account);
-        var rows=jdbc.query("SELECT id,start_date,end_date,fetched_at,line_count FROM sales_records WHERE owner_id=? AND account_id=? ORDER BY fetched_at DESC,id DESC LIMIT 10 OFFSET ?",
-            (rs,n)->new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count")),owner,account,(long)(page-1)*10);
+        var rows=jdbc.query("SELECT id,name,version,start_date,end_date,fetched_at,line_count FROM sales_records WHERE owner_id=? AND account_id=? ORDER BY fetched_at DESC,id DESC LIMIT 10 OFFSET ?",
+            (rs,n)->new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count"),rs.getString("name"),rs.getLong("version")),owner,account,(long)(page-1)*10);
         return new PageView<>(rows,total,page,10);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public SalesModels.Detail get(long owner,long account,String id) {
         requireAccount(owner,account);
-        var rows=jdbc.query("SELECT id,start_date,end_date,fetched_at,line_count,raw_response_json FROM sales_records WHERE owner_id=? AND account_id=? AND id=?",
+        var rows=jdbc.query("SELECT id,name,version,start_date,end_date,fetched_at,line_count,raw_response_json FROM sales_records WHERE owner_id=? AND account_id=? AND id=?",
             (rs,n)-> {
-                var record=new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count"));
+                var record=new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count"),rs.getString("name"),rs.getLong("version"));
                 String raw=rs.getString("raw_response_json");
                 return new AbstractMap.SimpleImmutableEntry<>(record,raw);
             },owner,account,id);
         if(rows.isEmpty()) throw missing();
         var saved=rows.getFirst();
         return detail(saved.getKey(),SalesReportProtocol.parse(json.readTree(saved.getValue()),saved.getKey().startDate(),saved.getKey().endDate()).rows(),saved.getValue());
+    }
+    @Transactional
+    public SalesModels.Record rename(long owner,long account,String id,com.wallace.whocool.dto.RenameSalesRecordRequest request) {
+        requireAccount(owner,account);
+        String name=request.name().strip();
+        if(name.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SALES_NAME","请输入销售名称");
+        var rows=jdbc.query("UPDATE sales_records SET name=?,version=version+1 WHERE owner_id=? AND account_id=? AND id=? AND version=? RETURNING id,name,version,start_date,end_date,fetched_at,line_count",
+            (rs,n)->new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count"),rs.getString("name"),rs.getLong("version")),
+            name,owner,account,id,request.version());
+        if(rows.isEmpty()) {
+            if(jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE owner_id=? AND account_id=? AND id=?",Long.class,owner,account,id)==0) throw missing();
+            throw new ApiException(HttpStatus.CONFLICT,"SALES_RECORD_CONFLICT","销售名称已在其他页面更新，请刷新后再重命名");
+        }
+        return rows.getFirst();
+    }
+    @Transactional
+    public void delete(long owner,long account,String id) {
+        requireAccount(owner,account);
+        if(jdbc.update("DELETE FROM sales_records WHERE owner_id=? AND account_id=? AND id=?",owner,account,id)==0)
+            throw missing();
     }
     private void supplementProducts(List<SalesModels.Row> rows) {
         // 同一编码只补一次；按编码排序写入，已有名称、标签和配方均不覆盖。

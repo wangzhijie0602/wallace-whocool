@@ -17,7 +17,7 @@ public final class SalesModels {
             this(startDate,endDate,fetchedAt,rows,null);
         }
     }
-    public record Record(String id,LocalDate startDate,LocalDate endDate,OffsetDateTime fetchedAt,int lineCount) { }
+    public record Record(String id,LocalDate startDate,LocalDate endDate,OffsetDateTime fetchedAt,int lineCount,String name,long version) { }
     public record Material(String code,String name,String unit,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity) { }
     public record Consumption(String productCode,String productName,

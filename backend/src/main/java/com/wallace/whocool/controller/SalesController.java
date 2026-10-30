@@ -27,6 +27,18 @@ public class SalesController {
     public ResponseEntity<SalesModels.Detail> get(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,@PathVariable String id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.get(user.id(),accountId,id));
     }
+    @PatchMapping("/{id}/name")
+    public ResponseEntity<SalesModels.Record> rename(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId,@PathVariable String id,
+            @Valid @RequestBody com.wallace.whocool.dto.RenameSalesRecordRequest body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.rename(user.id(),accountId,id,body));
+    }
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId,@PathVariable String id) {
+        records.delete(user.id(),accountId,id);
+        return ResponseEntity.noContent().build();
+    }
     public record Query(@NotNull LocalDate startDate, @NotNull LocalDate endDate) { }
     @PostMapping("/query")
     public ResponseEntity<SalesModels.Detail> query(@AuthenticationPrincipal SessionPrincipal user,

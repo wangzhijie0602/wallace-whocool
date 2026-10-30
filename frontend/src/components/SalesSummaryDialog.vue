@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElAlert, ElButton, ElDialog, ElDropdown, ElDropdownMenu, ElDropdownItem } from 'element-plus'
-import type { SalesReport } from '../api/sales'
+import { ElAlert, ElButton, ElDialog } from 'element-plus'
+import SalesRecordName from './SalesRecordName.vue'
+import type { SalesRecord, SalesReport } from '../api/sales'
 import { exportSalesExcel, exportSalesPdf } from '../utils/sales-export'
-const props = defineProps<{ open: boolean; report: SalesReport | null; loading: boolean; error: string }>()
-const emit = defineEmits<{ close: []; retry: [] }>()
+const props = defineProps<{ open: boolean; accountId?: number; report: SalesReport | null; loading: boolean; error: string }>()
+const emit = defineEmits<{ close: []; retry: []; renamed: [record: SalesRecord] }>()
 const tab = ref('materials'), search = ref('')
 const categories = computed(() => props.report?.usage.categories || [])
 const tabs = computed(() => [{ id: 'materials', name: '原材料耗用' }, { id: 'details', name: '耗用明细' },
@@ -19,27 +20,27 @@ const details = computed(() => props.report?.usage.details?.filter(row => matche
 const rows = computed(() => (selectedCategory.value?.rows || props.report?.rows)?.filter(row => matches([row.code, row.name])) || [])
 const issues = computed(() => props.report?.usage.issues.filter(row => matches([row.code, row.name, row.reason])) || [])
 watch(() => props.open, value => { if (value) { tab.value = 'materials'; search.value = '' } })
-const exporting = ref(false), exportError = ref('')
+const exporting = ref<'excel' | 'pdf' | null>(null), exportError = ref('')
 watch(() => props.open, value => { if (value) exportError.value = '' })
 async function exportFile(format: 'excel' | 'pdf') {
   if (!props.report || exporting.value) return
   // 始终导出本次完整报表，搜索、页签及随后打开的其他记录不改变导出内容。
   const snapshot = JSON.parse(JSON.stringify(props.report)) as SalesReport
-  exporting.value = true; exportError.value = ''
+  exporting.value = format; exportError.value = ''
   try { await (format === 'excel' ? exportSalesExcel(snapshot) : exportSalesPdf(snapshot)) }
   catch { exportError.value = '下载失败，请重试。' }
-  finally { exporting.value = false }
+  finally { exporting.value = null }
 }
 </script>
 <template>
-  <ElDialog class="sales-summary-dialog" :model-value="open" title="销售与原材料耗用" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
+  <ElDialog class="sales-summary-dialog" :model-value="open" title="销售与原材料耗用" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" :show-close="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
     <template #header>
       <div class="summary-header">
-        <p v-if="report && !loading" class="description">{{ report.record.startDate }} 至 {{ report.record.endDate }}</p>
-        <ElDropdown v-if="report && !loading" trigger="click" :disabled="exporting" @command="exportFile">
-      <ElButton :loading="exporting" :disabled="exporting" aria-label="下载">下载 <span aria-hidden="true">▾</span></ElButton>
-      <template #dropdown><ElDropdownMenu><ElDropdownItem command="excel">Excel（.xlsx）</ElDropdownItem><ElDropdownItem command="pdf">PDF（.pdf）</ElDropdownItem></ElDropdownMenu></template>
-    </ElDropdown></div>
+        <div v-if="report && !loading" class="description sales-summary-name"><SalesRecordName v-if="accountId" :key="`${accountId}-${report.record.id}`" :record="report.record" :account-id="accountId" @renamed="value => emit('renamed', value)" /><span v-else>{{ report.record.name }}</span><br />{{ report.record.startDate }} 至 {{ report.record.endDate }}</div>
+        <div v-if="report && !loading" class="summary-downloads">
+          <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportFile('excel')">导出 Excel</ElButton>
+          <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportFile('pdf')">导出 PDF</ElButton>
+        </div></div>
     </template>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <ElAlert v-if="exportError" :title="exportError" type="error" :closable="false" show-icon />
@@ -74,9 +75,11 @@ async function exportFile(format: 'excel' | 'pdf') {
   </ElDialog>
 </template>
 <style scoped>
-.summary-header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-right:28px; }
+.sales-summary-name { min-width: 0; overflow-wrap: anywhere; }
+.summary-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .summary-header .description { margin:0; font-size:14px; }
-.summary-header :deep(.el-dropdown) { margin-left:auto; flex-shrink:0; }
+.summary-downloads { display:flex; gap:8px; margin-left:auto; flex-shrink:0; }
+.summary-downloads :deep(.el-button + .el-button) { margin-left:0; }
 .summary-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin:18px 0 14px; }
 .summary-toolbar [role='tablist'] { display:flex; flex-wrap:wrap; }
 .summary-toolbar button { border:0; background:transparent; color:#6b7f72; padding:10px 12px; font:inherit; cursor:pointer; border-bottom:2px solid transparent; }
@@ -90,5 +93,5 @@ async function exportFile(format: 'excel' | 'pdf') {
 .summary-table .numeric { text-align:right; font-variant-numeric:tabular-nums; }
 .summary-empty { padding:36px; text-align:center; color:#718177; }
 
-@media(max-width:760px) { .summary-toolbar input { width:100%; } }
+@media(max-width:760px) { .summary-header { flex-wrap:wrap; } .summary-downloads { flex-wrap:wrap; } .summary-toolbar input { width:100%; } }
 </style>

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElDatePicker, ElPagination } from 'element-plus'
+import { ElAlert, ElButton, ElDatePicker, ElPagination, ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
+import SalesRecordName from '../components/SalesRecordName.vue'
 import SalesSummaryDialog from '../components/SalesSummaryDialog.vue'
 import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
 import { salesApi, type SalesReport, type SalesRecord } from '../api/sales'
@@ -14,6 +15,8 @@ const accounts = ref<ManyibaoAccount[]>([]), accountId = ref<number>()
 const accountLoading = ref(true), loading = ref(false), accountManagerOpen = ref(false)
 const error = ref(''), report = ref<SalesReport | null>(null)
 const records = ref<SalesRecord[]>([]), recordTotal = ref(0), recordPage = ref(1), recordsLoading = ref(false), recordsError = ref('')
+const deletingId = ref('')
+let deleteGeneration = 0
 const dialogOpen = ref(false), detailLoading = ref(false), detailError = ref('')
 let listController: AbortController | undefined, listGeneration = 0
 let detailController: AbortController | undefined, detailGeneration = 0, detailId = ''
@@ -27,9 +30,39 @@ async function loadRecords(page = recordPage.value) {
   listController = new AbortController(); recordsLoading.value = true; recordsError.value = ''
   try {
     const { data } = await salesApi.list(id, page, listController.signal)
+    if (alive && token === listGeneration && page > 1 && !data.items.length) {
+      await loadRecords(Math.max(1, Math.ceil(data.total / 10))); return
+    }
     if (alive && token === listGeneration) { records.value = data.items; recordTotal.value = data.total; recordPage.value = page }
   } catch (cause) { if (alive && token === listGeneration) recordsError.value = errorMessage(cause) }
   finally { if (alive && token === listGeneration) recordsLoading.value = false }
+}
+function renamed(value: SalesRecord) {
+  records.value = records.value.map(item => item.id === value.id ? value : item)
+  if (report.value?.record.id === value.id) report.value = { ...report.value, record: value }
+}
+async function deleteRecord(item: SalesRecord) {
+  const account = accountId.value, token = deleteGeneration
+  if (!account || deletingId.value) return
+  deletingId.value = item.id
+  try {
+    await ElMessageBox.confirm(`确定删除销售记录“${item.name}”吗？删除后无法恢复。`, '删除销售记录', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+    if (!alive || token !== deleteGeneration) return
+    recordsError.value = ''
+    await salesApi.remove(account, item.id)
+    if (!alive || token !== deleteGeneration) return
+    if (detailId === item.id) closeDialog()
+    records.value = records.value.filter(record => record.id !== item.id)
+    recordTotal.value = Math.max(0, recordTotal.value - 1)
+    ElMessage.success('销售记录已删除')
+    await loadRecords()
+  } catch (cause) {
+    if (alive && token === deleteGeneration && cause !== 'cancel' && cause !== 'close') recordsError.value = errorMessage(cause)
+  } finally {
+    if (alive && token === deleteGeneration) deletingId.value = ''
+  }
 }
 async function openRecord(id: string) {
   const account = accountId.value
@@ -50,6 +83,7 @@ function clearResult() {
 }
 watch(range, clearResult, { deep: true, flush: 'sync' })
 watch(accountId, () => {
+  deleteGeneration++; deletingId.value = ''
   clearResult(); records.value = []; recordTotal.value = 0; recordPage.value = 1
   void loadRecords(1)
 }, { flush: 'sync' })
@@ -99,7 +133,7 @@ function fetchedTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value))
 }
 onMounted(loadAccounts)
-onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listController?.abort() })
+onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGeneration++; listController?.abort() })
 </script>
 
 <template>
@@ -132,15 +166,15 @@ onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listCont
       <ElAlert v-if="recordsError" :title="recordsError" type="error" :closable="false" show-icon />
       <div v-if="records.length" class="table-wrap" :aria-busy="recordsLoading">
         <table class="data-table" aria-label="我的销售">
-          <thead><tr><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="item in records" :key="item.id"><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton></td></tr></tbody>
+          <thead><tr><th>销售名称</th><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="item in records" :key="item.id"><td class="sales-record-name"><SalesRecordName :key="`${accountId}-${item.id}`" :record="item" :account-id="accountId!" :disabled="!!deletingId" @renamed="renamed" /></td><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton><ElButton text type="danger" :aria-label="`删除销售 ${item.id}`" :loading="deletingId === item.id" :disabled="!!deletingId || recordsLoading" @click="deleteRecord(item)">删除</ElButton></td></tr></tbody>
         </table>
       </div>
       <p v-else-if="accountId && !recordsLoading && !recordsError" class="sales-empty">暂无销售记录，选择日期后点击“获取销售”。</p>
       <p v-if="recordsLoading && !records.length" role="status">正在读取销售记录…</p>
       <ElPagination v-if="recordTotal > 10" layout="prev, pager, next" :total="recordTotal" :page-size="10" :current-page="recordPage" :disabled="recordsLoading" @current-change="page => loadRecords(page)" />
     </section>
-    <SalesSummaryDialog :open="dialogOpen" :report="report" :loading="detailLoading" :error="detailError" @close="closeDialog" @retry="openRecord(detailId)" />
+    <SalesSummaryDialog :account-id="accountId" @renamed="renamed" :open="dialogOpen" :report="report" :loading="detailLoading" :error="detailError" @close="closeDialog" @retry="openRecord(detailId)" />
   </AppShell>
 </template>
 
@@ -155,7 +189,8 @@ onBeforeUnmount(() => { alive = false; clearResult(); listGeneration++; listCont
 .data-table tr:last-child td { border-bottom: 0; }
 .data-table :is(th, td):first-child { width: 24%; }
 .data-table :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.data-table td:nth-child(2) { overflow-wrap: anywhere; }
+.data-table td.sales-record-name { min-width: 300px; max-width: 480px; white-space: normal; overflow-wrap: anywhere; }
+.data-table td:nth-child(3) { overflow-wrap: anywhere; }
 .data-table tbody tr:hover { background: #f5f8f5; }
 .sales-record-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .sales-record-header h2 { margin:0; font-size:20px; }

@@ -1,5 +1,5 @@
 export interface SalesRow { code: string; name: string; quantity: string }
-export interface SalesRecord { id: string; startDate: string; endDate: string; fetchedAt: string; lineCount: number }
+export interface SalesRecord { id: string; startDate: string; endDate: string; fetchedAt: string; lineCount: number; name: string; version: number }
 export interface SalesReport {
   record: SalesRecord
   rows: SalesRow[]
