@@ -116,21 +116,34 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
-    void registrationNormalizesEmailHashesPasswordAndNeverGrantsAdmin() throws Exception {
-        try (Browser browser = new Browser()) {
-            Response created = browser.request("POST", "/auth/register", Map.of(
-                    "email", " New.User@Example.com ", "password", PASSWORD, "displayName", "新用户", "roles", List.of("ADMIN")), true);
-            assertThat(created.status()).isEqualTo(201);
-            assertThat(created.body().path("email").asString()).isEqualTo("new.user@example.com");
-            assertThat(created.body().path("roles").toString()).isEqualTo("[\"USER\"]");
-            assertThat(created.raw()).doesNotContain("password", "passwordHash");
-            var saved = users.findByUsername("new.user@example.com");
-            assertThat(saved.passwordHash()).isNotEqualTo(PASSWORD);
-            assertThat(passwords.matches(PASSWORD, saved.passwordHash())).isTrue();
-            assertThat(browser.request("GET", "/auth/me", null, false).status()).isEqualTo(401);
-            assertThat(browser.request("POST", "/auth/register", Map.of(
-                    "email", "NEW.USER@example.com", "password", PASSWORD, "displayName", "重复用户"), true).status()).isEqualTo(409);
+    void registrationIsDeniedForEveryIdentityEvenWithValidCsrfAndNeverWritesAccounts() throws Exception {
+        createAccount("registration-member@example.com", userRoleId);
+        createAccount("registration-manager@example.com", adminRoleId);
+        long accountCount = jdbc.queryForObject("SELECT count(*) FROM app_users", Long.class);
+        long roleCount = jdbc.queryForObject("SELECT count(*) FROM app_user_roles", Long.class);
+        var payload = Map.of("email", "new.user@example.com", "password", PASSWORD,
+                "displayName", "新用户", "roles", List.of("ADMIN"), "roleIds", List.of(userRoleId));
+        var paths = List.of("/auth/register", "/auth/register/", "/auth/register/anything");
+        try (Browser anonymous = new Browser()) {
+            for (String path : paths) {
+                assertThat(anonymous.request("POST", path, payload, true).status()).isEqualTo(401);
+            }
+            assertThat(anonymous.request("POST", "/admin/users", payload, true).status()).isEqualTo(401);
         }
+        for (String account : List.of("registration-member@example.com", "registration-manager@example.com", "admin")) {
+            try (Browser browser = new Browser()) {
+                assertThat(browser.login(account).status()).isEqualTo(200);
+                for (String path : paths) {
+                    assertThat(browser.request("POST", path, payload, true).status()).isEqualTo(403);
+                }
+                if (account.equals("registration-member@example.com")) {
+                    assertThat(browser.request("POST", "/admin/users", payload, true).status()).isEqualTo(403);
+                }
+            }
+        }
+        assertThat(users.findByUsername("new.user@example.com")).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM app_users", Long.class)).isEqualTo(accountCount);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM app_user_roles", Long.class)).isEqualTo(roleCount);
     }
 
     @Test
@@ -253,7 +266,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(admin.request("PUT", "/admin/users/" + memberId + "/permissions", Map.of("permissionIds", List.of(999999)), true).status()).isEqualTo(400);
             assertThat(admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of(999999)), true).status()).isEqualTo(400);
             assertThat(access.findUserRoles(memberId)).extracting(role -> role.code()).containsExactly("USER");
-            assertThat(admin.request("POST", "/auth/register", Map.of("email", "short@example.com", "password", "short", "displayName", "测试用户"), true).status()).isEqualTo(400);
+            assertThat(admin.request("POST", "/auth/register", Map.of("email", "short@example.com", "password", "short", "displayName", "测试用户"), true).status()).isEqualTo(403);
             assertThat(users.findByUsername("short@example.com")).isNull();
         }
     }
@@ -1610,6 +1623,80 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    @Test
+    void workHoursUploadCalculatesAndPersistsPrivateRecordsWithVersionedRenameAndDelete() throws Exception {
+        long ownerId = createAccount("hours-owner@example.com", userRoleId);
+        createAccount("hours-other@example.com", userRoleId);
+        byte[] workbook = WorkHoursFixtures.simple();
+        try (Browser owner = new Browser(); Browser other = new Browser(); Browser admin = new Browser(); Browser guest = new Browser()) {
+            owner.login("hours-owner@example.com"); other.login("hours-other@example.com"); admin.login("admin");
+            assertThat(guest.request("GET", "/work-hours", null, false).status()).isEqualTo(401);
+            assertThat(owner.uploadHours(workbook, "考勤.xlsx", "", false).status()).isEqualTo(403);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records", Integer.class)).isZero();
+            var created = owner.uploadHours(workbook, "考勤.xlsx", "2026-08-24,2026-08-25,2026-08-24", true);
+            assertThat(created.status()).isEqualTo(201);
+            var record = created.body().path("record");
+            String id = record.path("id").asString();
+            assertThat(record.path("totalHours").asDouble()).isEqualTo(4.5);
+            assertThat(record.path("nightHours").asDouble()).isEqualTo(2.5);
+            assertThat(record.path("tripleHours").asDouble()).isEqualTo(2.5);
+            assertThat(record.path("subsidyDays").asInt()).isEqualTo(1);
+            assertThat(created.body().path("calculation").path("tripleDates").size()).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT source_file FROM work_hours_records WHERE id=?", byte[].class, id)).isEqualTo(workbook);
+            var reopened = owner.request("GET", "/work-hours/" + id, null, false);
+            assertThat(reopened.body().path("calculation")).isEqualTo(created.body().path("calculation"));
+            assertThat(reopened.body().path("record").path("name").asString()).isEqualTo(record.path("name").asString());
+            for (var stranger : List.of(other, admin)) {
+                assertThat(stranger.request("GET", "/work-hours/" + id, null, false).status()).isEqualTo(404);
+                assertThat(stranger.request("GET", "/work-hours", null, false).body().path("total").asInt()).isZero();
+                assertThat(stranger.request("PATCH", "/work-hours/" + id + "/name", Map.of("name", "别人的工时", "version", 0), true).status()).isEqualTo(404);
+                assertThat(stranger.request("DELETE", "/work-hours/" + id + "?version=0", null, true).status()).isEqualTo(404);
+            }
+            var renamed = owner.request("PATCH", "/work-hours/" + id + "/name", Map.of("name", " 八月门店工时 ", "version", 0), true);
+            assertThat(renamed.status()).isEqualTo(200);
+            assertThat(renamed.body().path("name").asString()).isEqualTo("八月门店工时");
+            assertThat(renamed.body().path("version").asLong()).isEqualTo(1);
+            assertThat(owner.request("PATCH", "/work-hours/" + id + "/name", Map.of("name", "过期名称", "version", 0), true).status()).isEqualTo(409);
+            assertThat(owner.request("DELETE", "/work-hours/" + id + "?version=0", null, true).status()).isEqualTo(409);
+            assertThat(owner.request("PATCH", "/work-hours/" + id + "/name", Map.of("name", " ", "version", 1), true).status()).isEqualTo(400);
+            assertThat(owner.request("GET", "/work-hours?page=0", null, false).status()).isEqualTo(400);
+            assertThat(owner.request("GET", "/work-hours", null, false).raw()).doesNotContain("calculation", "punches", "\"sourceFile\":");
+            assertThat(owner.request("DELETE", "/work-hours/" + id + "?version=1", null, true).status()).isEqualTo(204);
+            assertThat(owner.request("GET", "/work-hours/" + id, null, false).status()).isEqualTo(404);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records WHERE owner_id=?", Integer.class, ownerId)).isZero();
+        }
+    }
+
+    @Test
+    void invalidWorkHoursUploadsNeverPersistPartialResultsAndRecordsPaginateIndependently() throws Exception {
+        long ownerId = createAccount("hours-validation@example.com", userRoleId);
+        try (Browser owner = new Browser()) {
+            owner.login("hours-validation@example.com");
+            byte[] workbook = WorkHoursFixtures.simple();
+            assertThat(owner.uploadHours(workbook, "旧格式.xls", "", true).status()).isEqualTo(400);
+            assertThat(owner.uploadHours(workbook, "考勤.xlsx", "2026-02-30", true).status()).isEqualTo(400);
+            assertThat(owner.uploadHours(workbook, "考勤.xlsx", ",,,", true).status()).isEqualTo(400);
+            assertThat(owner.uploadHours(workbook, "考勤.xlsx", "0000-08-24", true).status()).isEqualTo(400);
+            assertThat(owner.uploadHours(new byte[] {1, 2, 3}, "损坏.xlsx", "", true).status()).isEqualTo(400);
+            byte[] invalid = WorkHoursFixtures.workbook(WorkHoursFixtures.HEADER
+                    + WorkHoursFixtures.row(4, "正常", "01", "2026-08-01", "2026-08-01 08:00")
+                    + WorkHoursFixtures.row(5, "错误", "02", "2026-08-01", "bad-time"), false, "原始记录", null);
+            var error = owner.uploadHours(invalid, "错误.xlsx", "", true);
+            assertThat(error.status()).isEqualTo(400);
+            assertThat(error.body().path("message").asString()).contains("第 5 行");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records", Integer.class)).isZero();
+            for (int n = 0; n < 11; n++) assertThat(owner.uploadHours(workbook, "考勤.xlsx", "", true).status()).isEqualTo(201);
+            var first = owner.request("GET", "/work-hours", null, false).body();
+            var second = owner.request("GET", "/work-hours?page=2", null, false).body();
+            assertThat(first.path("items").size()).isEqualTo(10);
+            assertThat(first.path("total").asInt()).isEqualTo(11);
+            assertThat(second.path("items").size()).isEqualTo(1);
+            assertThat(first.path("items").get(0).path("id")).isNotEqualTo(second.path("items").get(0).path("id"));
+            jdbc.update("DELETE FROM app_users WHERE id=?", ownerId);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records", Integer.class)).isZero();
+        }
+    }
+
     private record Response(int status, JsonNode body, String raw) { }
 
     private class Browser implements AutoCloseable {
@@ -1624,6 +1711,23 @@ class WallaceWhocoolApplicationTests {
         String sessionCookie() {
             return cookies.getCookieStore().getCookies().stream().filter(c -> c.getName().equals("WALLACE_SESSION"))
                     .findFirst().orElseThrow().getValue();
+        }
+
+        Response uploadHours(byte[] file, String filename, String tripleDates, boolean csrf) throws Exception {
+            String boundary = "work-hours-test-" + UUID.randomUUID();
+            var body = new java.io.ByteArrayOutputStream();
+            body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"tripleDates\"\r\n\r\n" + tripleDates
+                    + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename
+                    + "\"\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            body.write(file); body.write(("\r\n--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/work-hours"))
+                    .timeout(Duration.ofSeconds(30)).header("Content-Type", "multipart/form-data; boundary=" + boundary);
+            if (csrf) {
+                var token = request("GET", "/auth/csrf", null, false).body();
+                builder.header(token.path("headerName").asString(), token.path("token").asString());
+            }
+            var result = client.send(builder.POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());
+            return new Response(result.statusCode(), JSON.readTree(result.body().isBlank() ? "null" : result.body()), result.body());
         }
 
         Response request(String method, String path, Object body, boolean csrf) throws Exception {

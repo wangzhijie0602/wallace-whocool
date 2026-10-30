@@ -14,6 +14,7 @@ import AppShell from '../layouts/AppShell.vue'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import InventoryEditor from '../components/InventoryEditor.vue'
 import InventoryLedgerName from '../components/InventoryLedgerName.vue'
+import NewTabIcon from '../components/NewTabIcon.vue'
 import { inventoryChannel, notifyLedgerChanged } from '../utils/inventory-events'
 import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
 import {
@@ -404,7 +405,7 @@ onBeforeUnmount(() => {
               <td>
                 <div class="inventory-row-actions">
                   <RouterLink class="inventory-open-ledger" :to="ledgerLocation(item)" target="_blank" rel="noopener noreferrer"
-                    >打开台账</RouterLink
+                    >打开台账<NewTabIcon /></RouterLink
                   >
                   <ElButton text type="danger" :aria-label="'删除台账 ' + item.name" :loading="deletingId === item.id" :disabled="!!deletingId" @click="deleteLedger(item)">删除</ElButton>
                 </div>
@@ -485,7 +486,7 @@ onBeforeUnmount(() => {
                             title="在新标签页打开台账"
                           >
                             <span>{{ linked.name }}</span>
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6m0-6-10 10M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" /></svg>
+                            <NewTabIcon />
                           </RouterLink>
                         </li>
                       </ul>

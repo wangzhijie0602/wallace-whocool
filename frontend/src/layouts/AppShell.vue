@@ -4,7 +4,6 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/errors'
-defineProps<{ wide?: boolean }>()
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -27,7 +26,7 @@ async function logout() {
 </script>
 
 <template>
-  <div class="app-frame">
+  <div class="app-frame" :class="{ 'app-frame-full': route.meta.fullWidth === true }">
     <header class="app-header">
       <RouterLink class="brand" to="/">
         <span class="brand-mark">W</span>
@@ -42,6 +41,7 @@ async function logout() {
         <RouterLink to="/demand" active-class="active">要货</RouterLink>
         <RouterLink to="/sales" active-class="active">销售</RouterLink>
         <RouterLink to="/scrap" active-class="active">报废</RouterLink>
+        <RouterLink to="/work-hours" :class="{ active: route.path.startsWith('/work-hours') }" active-class="active">工时</RouterLink>
         <RouterLink
           v-if="auth.can('users:read')"
           to="/users"
@@ -73,7 +73,7 @@ async function logout() {
         <ElButton text :loading="leaving" @click="logout">退出登录</ElButton>
       </div>
     </header>
-    <main class="workspace" :class="{ 'workspace-wide': wide }">
+    <main class="workspace">
       <ElAlert
         v-if="error"
         :title="error"

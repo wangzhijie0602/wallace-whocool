@@ -180,10 +180,30 @@ test('退出后的迟到会话响应不能恢复旧登录状态', async ({ page 
     await expect.poll(() => delayedResponseCompleted).toBe(true)
     await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible()
     await expect(page.getByRole('navigation')).toHaveCount(0)
-    await page.getByRole('link', { name: '立即注册' }).click()
-    await expect(page).toHaveURL('/register')
+    await expect(page.getByRole('link', { name: '立即注册' })).toHaveCount(0)
     expect(queries).toBe(2)
   } finally {
     pending.resolve()
   }
+})
+
+test('公开注册关闭，旧注册地址回到登录且不发起注册请求', async ({ page }) => {
+  let registrationRequests = 0
+  await page.route('**/api/auth/me', route => route.fulfill({
+    status: 401,
+    json: { code: 'UNAUTHENTICATED', message: '请先登录' },
+  }))
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/auth/register') registrationRequests++
+  })
+  await page.goto('/login?registered=1')
+  await expect(page.getByRole('link', { name: '立即注册' })).toHaveCount(0)
+  await expect(page.getByText('注册成功，请使用新账号登录。')).toHaveCount(0)
+  await expect(page.getByText('账号由管理员创建，如需使用请联系管理员。')).toBeVisible()
+  await page.goto('/register')
+  await expect(page).toHaveURL('/login')
+  await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '创建账号', exact: true })).toHaveCount(0)
+  expect(registrationRequests).toBe(0)
+  await page.screenshot({ path: '../tmp/registration-disabled-login.png', fullPage: true, animations: 'disabled' })
 })

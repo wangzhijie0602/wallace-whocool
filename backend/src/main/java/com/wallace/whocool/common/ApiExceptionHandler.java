@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -33,10 +35,16 @@ public class ApiExceptionHandler {
     }
 
     @ExceptionHandler({BindException.class, HandlerMethodValidationException.class,
-            HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, MissingServletRequestParameterException.class})
+            HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, MissingServletRequestParameterException.class,
+            MissingServletRequestPartException.class})
     ResponseEntity<ApiError> invalidRequest() {
         // 请求体可能包含密码，因此错误响应不回显校验失败的字段值。
         return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "请求格式或字段不符合要求"));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiError> uploadTooLarge() {
+        return ResponseEntity.status(413).body(new ApiError("WORK_HOURS_FILE_TOO_LARGE", "Excel 文件不能超过 10 MB，请拆分后上传"));
     }
 
     @ExceptionHandler(Exception.class)

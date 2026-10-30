@@ -79,7 +79,9 @@ public class SecurityConfig {
             .securityContext(config -> config.securityContextRepository(contexts))
             .csrf(config -> config.csrfTokenRepository(csrf))
             .authorizeHttpRequests(config -> config
-                    .requestMatchers("/auth/csrf", "/auth/register", "/auth/login", "/actuator/health", "/error").permitAll()
+                    // 公开注册已关闭，旧地址及其子路径对所有身份、所有方法均禁止。
+                    .requestMatchers("/auth/register", "/auth/register/**").denyAll()
+                    .requestMatchers("/auth/csrf", "/auth/login", "/actuator/health", "/error").permitAll()
                     .anyRequest().authenticated())
             .exceptionHandling(config -> config
                     .authenticationEntryPoint((request, response, error) -> {

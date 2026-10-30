@@ -245,7 +245,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
 </script>
 
 <template>
-  <AppShell wide>
+  <AppShell>
     <template v-if="auth.catalogAdmin">
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
       <nav class="catalog-tabs" aria-label="资料分类">

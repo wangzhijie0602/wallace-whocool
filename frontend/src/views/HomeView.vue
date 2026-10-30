@@ -47,6 +47,12 @@ const roleLabel = (role: string) =>
         <p class="description">选择日期范围，实时获取菜品销量。</p>
         <span class="text-link">查看销售 →</span>
       </RouterLink>
+      <RouterLink class="surface action-card" to="/work-hours">
+        <span class="card-number">考勤工作区</span>
+        <h2>工时计算</h2>
+        <p class="description">上传考勤 Excel，计算工时、补贴并保存到我的工时。</p>
+        <span class="text-link">进入工时工作区 →</span>
+      </RouterLink>
       <RouterLink class="surface action-card" to="/manyibao-accounts">
         <span class="card-number">我的业务</span>
         <h2>满意堡账号</h2>

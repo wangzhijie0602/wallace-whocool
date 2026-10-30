@@ -2,21 +2,21 @@
 
 ## 范围和约定
 
-实现注册、登录、个人资料维护和权限管理。普通用户和新建管理员用邮箱登录；内置超级管理员使用固定用户名 `admin`。
-注册成功后进入登录页，不自动登录。已新增个人主页修改邮箱、显示名称和密码，管理员创建/重置密码/封禁/删除用户及个人额外授权。暂不包含邮箱验证、找回密码、第三方登录、多因素认证或自定义角色创建。
+实现登录、个人资料维护和权限管理。公开注册已关闭；新账号通过管理员的用户管理创建。普通用户和新建管理员用邮箱登录；内置超级管理员使用固定用户名 `admin`。
+前端移除注册页面及调用，旧 `/register` 跳转到登录；后端移除注册创建逻辑，并通过 `SecurityConfig` 对 `/auth/register` 及其子路径设置 `denyAll`，有效 CSRF 或管理员身份均无法注册。已支持个人主页修改邮箱、显示名称和密码，管理员创建/重置密码/封禁/删除用户及个人额外授权。暂不包含邮箱验证、找回密码、第三方登录、多因素认证或自定义角色创建。
 
-注册邮箱去除首尾空白并统一小写，作为登录名；密码不去除空白。显示名称为 2–40 个字符，密码为 12–128 个字符。
+账号邮箱去除首尾空白并统一小写，作为登录名；密码不去除空白。显示名称为 2–40 个字符，密码为 12–128 个字符。
 邮箱当前只是登录标识，不能视为已验证的联系方式。管理账号不要求绑定邮箱。
 
 ## 代码边界和 审查顺序
 
 1. `backend/src/main/resources/db/migration/`：表结构、约束、内置角色与权限。
 2. `mapper/`：显式参数绑定的 SQL。通过 MyBatis-Plus Boot 4 starter 接入；本阶段使用 MyBatis 映射，不添加通用 CRUD 抽象。
-3. `service/RegistrationService`：创建账号和分配普通角色的事务。
+3. `service/UserAdministrationService`：在授权范围内创建账号和分配角色的事务。
 4. `config/SecurityConfig`、`controller/AuthController`：密码校验、CSRF、登录会话保存。
 5. `security/CurrentUserFilter`：每次请求重新检查账号状态和当前权限。
 6. `service/UserAdministrationService`、`RoleAdministrationService`：角色和权限替换、管理员保护。
-7. `config/AdminBootstrap`：显式创建初始管理员，避免公开注册提权。
+7. `config/AdminBootstrap`：显式创建受保护的初始管理员。
 8. 前端 `api/`、`stores/auth.ts`、`router/`、`views/`：请求、会话状态、导航和页面，依赖方向保持单向。
 9. `WallaceWhocoolApplicationTests`：真实 PostgreSQL、Cookie 和 HTTP 的集成测试。
 
@@ -37,8 +37,8 @@
 | `spring_session_attributes` | 序列化的会话属性，随会话级联删除 |
 | `flyway_schema_history` | Flyway 自动维护的迁移历史 |
 
-主键由 PostgreSQL identity 生成，时间使用 `TIMESTAMPTZ`。用户名和邮箱使用数据库唯一约束处理并发注册。
-关联表使用组合主键和外键，避免重复关联和无效引用。注册写入账号和默认角色在同一事务内完成。
+主键由 PostgreSQL identity 生成，时间使用 `TIMESTAMPTZ`。用户名和邮箱使用数据库唯一约束处理并发创建账号。
+关联表使用组合主键和外键，避免重复关联和无效引用。管理员创建账号和角色关联在同一事务内完成。
 
 ## 登录会话
 
@@ -96,7 +96,7 @@ Flyway 启动时执行版本迁移；不启用自动基线、不清空旧表、�
 测试创建单独的随机 schema，测试结束后仅清理这个 schema。
 
 当前数据库连接未启用 TLS；生产部署应通过私网、隧道或受验证的 TLS 连接访问，并由 HTTPS 提供页面。
-第一版未实现登录/注册限流，公网发布前应在网关配置相应限流；密码找回和邮箱验证留待后续需求。
+当前未实现登录限流，公网发布前应在网关配置相应限流；公开注册已关闭，密码找回和邮箱验证留待后续需求。
 不把数据库密码、管理员初始密码或真实环境配置提交到仓库。
 
 ## 官方依据

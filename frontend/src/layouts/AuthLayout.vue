@@ -1,17 +1,6 @@
-<script setup lang="ts">
-import { RouterLink } from 'vue-router'
-</script>
-
 <template>
   <main class="auth-page">
     <section class="auth-story">
-      <RouterLink class="brand" to="/login">
-        <span class="brand-mark">W</span>
-        <span>
-          华莱士弧酷
-          <small>Wallace WhoCool</small>
-        </span>
-      </RouterLink>
       <div class="auth-story-copy">
         <p class="eyebrow">WELCOME TO YOUR WORKSPACE</p>
         <h1>

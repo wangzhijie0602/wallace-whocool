@@ -5,6 +5,18 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/work-hours',
+      name: 'work-hours',
+      component: () => import('../views/WorkHoursView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/work-hours/:recordId([a-f0-9-]{36})',
+      name: 'work-hours-detail',
+      component: () => import('../views/WorkHoursDetailView.vue'),
+      meta: { requiresAuth: true, fullWidth: true },
+    },
+    {
       path: '/sales',
       name: 'sales',
       component: () => import('../views/SalesView.vue'),
@@ -32,7 +44,7 @@ const router = createRouter({
       path: '/inventory/accounts/:accountId(\\d+)/ledgers/:ledgerId([a-f0-9-]{36})',
       name: 'inventory-ledger',
       component: () => import('../views/InventoryLedgerView.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, fullWidth: true },
     },
     {
       path: '/inventory',
@@ -54,9 +66,7 @@ const router = createRouter({
     },
     {
       path: '/register',
-      name: 'register',
-      component: () => import('../views/RegisterView.vue'),
-      meta: { guestOnly: true },
+      redirect: { name: 'login' },
     },
     {
       path: '/',

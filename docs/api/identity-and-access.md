@@ -1,11 +1,11 @@
-# 登录、注册和权限 API
+# 登录、用户和权限 API
 
 本文路径为后端路径。浏览器通过前端同源代理访问时统一加 `/api` 前缀。
 请求/响应使用 JSON，时间为 ISO 8601，ID 为正整数。
 
 ## Cookie 和 CSRF
 
-所有写请求（POST、PUT、PATCH、DELETE，包括登录、注册和退出）必须携带会话 Cookie 以及 CSRF 请求头。
+所有写请求（POST、PUT、PATCH、DELETE，包括登录和退出）必须携带会话 Cookie 以及 CSRF 请求头。
 先请求 `GET /auth/csrf`：
 
 ```json
@@ -40,19 +40,11 @@
 | 方法和路径 | 请求 | 成功响应 |
 | --- | --- | --- |
 | `GET /auth/csrf` | 无 | 200，CSRF 请求头名与令牌 |
-| `POST /auth/register` | 见下文 | 201，用户响应；不自动登录 |
 | `POST /auth/login` | `account`、`password` | 200，用户响应，设置登录会话 |
 | `GET /auth/me` | 已登录 Cookie | 200，当前用户及实时权限 |
 | `POST /auth/logout` | Cookie、CSRF 请求头 | 204，无响应体 |
 
-注册请求：
-
-```json
-{"email":"member@example.com","displayName":"示例用户","password":"a-long-example-password"}
-```
-
-邮箱必填且最长 254 字符，去首尾空白并转小写；显示名称去首尾空白后 2–40 字符；密码 12–128 字符，不做 trim。
-角色固定为 USER，客户端不能指定管理员身份。
+公开注册已关闭。旧 `/auth/register` 地址及其子路径对所有身份、所有请求方法均由安全配置拒绝，后端已移除注册控制器方法和账号创建服务。携带有效 CSRF 时，匿名请求返回 401，已登录请求（包括管理员）返回 403；缺少 CSRF 的写请求返回 403。新账号使用受授权保护的 `POST /admin/users` 创建。
 
 登录请求：
 
@@ -60,7 +52,7 @@
 {"account":"admin","password":"your-initial-password"}
 ```
 
-普通用户将 `account` 设为注册邮箱。账号不存在、密码错误、账号禁用均返回相同的 401 错误内容。
+普通用户将 `account` 设为账号邮箱。账号不存在、密码错误、账号禁用均返回相同的 401 错误内容。
 
 ## 管理接口
 
@@ -93,7 +85,7 @@ ADMIN 与 SUPER_ADMIN 角色的权限固定；只有内置 admin 可以分配 AD
 | `PUT /account/profile` | `email`、`displayName`、`currentPassword` | 204，已有登录全部失效 |
 | `PUT /account/password` | `currentPassword`、`newPassword` | 204，已有登录全部失效 |
 
-邮箱与显示名称沿用注册校验规则，新密码为 12–128 字符。邮箱账号的 username 随邮箱一起更新；内置 admin 和历史独立用户名账号的登录名保持原样。客户端传入额外的 username、roles 或 permissions 不会修改这些字段。
+邮箱最长 254 字符，去首尾空白并转小写；显示名称去首尾空白后 2–40 字符，新密码为 12–128 字符。邮箱账号的 username 随邮箱一起更新；内置 admin 和历史独立用户名账号的登录名保持原样。客户端传入额外的 username、roles 或 permissions 不会修改这些字段。
 
 修改资料与密码前验证当前密码，错误时返回 400 `CURRENT_PASSWORD_INVALID`，不清除会话、不写入资料。重复邮箱返回 409，整个事务回滚。
 凭据版本在资料、密码、密码重置和状态修改时递增，即使并发请求保留了旧会话记录，也会在下一次访问被拒绝。

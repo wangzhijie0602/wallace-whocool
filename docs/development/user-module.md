@@ -1,6 +1,15 @@
 # 用户模块（0.3.0-alpha.1）
 
+## 公开注册关闭验证（2026-10-31）
+
+- 前端类型检查和生产构建通过；7 项会话与导航浏览器检查通过，包含登录页无注册入口、旧 `/register` 跳转登录且不发起注册请求。
+- 5 项相关真实 PostgreSQL/HTTP 检查最终均通过，覆盖有效 CSRF 下匿名、USER、ADMIN、SUPER_ADMIN 对旧注册接口及子路径的拒绝，以及账号/角色关联数量不变、登录会话、CSRF、管理员创建用户和参数校验。测试仅使用随机隔离 schema。
+- 后端 JAR 构建通过，产物不含 `RegistrationService` 或 `RegisterRequest`。本地后端已重启生效，健康检查正常；直连后端和经过前端 `/api` 代理的旧注册请求均被拒绝，运行服务验证使用空请求体，不创建业务测试账号。本轮没有新增数据库迁移。
+- 登录页检查截图位于被忽略的 `tmp/registration-disabled-login.png`，运行证据位于 `tmp/registration-disabled-*.log`、`tmp/registration-disabled-first-results.xml` 和 `tmp/work-hours-runtime-build/test-results/test/`。
+
 ## 页面和能力
+
+公开注册已关闭。登录页提示联系管理员，旧 `/register` 跳转登录。后端旧 `/auth/register` 及其子路径对匿名、普通用户和所有管理员均拒绝访问，注册创建代码已移除；新账号通过授权后的用户管理创建。
 
 右上角的“个人主页”进入 `/profile`，查看账号信息、角色与当前有效权限。支持修改显示名称、邮箱以及密码，修改前必须验证当前密码。普通用户不能通过个人主页提升自己的权限；具备用户管理权限时才显示可用的授权操作。
 

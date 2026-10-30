@@ -8,6 +8,8 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   --el-color-primary: #25675a;
+  --workspace-content-width: 1200px;
+  --workspace-gutter: 24px;
 }
 
 * {
@@ -132,7 +134,7 @@ h2 {
   font-weight: 600;
 }
 
-/* 公开的登录与注册页面 */
+/* 公开的登录页面 */
 .auth-page {
   min-height: 100dvh;
   display: grid;
@@ -146,14 +148,11 @@ h2 {
   color: #f5f8ef;
   background: #203f35;
 }
-.auth-story .brand-mark {
-  background: #d7e8bc;
-  color: #203f35;
-}
 .auth-story .eyebrow {
   color: #bbd2aa;
 }
 .auth-story-copy {
+  margin-block: auto;
   padding: 70px 0;
 }
 .auth-story h1 {
@@ -239,7 +238,7 @@ h2 {
   align-items: center;
   gap: 38px;
   min-height: 92px;
-  padding: 20px max(24px, calc((100vw - 1200px) / 2));
+  padding: 20px max(var(--workspace-gutter), calc((100% - var(--workspace-content-width)) / 2));
   background: #fff;
   border-bottom: 1px solid #e0e7df;
 }
@@ -267,9 +266,18 @@ h2 {
   font-size: 13px;
 }
 .workspace {
-  max-width: 1248px;
+  width: 100%;
+  min-width: 0;
+  max-width: calc(var(--workspace-content-width) + var(--workspace-gutter) * 2);
   margin: 0 auto;
-  padding: 0 24px 60px;
+  padding: 0 var(--workspace-gutter) 60px;
+}
+/* 独立打开的台账、工时详情铺满可用宽度，列表页保留统一留白。 */
+.app-frame-full .workspace {
+  max-width: none;
+}
+.app-frame-full .app-header {
+  padding-inline: var(--workspace-gutter);
 }
 .page-heading {
   padding: 48px 0 22px;
@@ -364,14 +372,13 @@ h2 {
 }
 
 @media (max-width: 760px) {
+  :root {
+    --workspace-gutter: 20px;
+  }
   .auth-page {
     grid-template-columns: 1fr;
   }
   .auth-story {
-    padding: 24px;
-  }
-  .auth-story-copy,
-  .auth-story-footer {
     display: none;
   }
   .auth-form-panel {
@@ -379,7 +386,7 @@ h2 {
   }
   .app-header {
     gap: 18px;
-    padding: 20px;
+    padding: 20px var(--workspace-gutter);
   }
   .main-nav {
     order: 3;
@@ -393,7 +400,7 @@ h2 {
     display: none;
   }
   .workspace {
-    padding: 0 20px 40px;
+    padding-bottom: 40px;
   }
   .page-heading {
     padding-top: 32px;
@@ -767,8 +774,7 @@ fieldset.checkbox-stack {
 .inventory-negative {
   color: #be3939;
 }
-.workspace.workspace-wide { max-width: none; padding-right: 20px; padding-left: 20px; }
-.workspace-wide .inventory-workbook { padding: 24px; }
+.workspace > .inventory-workbook { padding: 24px; }
 .inventory-workbook .section-toolbar { align-items: flex-start; margin-bottom: 22px; }
 .inventory-workbook .section-toolbar .muted { margin-bottom: 0; line-height: 1.7; }
 .inventory-workbook .inventory-grid-scroll, .inventory-workbook .inventory-raw-wrap { margin-top: 20px; }
@@ -970,7 +976,6 @@ fieldset.checkbox-stack {
   padding-left: 20px;
 }
 .inventory-ledger-tooltip-link { display: inline; color: inherit; border-radius: 3px; }
-.inventory-ledger-tooltip-link svg { display: inline-block; margin-left: 6px; vertical-align: -2px; }
 .inventory-ledger-tooltip-link:hover span, .inventory-ledger-tooltip-link:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .inventory-ledger-tooltip-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .inventory-ledger-tooltip li + li { margin-top: 5px; }
@@ -1001,7 +1006,7 @@ fieldset.checkbox-stack {
     max-width: none;
     flex-basis: 100%;
   }
-  .workspace-wide .inventory-workbook { padding: 18px; }
+  .workspace > .inventory-workbook { padding: 18px; }
   .inventory-grid-scroll { max-height: 64vh; }
 }
 @media (max-width: 760px) {

@@ -47,7 +47,8 @@ class RawResponseMigrationTests {
                 var originals=jdbc.queryForList("SELECT remote_id,raw_detail_json::text,detail_fetched_at FROM scrap_documents WHERE remote_id<>'1' ORDER BY remote_id");
                 String inventoryRaw=jdbc.queryForObject("SELECT raw_detail_json::text FROM inventory_documents",String.class);
                 String demandRaw=jdbc.queryForObject("SELECT raw_detail_json::text FROM demand_documents",String.class);
-                var latest=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).load();
+                // 本用例只验证 V30 的缓存迁移；后续新增模块不应改变这里的迁移数量。
+                var latest=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("30").load();
                 jdbc.update("UPDATE inventory_ledgers SET raw_source_json=NULL WHERE id='old-ledger'");
                 assertThatThrownBy(latest::migrate).isInstanceOf(org.flywaydb.core.api.FlywayException.class);
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='inventory_ledgers' AND column_name='source_json'",Integer.class,schema)).isEqualTo(1);

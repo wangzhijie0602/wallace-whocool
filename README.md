@@ -42,9 +42,9 @@
 
 ## 项目状态
 
-🚧 开发中（Work in Progress）
+首个 `1.0.0` 正式版本。
 
-已实现 PostgreSQL 接入、注册、登录和角色权限管理，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
+已实现 PostgreSQL 接入、登录和角色权限管理；公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
 本版用户模块包含个人主页、账号自助维护、管理员创建/重置密码/封禁/删除用户，以及受保护的内置超级管理员，见 [用户模块说明与验证状态](docs/development/user-module.md)。
 
@@ -58,11 +58,13 @@
 
 新增销售查询：选择日期范围后实时获取并保存原始销售JSON，在“我的销售”管理历史记录，弹窗展示原材料耗用和原始数据，见 [销售实时查询](docs/development/sales.md)。
 
+新增 Excel 工时计算：上传考勤原始记录，按既有规则计算工时、高低温补贴、夜宵与可选三薪工时，自动保存到“我的工时”，见 [工时模块](docs/development/work-hours.md)。
+
 要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，来源为 `database.xlsx`，详见 [货物数据库](docs/development/goods-catalog.md)。
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品版本为 `0.9.4`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品版本为 `1.0.0`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 

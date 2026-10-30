@@ -137,7 +137,7 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
 </script>
 
 <template>
-  <AppShell wide>
+  <AppShell>
     <ManyibaoAccountDialog v-model="accountManagerOpen" @changed="loadAccounts" />
     <section class="surface inventory-store-bar demand-account-bar">
       <label for="sales-account" class="inventory-account-label">门店

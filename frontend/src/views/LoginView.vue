@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import AuthLayout from '../layouts/AuthLayout.vue'
 import { useAuthStore } from '../stores/auth'
@@ -33,14 +33,6 @@ async function submit() {
     <p class="eyebrow">登录账号</p>
     <h1 class="form-title">欢迎回来</h1>
     <p class="description">登录后，继续你的工作。</p>
-    <ElAlert
-      v-if="route.query.registered"
-      title="注册成功，请使用新账号登录。"
-      type="success"
-      :closable="false"
-      show-icon
-      class="page-alert"
-    />
     <ElAlert
       v-if="route.query.unavailable"
       title="暂时无法连接服务，请稍后重试。"
@@ -92,9 +84,6 @@ async function submit() {
         登录
       </ElButton>
     </form>
-    <p class="form-switch">
-      还没有账号？
-      <RouterLink to="/register">立即注册</RouterLink>
-    </p>
+    <p class="form-switch">账号由管理员创建，如需使用请联系管理员。</p>
   </AuthLayout>
 </template>

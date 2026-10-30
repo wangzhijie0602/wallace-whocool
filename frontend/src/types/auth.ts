@@ -35,9 +35,3 @@ export interface LoginCredentials {
   account: string
   password: string
 }
-
-export interface Registration {
-  email: string
-  password: string
-  displayName: string
-}

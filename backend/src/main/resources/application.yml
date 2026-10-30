@@ -5,6 +5,10 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   config:
     import: optional:file:./application-local.yml
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallace-whocool}
     username: ${DATABASE_USERNAME:wallace-whocool}

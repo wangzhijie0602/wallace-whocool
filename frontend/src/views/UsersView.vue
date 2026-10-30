@@ -237,7 +237,7 @@ onMounted(load)
               <th scope="col">用户</th>
               <th scope="col">角色</th>
               <th scope="col">状态</th>
-              <th scope="col">注册时间</th>
+              <th scope="col">创建时间</th>
               <th v-if="canEdit" scope="col">操作</th>
             </tr>
           </thead>

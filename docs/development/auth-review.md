@@ -2,6 +2,8 @@
 
 本文保留 0.2.0-alpha 系列的历史验收记录。0.3.0-alpha.1 已通过 V3 引入固定超级管理员；0.4.0-alpha.1 通过 V4 新增满意堡账号管理。后续能力与验证分别见 [用户模块说明](user-module.md) 和 [满意堡账号管理](manyibao-accounts.md)，当前版本组合以 release.json 为准。
 
+2026-10-31 起公开注册已关闭，历史记录中的注册流程不再适用。当前前端旧 `/register` 跳转登录，后端旧接口对所有身份禁止，新账号由用户管理创建，见 [当前认证接口](../api/identity-and-access.md)。
+
 ## 0.2.0-alpha.3 历史状态
 
 本节记录的产品版本为 `0.2.0-alpha.3`，搭配后端 `0.2.0-alpha.2` 和前端 `0.2.0-alpha.2`。
@@ -15,7 +17,7 @@
 1. [数据模型和安全边界](../architecture/identity-and-access.md)：确认第一版范围和权限模型。
 2. [V1 表结构](../../backend/src/main/resources/db/migration/V1__create_identity_and_session_tables.sql)：唯一约束、外键、索引和会话表。
 3. [V2 内置授权](../../backend/src/main/resources/db/migration/V2__seed_builtin_roles_and_permissions.sql)：ADMIN 全部权限，USER 初始无管理权限。
-4. [注册事务](../../backend/src/main/java/com/wallace/whocool/service/RegistrationService.java)：账号和默认角色原子写入，重复注册由数据库约束兜底。
+4. 历史注册事务：原先原子写入账号和默认角色；该服务现已随公开注册关闭而移除。
 5. [认证配置](../../backend/src/main/java/com/wallace/whocool/config/SecurityConfig.java) 和 [登录接口](../../backend/src/main/java/com/wallace/whocool/controller/AuthController.java)：密码编码、CSRF、会话 ID 轮换、显式保存上下文。
 6. [实时授权过滤器](../../backend/src/main/java/com/wallace/whocool/security/CurrentUserFilter.java)：账号禁用和权限撤销对旧会话生效。
 7. [用户管理事务](../../backend/src/main/java/com/wallace/whocool/service/UserAdministrationService.java)：替换角色、删除禁用账号会话、并发最后管理员保护。
@@ -56,7 +58,7 @@ CI 已配置独立 PostgreSQL 服务，尚未触发远端 CI；不能把本地�
 
 ## 手工复核前端
 
-在隔离测试环境启动后：注册一个普通用户，确认密码不一致会阻止提交；注册成功后用新账号登录。
+在隔离测试环境启动后：由管理员创建普通用户，再使用该账号登录。登录页没有注册入口，直接访问旧 `/register` 回到登录页；直接调用旧注册接口即使携带有效 CSRF 也不能创建账号。
 普通用户不应看到管理入口，直接访问 `/users` 应回到概览。退出后应进入登录页，不能停留在空白账号概览。
 
 用管理员登录，刷新页面后应保持会话。用户管理页应能搜索、打开角色设置；权限页给 USER 分配“查看用户”后，普通用户刷新应出现只读用户入口。

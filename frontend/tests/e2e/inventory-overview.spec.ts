@@ -853,7 +853,7 @@ test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会
   await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
 })
 
-test('台账界面精简、工具栏与表格对齐，宽屏拉伸且窄屏滚动', async ({ page }, testInfo) => {
+test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄屏内部滚动', async ({ page }, testInfo) => {
   await setup(page, { exportRows: 24 })
   await page.goto(ledgerPage)
   await expect(page.locator('.inventory-ledger-heading')).toHaveCount(0)
@@ -870,6 +870,11 @@ test('台账界面精简、工具栏与表格对齐，宽屏拉伸且窄屏滚�
     await expect.poll(() => page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const wrapper = page.locator('.inventory-grid-scroll')
     await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1440)
+    const card = (await page.locator('.inventory-workbook').boundingBox())!
+    const viewport = await page.evaluate(() => window.document.documentElement.clientWidth)
+    const gutter = width <= 760 ? 20 : 24
+    expect(card.x).toBeCloseTo(gutter, 0)
+    expect(card.width).toBeCloseTo(viewport - gutter * 2, 0)
     const measurements = await wrapper.evaluate((element) => ({ width: element.getBoundingClientRect().width, available: element.parentElement!.clientWidth - parseFloat(getComputedStyle(element.parentElement!).paddingLeft) - parseFloat(getComputedStyle(element.parentElement!).paddingRight) }))
     expect(measurements.width / measurements.available).toBeCloseTo(1, 2)
     const actualWidth = (await cell.boundingBox())!.width
