@@ -1,3 +1,5 @@
+import ExcelJS from 'exceljs'
+import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import type { SalesRecord, SalesReport } from '../../src/types/sales'
 
@@ -10,7 +12,7 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
     const rows = options.empty ? [] : [{ code: '001', name: '鸡腿堡', quantity: '2.5' }]
     return { record, rows, rawResponseJson: JSON.stringify({ status: 0, opaque: 'original-value', data: { rows: rows.map(row => ({ item_num: row.code, item_name: row.name, item_count: row.quantity })) } }),
       usage: { materials: options.empty ? [] : [{ code: 'M001', name: '鸡腿肉', unit: '克', quantity: '0.30864195' }],
-        details: options.empty ? [] : [{ productCode: '001', productName: '鸡腿堡', salesQuantity: '2.5', materialCode: 'M001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '0.12345678', quantity: '0.30864195' }], issues: [] } }
+        details: options.empty ? [] : [{ productCode: '001', productName: '鸡腿堡', salesQuantity: '2.5', materialCode: 'M001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '0.12345678', quantity: '0.30864195' }], issues: [], categories: [] } }
   }
   for (const account of ['11', '22']) {
     const list = Array.from({ length: options.initial || 0 }, (_, index) => ({ id: `${account}-saved-${index}`, startDate: '2026-10-01', endDate: '2026-10-19', fetchedAt: '2026-10-30T10:00:00+08:00', lineCount: 1 }))
@@ -52,7 +54,7 @@ async function setRange(page: Page, start: string, end: string) {
 }
 async function close(page: Page) { await page.getByRole('button', { name: '关闭', exact: true }).click(); await expect(page.getByRole('dialog')).toBeHidden() }
 
-test('获取后保存记录并自动弹出耗用，原始销售与JSON完整保留，刷新后可重新打开', async ({ page }) => {
+test('获取后保存记录并自动弹出耗用，保留原始销售且刷新后可重新打开', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/sales?accountId=11'); await expect(page.getByLabel('门店', { exact: true })).toHaveValue('11')
   await setRange(page, '2026年10月01日', '2026年10月19日')
@@ -65,10 +67,9 @@ test('获取后保存记录并自动弹出耗用，原始销售与JSON完整保�
   await expect(page.getByRole('table', { name: '耗用明细', exact: true })).toContainText('0.12345678')
   await page.getByRole('tab', { name: '原始数据', exact: true }).click()
   await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('001')
-  await page.getByRole('tab', { name: '原始 JSON', exact: true }).click()
-  await expect(page.getByLabel('原始销售JSON')).toContainText('original-value')
-  const download = page.waitForEvent('download'); await page.getByRole('button', { name: '下载原始 JSON' }).click()
-  expect((await download).suggestedFilename()).toContain('2026-10-01_2026-10-19')
+  await expect(page.getByRole('tab', { name: '原始 JSON', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '下载原始 JSON' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '下载', exact: true })).toBeVisible()
   await close(page); await expect(page.getByRole('table', { name: '我的销售', exact: true }).getByRole('row')).toHaveCount(2)
   await page.reload(); await expect(page.getByRole('button', { name: '查看销售 11-new-1', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '查看销售 11-new-1', exact: true }).click()
@@ -136,4 +137,135 @@ test('窄屏的记录列表与耗用弹窗不撑宽页面', async ({ page }) => 
   await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: '../tmp/sales-summary-mobile.png', fullPage: true, animations: 'disabled' })
+})
+
+
+test('标签分别展示耗用和销售，无配方商品集中在同一个页签', async ({ page }) => {
+  const state = await setup(page, { initial: 1 })
+  const report = state.reports.get('11-saved-0')!
+  const gift = { code: 'GIFT', name: '礼品套餐', quantity: '3' }
+  const bag = { code: 'BAG', name: '外带包材', quantity: '2' }
+  report.usage.materials = [{ code: 'M001', name: '鸡腿肉', unit: '克', quantity: '9' }]
+  report.usage.categories = [
+    { label: '礼品', rows: [gift], materials: [{ code: 'M001', name: '鸡腿肉', unit: '克', quantity: '6' }], details: [{ productCode: 'GIFT', productName: '礼品套餐', salesQuantity: '3', materialCode: 'M001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '2', quantity: '6' }] },
+    { label: '包材', rows: [bag], materials: [{ code: 'M002', name: '包装纸', unit: '张', quantity: '2' }], details: [] },
+  ]
+  report.usage.issues = [{ code: 'UNKNOWN', name: '未匹配商品', quantity: '1', reason: '商品编码未匹配' }, { code: 'EMPTY', name: '无配方商品', quantity: '2', reason: '未填写原料配方' }]
+  await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
+  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('9')
+  await page.getByRole('tab', { name: '礼品', exact: true }).click()
+  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('6')
+  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).not.toContainText('包装纸')
+  await page.getByRole('tab', { name: '分类耗用明细', exact: true }).click()
+  await expect(page.getByRole('table', { name: '耗用明细', exact: true })).toContainText('礼品套餐')
+  await page.getByRole('tab', { name: '分类销售', exact: true }).click()
+  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('礼品套餐')
+  await page.getByRole('tab', { name: '包材', exact: true }).click()
+  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('包装纸')
+  await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
+  await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('未匹配商品')
+  await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('无配方商品')
+  await page.screenshot({ path: '../tmp/sales-categories.png', fullPage: true, animations: 'disabled' })
+})
+
+
+test('统一下载菜单导出全部Excel和中文PDF，保留分类与精度且不受搜索页签影响', async ({ page }, testInfo) => {
+  test.setTimeout(90000)
+  const state = await setup(page, { initial: 1 })
+  const report = state.reports.get('11-saved-0')!
+  report.rows = Array.from({ length: 85 }, (_, index) => ({ code: String(index + 1).padStart(4, '0'), name: `测试销售菜品${index + 1}`, quantity: index === 0 ? '12345678.12345678' : '2.5' }))
+  report.usage.materials = [{ code: '00001', name: '鸡腿肉', unit: '克', quantity: '12345678.12345678' }]
+  report.usage.details = report.rows.map(row => ({ productCode: row.code, productName: row.name, salesQuantity: row.quantity, materialCode: '00001', materialName: '鸡腿肉', unit: '克', recipeQuantity: '0.12345678', quantity: row.quantity }))
+  report.usage.issues = [{ code: 'EMPTY', name: '未配方商品', quantity: '3', reason: '未填写原料配方' }]
+  report.usage.categories = [{ label: '礼品', rows: [report.rows[0]!], materials: report.usage.materials, details: [report.usage.details[0]!] }]
+  await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
+  await page.getByRole('tab', { name: '礼品', exact: true }).click()
+  await page.getByRole('searchbox', { name: '搜索销售与原材料' }).fill('不会匹配的搜索')
+  await page.getByRole('button', { name: '下载', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true })).toBeVisible()
+  await page.screenshot({ path: '../tmp/sales-download-menu.png', fullPage: true, animations: 'disabled' })
+  const excelEvent = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true }).click()
+  const excel = await excelEvent, excelPath = testInfo.outputPath('sales.xlsx')
+  expect(excel.suggestedFilename()).toMatch(/^销售_2026-10-01_2026-10-19_.*\.xlsx$/)
+  await excel.saveAs(excelPath)
+  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.readFile(excelPath)
+  expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['原材料耗用', '耗用明细', '原始销售', '无配方与待完善', '礼品-耗用', '礼品-明细', '礼品-销售'])
+  const totals = workbook.getWorksheet('原材料耗用')!, raw = workbook.getWorksheet('原始销售')!
+  expect(totals.getCell('A4').value).toBe('00001')
+  expect(totals.getCell('D4').value).toBe('12345678.12345678')
+  expect(raw.getCell('A4').value).toBe('0001')
+  expect(raw.getCell('C4').value).toBe('12345678.12345678')
+  expect(raw.getCell('C5').value).toBe(2.5)
+  expect(raw.rowCount).toBe(88)
+  expect(raw.getCell('A88').value).toBe('0085')
+  expect(raw.autoFilter).toBe('A3:C88')
+  expect(raw.views[0]).toMatchObject({ ySplit: 3 })
+  expect(raw.getCell('A1').text).toContain('2026-10-01 至 2026-10-19')
+  expect(workbook.getWorksheet('礼品-销售')!.rowCount).toBe(4)
+  expect(workbook.getWorksheet('无配方与待完善')!.getCell('D4').text).toBe('未填写原料配方')
+  await page.getByRole('button', { name: '下载', exact: true }).click()
+  const pdfEvent = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'PDF（.pdf）', exact: true }).click()
+  const pdf = await pdfEvent
+  expect(pdf.suggestedFilename()).toMatch(/\.pdf$/)
+  await pdf.saveAs('../tmp/sales-export-preview.pdf')
+  const bytes = await readFile('../tmp/sales-export-preview.pdf')
+  expect(bytes.subarray(0, 5).toString()).toBe('%PDF-')
+  expect(bytes.length).toBeGreaterThan(10000)
+  await expect(page.getByRole('button', { name: '下载', exact: true })).toBeEnabled()
+  expect(state.calls).toHaveLength(0); expect(state.reads).toHaveLength(1)
+})
+
+test('空销售仍能导出Excel，PDF失败后允许重试下载', async ({ page }) => {
+  test.setTimeout(60000)
+  await setup(page, { initial: 1, empty: true }); await page.goto('/sales?accountId=11')
+  await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
+  await page.getByRole('button', { name: '下载', exact: true }).click()
+  const fileEvent = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true }).click()
+  expect((await fileEvent).suggestedFilename()).toMatch(/\.xlsx$/)
+  await page.route('**/fonts/NotoSansCJKsc-Regular.otf', route => route.abort())
+  await page.getByRole('button', { name: '下载', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'PDF（.pdf）', exact: true }).click()
+  await expect(page.getByText('下载失败，请重试。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载', exact: true })).toBeEnabled()
+  await page.unroute('**/fonts/NotoSansCJKsc-Regular.otf')
+  await page.getByRole('button', { name: '下载', exact: true }).click()
+  const pdfEvent = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'PDF（.pdf）', exact: true }).click()
+  expect((await pdfEvent).suggestedFilename()).toMatch(/\.pdf$/)
+  await expect(page.getByText('下载失败，请重试。')).toHaveCount(0)
+})
+
+
+test('缺配方商品仍显示标签和分类销售，下载入口位于弹窗右上角', async ({ page }) => {
+  const state = await setup(page, { initial: 2 })
+  for (const report of state.reports.values()) {
+    const gift = { code: 'G1', name: '礼品测试', quantity: '17' }
+    const bag = { code: 'B1', name: '料包测试', quantity: '7' }
+    report.rows.push(gift, bag)
+    report.usage.categories = [
+      { label: '礼品', rows: [gift], materials: [], details: [] },
+      { label: '料包', rows: [bag], materials: [], details: [] },
+    ]
+    report.usage.issues = [gift, bag].map(row => ({ ...row, reason: '未填写原料配方' }))
+  }
+  await page.goto('/sales?accountId=11')
+  for (const id of ['11-saved-0', '11-saved-1']) {
+    await page.getByRole('button', { name: `查看销售 ${id}`, exact: true }).click()
+    const download = page.getByRole('button', { name: '下载', exact: true })
+    await expect(page.locator('.el-dialog__header').getByRole('button', { name: '下载', exact: true })).toBeVisible()
+    expect((await download.boundingBox())!.x).toBeGreaterThan((await page.getByRole('heading', { name: '销售与原材料耗用' }).boundingBox())!.x)
+    await page.getByRole('tab', { name: '礼品', exact: true }).click()
+    await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('礼品测试')
+    await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('17')
+    await expect(page.getByText('此分类有 1 条销售明细缺少完整配方', { exact: false })).toBeVisible()
+    await page.getByRole('tab', { name: '料包', exact: true }).click()
+    await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('料包测试')
+    await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
+    await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('礼品测试')
+    await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('料包测试')
+    await close(page)
+  }
 })
