@@ -1,10 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import ExcelJS from 'exceljs'
 import { calculateInventoryRow } from '../../src/utils/inventory-calculator'
 import { evaluateLedgerExpression } from '../../src/utils/ledger-calculator'
 import { prepareInventoryImport, type ImportSource } from '../../src/utils/inventory-import'
 import type { InventoryLedger } from '../../src/types/inventory'
 import type { DemandDelivery, DemandSummary } from '../../src/types/demand'
 import type { SalesReport } from '../../src/types/sales'
+import type { ScrapBill, ScrapSummary } from '../../src/types/scrap'
 
 const ledgerId = '00000000-0000-4000-8000-000000001100'
 const path = `/inventory/accounts/11/ledgers/${ledgerId}`
@@ -55,11 +57,22 @@ function delivery(index: number, count: number): DemandDelivery {
     upBillNo: index < 2 || (count > 30 && index === 30) ? 'YH-ONE' : 'YH-' + String(index).padStart(3, '0'),
     deliverDate: '2026-10-02', supplierId: 'S1', supplierName: '供应商A', billType: '配送' }
 }
-async function setup(page: Page, options: { orderCount?: number; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean } = {}) {
+const scrapSummary: ScrapSummary = {
+  billCount: 2, lineCount: 5, cachedCount: 1, fetchedCount: 1, sources: [],
+  goods: [
+    ['M1', '鸡肉', '克', '200'], ['M1', '鸡肉', '千克', '0.3'], ['M2', '餐盒', '袋', '3'], ['001', '调味料', '盒', '0'], ['999', '外部物料', '盒', '7'],
+  ].map(([code, name, unit, quantity], index) => ({ materialId: String(index), code: code!, name: name!, unit: unit!, quantity: quantity!, amount: null, missingAmountLines: 1 })),
+}
+function scrapBill(index: number): ScrapBill {
+  return { id: String(900 + index), storeId: '11', storeName: '门店A', billNo: 'BF-' + String(index).padStart(3, '0'), billDate: '2026-10-02', status: index === 0 ? 'approving' : 'approved', reason: '原料损耗', amount: null }
+}
+async function setup(page: Page, options: { orderCount?: number; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
   let ledger = ledgerFixture(), failSummary = options.failSummaryOnce
+  let failScrap = options.failScrapOnce
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   const queries: number[] = [], summaries: string[][] = [], sales: { startDate: string; endDate: string }[] = []
+  const scrapQueries: number[] = [], scrapSelections: string[][] = []
   const saves: unknown[] = []
   const account = { id: 11, username: 'store-a', storeName: '门店A', remark: '', createdAt: now, updatedAt: now }
   await page.context().route(/^https?:\/\/[^/]+\/api\//, async route => {
@@ -95,17 +108,32 @@ async function setup(page: Page, options: { orderCount?: number; badPage?: numbe
       if (options.delaySales) await gate
       return route.fulfill({ json: report }).catch(() => {})
     }
+    if (endpoint === '/manyibao-accounts/11/scrap/query') {
+      const pageNumber = Number(url.searchParams.get('page')), count = options.scrapCount ?? 12
+      scrapQueries.push(pageNumber)
+      if (pageNumber === options.delayScrapPage) await gate
+      const items = Array.from({ length: count }, (_, index) => scrapBill(index)).slice((pageNumber - 1) * 10, pageNumber * 10)
+      if (pageNumber === options.badScrapPage && items.length) items[0] = scrapBill(0)
+      return route.fulfill({ json: { items, total: count, page: pageNumber, size: 10 } })
+    }
+    if (endpoint === '/manyibao-accounts/11/scrap/summary') {
+      scrapSelections.push(request.postDataJSON().billIds)
+      if (options.delayScrap) await gate
+      if (failScrap) { failScrap = false; return route.fulfill({ status: 422, json: { message: '报废汇总失败，请重试' } }) }
+      return route.fulfill({ json: options.emptyScrap ? { ...scrapSummary, goods: [] } : scrapSummary }).catch(() => {})
+    }
     return route.fulfill({ status: 404, json: { message: '测试未定义的请求：' + endpoint } })
   })
   await page.goto(path)
   await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toBeVisible()
-  return { queries, summaries, sales, saves, release, ledger: () => ledger }
+  return { queries, summaries, sales, saves, release, scrapQueries, scrapSelections, ledger: () => ledger }
 }
 const cell = (page: Page, index: number, column: string) => page.locator(`input[data-row="${index}"][data-column="${column}"]`)
-async function openImport(page: Page, kind: 'purchase' | 'sales') {
+async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap') {
+  const title = `导入${{ purchase: '进货', sales: '销售', scrap: '报废' }[kind]}信息`
   await page.getByRole('button', { name: '导入台账信息' }).click()
-  await page.getByRole('menuitem', { name: kind === 'purchase' ? '导入进货信息' : '导入销售信息', exact: true }).click()
-  const drawer = page.getByRole('dialog', { name: kind === 'purchase' ? '导入进货信息' : '导入销售信息', exact: true })
+  await page.getByRole('menuitem', { name: title, exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: title, exact: true })
   await expect(drawer).toBeVisible()
   return drawer
 }
@@ -341,4 +369,169 @@ test('修改销售日期会取消旧计算，迟到响应不恢复旧预览', as
   await expect(drawer.getByText(/2026-10-01 至 2026-10-20/)).toBeVisible()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'E')).toHaveValue('8')
+})
+
+test('调入调出精确参与现存差异与金额，绝对调整优先，缺少现存保留空白', () => {
+  const source = ledgerFixture().rows[0]!.source
+  const inputs = { C: '10', E: '20', G: '80', transferIn: '2.1', transferOut: '0.2', I: '1', L: '-0.1', O: '2.5' }
+  expect(calculateInventoryRow(source, inputs)).toMatchObject({ H: '-8.1', J: '-7.1', M: '81.8', N: '-7.2', P: '-18' })
+  expect(calculateInventoryRow(source, { ...inputs, K: '0' }).M).toBe('-0.1')
+  expect(calculateInventoryRow(source, { C: '0', E: '0', transferIn: '2' })).toMatchObject({ H: null, M: null, P: null })
+  expect(calculateInventoryRow(source, { ...inputs, transferIn: '', transferOut: '' }).H).toBe('-10')
+})
+
+test('台账仅显示报废后的差异，调拨键盘顺序、保存重开和导出计算一致', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1000 })
+  const state = await setup(page)
+  const headings = await page.getByRole('table', { name: '盘点台账', exact: true }).getByRole('columnheader').allTextContents()
+  expect(headings.slice(6, 11).map(text => text.trim())).toEqual(['现存', '调入', '调出', '报废', '差异'])
+  expect(headings.filter(text => text.trim() === '差异')).toHaveLength(1)
+  expect(headings).not.toContain('报废后差异')
+  await cell(page, 0, 'G').focus(); await page.keyboard.press('Tab')
+  await expect(cell(page, 0, 'transferIn')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(cell(page, 0, 'transferOut')).toBeFocused()
+  for (const [column, value] of Object.entries({ C: '10', E: '20', G: '80', transferIn: '2.1', transferOut: '0.2', I: '1', K: '', L: '-0.1', O: '2.5' })) await cell(page, 0, column).fill(value)
+  await expect(page.locator('[data-result="0-H"]')).toHaveCount(0)
+  await expect(page.locator('[data-result="0-J"]')).toHaveText('-7.1')
+  await expect(page.locator('[data-result="0-M"]')).toHaveText('81.8')
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-18')
+  await page.screenshot({ path: testInfo.outputPath('transfers-desktop.png'), fullPage: true })
+  const downloaded = page.waitForEvent('download')
+  await page.getByRole('button', { name: '保存为文件', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true }).click()
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.readFile((await (await downloaded).path())!)
+  const sheet = workbook.worksheets[0]!
+  expect(sheet.getCell('G4').value).toBe(80)
+  expect(sheet.getCell('H4').value).toBe(2.1)
+  expect(sheet.getCell('I4').value).toBe(0.2)
+  expect(sheet.getCell('K4').result).toBe(-7.1)
+  expect(sheet.getCell('N4').result).toBe(81.8)
+  expect(sheet.getCell('N4').formula).toContain('G4+SUM(H4)-SUM(I4)')
+  expect(sheet.getCell('O4').result).toBe(-7.2)
+  expect(sheet.getCell('Q4').result).toBe(-18)
+  const saved = page.waitForResponse(response => response.url().endsWith(`/inventory/ledgers/${ledgerId}`) && response.request().method() === 'PUT')
+  await page.getByRole('button', { name: '保存台账', exact: true }).click(); await saved
+  expect(state.ledger().rows[0]!.inputs).toMatchObject({ G: '80', transferIn: '2.1', transferOut: '0.2', I: '1' })
+  await page.reload()
+  await expect(cell(page, 0, 'transferIn')).toHaveValue('2.1')
+  await expect(cell(page, 0, 'transferOut')).toHaveValue('0.2')
+  await expect(cell(page, 0, 'G')).toHaveValue('80')
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-18')
+})
+
+test('报废导入支持10条分页、多选筛选、预览覆盖和重复导入，缺价不影响数量', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const state = await setup(page)
+  await cell(page, 0, 'transferIn').fill('2')
+  let drawer = await openImport(page, 'scrap')
+  await expect(drawer.getByRole('status')).toContainText('已加载 10 / 12 张报废单')
+  expect(state.scrapQueries).toEqual([1])
+  await expect(drawer.getByRole('table', { name: '导入报废单' })).toContainText('审核中')
+  await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true }).check()
+  await drawer.getByRole('searchbox', { name: '搜索导入报废单' }).fill('BF-011')
+  await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+  await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-011 911', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.scrapSelections).toEqual([['911', '909']])
+  await expect(drawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('0.5')
+  await expect(drawer.getByRole('row').filter({ hasText: 'M2' })).toContainText('单位无法换算')
+  await page.screenshot({ path: testInfo.outputPath('scrap-import-desktop.png'), fullPage: true })
+  await drawer.getByRole('button', { name: '导入报废列', exact: true }).click()
+  await expect(cell(page, 0, 'I')).toHaveValue('0.5')
+  await expect(cell(page, 2, 'I')).toHaveValue('0')
+  await expect(cell(page, 1, 'I')).toHaveValue('1')
+  await expect(cell(page, 3, 'I')).toHaveValue('1')
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+  await expect(cell(page, 0, 'E')).toHaveValue('8')
+  await expect(cell(page, 0, 'transferIn')).toHaveValue('2')
+  expect(state.saves).toHaveLength(0)
+  drawer = await openImport(page, 'scrap')
+  await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByRole('heading', { name: /导入预览/ })).toContainText('0 行待更新 · 2 行已一致')
+  await expect(drawer.getByRole('button', { name: '导入报废列', exact: true })).toBeDisabled()
+})
+
+test('报废汇总失败可重试，选择变化使预览失效，分页异常阻止导入', async ({ page }) => {
+  await setup(page, { failScrapOnce: true, badScrapPage: 2 })
+  const drawer = await openImport(page, 'scrap')
+  const selection = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true })
+  await selection.check()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByText('报废汇总失败，请重试', { exact: true })).toBeVisible()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  await selection.uncheck()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  await selection.check()
+  await drawer.getByRole('searchbox', { name: '搜索导入报废单' }).fill('BF-011')
+  await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+  await expect(drawer.getByText('报废单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '导入报废列', exact: true })).toBeDisabled()
+  await expect(drawer.getByRole('button', { name: '计算报废', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(cell(page, 0, 'I')).toHaveValue('1')
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+})
+
+test('关闭报废面板取消旧汇总，迟到响应和空结果不清空报废数量', async ({ page }) => {
+  const state = await setup(page, { delayScrap: true, emptyScrap: true })
+  let drawer = await openImport(page, 'scrap')
+  await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect.poll(() => state.scrapSelections.length).toBe(1)
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  state.release()
+  drawer = await openImport(page, 'scrap')
+  await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByText('没有可导入的盘点物料，原有数量将保留。')).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '导入报废列', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(cell(page, 0, 'I')).toHaveValue('1')
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+})
+
+test('报废单触底加载期间仍可选中已加载的单据', async ({ page }) => {
+  const state = await setup(page, { delayScrapPage: 2 })
+  const drawer = await openImport(page, 'scrap')
+  const selection = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-000 900', exact: true })
+  await selection.check()
+  await expect.poll(() => state.scrapQueries).toEqual([1, 2])
+  await expect(selection).toBeChecked()
+  await expect(drawer.getByRole('button', { name: '计算报废', exact: true })).toBeDisabled()
+  state.release()
+  await expect(drawer.getByRole('button', { name: '计算报废', exact: true })).toBeEnabled()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.scrapSelections).toEqual([['900']])
+})
+
+test('同一台账连续切换销售、报废和进货入口，面板及请求始终对应所选类型', async ({ page }) => {
+  const state = await setup(page)
+  await cell(page, 0, 'C').fill('12.34')
+  for (const kind of ['sales', 'scrap', 'sales', 'purchase', 'scrap'] as const) {
+    const drawer = await openImport(page, kind)
+    if (kind === 'sales') {
+      await expect(drawer.getByRole('region', { name: '选择销售日期' })).toBeVisible()
+      await expect(drawer.getByRole('button', { name: '计算销售', exact: true })).toBeVisible()
+      await expect(drawer.getByRole('table', { name: '导入报废单' })).toHaveCount(0)
+    } else {
+      await expect(drawer.getByRole('table', { name: kind === 'scrap' ? '导入报废单' : '导入要货单', exact: true })).toBeVisible()
+      await expect(drawer.getByRole('status')).toContainText(kind === 'scrap' ? '已加载 10 / 12 张报废单' : '已加载 3 / 3 张配送单')
+      await expect(drawer.getByRole('button', { name: kind === 'scrap' ? '计算报废' : '计算要货', exact: true })).toBeVisible()
+      await expect(drawer.getByRole('button', { name: '计算销售', exact: true })).toHaveCount(0)
+      await expect(drawer.getByPlaceholder('开始日期')).toHaveCount(0)
+    }
+    await drawer.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(drawer).toHaveCount(0)
+    await expect(cell(page, 0, 'C')).toHaveValue('12.34')
+  }
+  expect(state.scrapQueries).toEqual([1, 1])
+  expect(state.queries).toEqual([1])
+  expect(state.sales).toEqual([])
+  expect(state.saves).toEqual([])
 })

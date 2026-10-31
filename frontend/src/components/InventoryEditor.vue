@@ -284,7 +284,8 @@ function edit(index: number, column: string, event: Event) {
   inputs[index]![column] = (event.target as HTMLInputElement).value
   dirty.value = true
 }
-function openImport(kind: InventoryImportKind) {
+function openImport(kind: unknown) {
+  if (kind !== 'purchase' && kind !== 'sales' && kind !== 'scrap') return
   if (ledger.value && !busy.value && !exporting.value) importKind.value = kind
 }
 function applyImport(value: InventoryImportPayload) {
@@ -300,7 +301,7 @@ function applyImport(value: InventoryImportPayload) {
   dirty.value = true
   activeTab.value = 'ledger'
   importKind.value = null
-  ElMessage.success(`已导入${value.column === 'C' ? '进货' : '销售'}数量，共 ${value.changes.length} 行。请保存台账。`)
+  ElMessage.success(`已导入${{ C: '进货', E: '销售', I: '报废' }[value.column]}数量，共 ${value.changes.length} 行。请保存台账。`)
 }
 function focusCell(index: number, column: string) {
   grid.value
@@ -430,7 +431,7 @@ defineExpose({ confirmClose: discard })
       <div class="inventory-actions">
         <ElDropdown v-if="ledger && activeTab === 'ledger'" trigger="click" :disabled="!!busy || exporting" @command="openImport">
           <ElButton :disabled="!!busy || exporting" aria-label="导入台账信息">导入 <span aria-hidden="true">▾</span></ElButton>
-          <template #dropdown><ElDropdownMenu><ElDropdownItem command="purchase">导入进货信息</ElDropdownItem><ElDropdownItem command="sales">导入销售信息</ElDropdownItem></ElDropdownMenu></template>
+          <template #dropdown><ElDropdownMenu><ElDropdownItem command="purchase">导入进货信息</ElDropdownItem><ElDropdownItem command="sales">导入销售信息</ElDropdownItem><ElDropdownItem command="scrap">导入报废信息</ElDropdownItem></ElDropdownMenu></template>
         </ElDropdown>
         <ElButton
           v-if="ledger"

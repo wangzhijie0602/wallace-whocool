@@ -2,8 +2,8 @@ import type { InventoryLedger } from '../types/inventory'
 import { parseQuantity } from './inventory-calculator'
 import { addFraction, decimalFraction, fraction, multiplyFraction, roundQuantity, type Fraction } from './exact-quantity'
 
-export type InventoryImportKind = 'purchase' | 'sales'
-export type ImportColumn = 'C' | 'E'
+export type InventoryImportKind = 'purchase' | 'sales' | 'scrap'
+export type ImportColumn = 'C' | 'E' | 'I'
 export interface ImportSource {
   code: string
   name: string

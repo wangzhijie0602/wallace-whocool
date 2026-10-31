@@ -373,8 +373,8 @@ test('导出台账使用自动参考单价及相同金额计算', async ({ page 
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.readFile(path!)
   const sheet = workbook.worksheets[0]!
-  expect(sheet.getCell('O4').value).toBe(2.5)
-  expect(sheet.getCell('P4').result).toBe(-25)
+  expect(sheet.getCell('P4').value).toBe(2.5)
+  expect(sheet.getCell('Q4').result).toBe(-25)
 })
 
 test('默认我的台账显示四列、每页10条，并使用所选门店的全部台账', async ({
@@ -763,7 +763,7 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
 
 const ledgerPage = '/inventory/accounts/11/ledgers/00000000-0000-4000-8000-000000001100'
 async function fillExportInputs(page: Page) {
-  for (const [label, value] of [['进货', '10'], ['销售', '20'], ['现存', '100'], ['报废', '5'], ['绝对调整', '0'], ['相对调整', '-1'], ['单价', '2.25']])
+  for (const [label, value] of [['进货', '10'], ['销售', '20'], ['现存', '100'], ['调入', '2'], ['调出', '1'], ['报废', '5'], ['绝对调整', '0'], ['相对调整', '-1'], ['单价', '2.25']])
     await page.getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true }).fill(value!)
 }
 
@@ -791,15 +791,19 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   expect(sheet.getCell('A1').text).toBe('A台账 01')
   expect(sheet.getRow(2).cellCount).toBe(0)
   expect(sheet.getRow(2).height).toBe(20)
-  expect(sheet.getRow(3).values).toEqual([undefined, '名称', '昨存', '进货', '共计', '销售', '应存', '现存', '差异', '报废', '报废后差异', '绝对调整', '相对调整', '调整后现存', '调整后差异', '单价', '金额'])
+  expect(sheet.getRow(3).values).toEqual([undefined, '名称', '昨存', '进货', '共计', '销售', '应存', '现存', '调入', '调出', '报废', '差异', '绝对调整', '相对调整', '调整后现存', '调整后差异', '单价', '金额'])
   expect(raw.getRow(1).values).toEqual([undefined, '序号', '物料编码', '名称', '单位', '实盘数量', '理论数量', '调整后数量', '账面数量'])
   expect(sheet.getCell('C4').value).toBe(10)
-  expect(sheet.getCell('K4').value).toBe(0)
-  expect(sheet.getCell('P4').result).toBe(-193.5)
-  for (const column of ['D', 'F', 'H', 'J', 'M', 'N', 'P']) expect(sheet.getCell(column + '4').formula).toBeTruthy()
-  expect(sheet.getCell('M4').result).toBe(-1)
-  expect(sheet.getCell('N4').result).toBe(-86)
-  expect(sheet.getCell('P4').formula).toContain('N4*O4')
+  expect(sheet.getCell('L4').value).toBe(0)
+  expect(sheet.getCell('H4').value).toBe(2)
+  expect(sheet.getCell('I4').value).toBe(1)
+  expect(sheet.getCell('Q4').result).toBe(-193.5)
+  for (const column of ['D', 'F', 'K', 'N', 'O', 'Q']) expect(sheet.getCell(column + '4').formula).toBeTruthy()
+  expect(sheet.getCell('K4').formula).toContain('G4+SUM(H4)-SUM(I4)-F4+SUM(J4)')
+  expect(sheet.getCell('K4').result).toBe(16)
+  expect(sheet.getCell('N4').result).toBe(-1)
+  expect(sheet.getCell('O4').result).toBe(-86)
+  expect(sheet.getCell('Q4').formula).toContain('O4*P4')
   expect(sheet.getCell('D6').result).toBe(100)
   expect(sheet.getCell('F6').text).toBe('')
   expect(sheet.getCell('C5').value).toBe('999999999999.12345678')
@@ -808,6 +812,8 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   expect(sheet.getCell('B5').value).toBe(0.00000001)
   expect(sheet.getCell('A5').note).toContain('只读快照')
   expect(sheet.getCell('C4').protection.locked).toBe(false)
+  expect(sheet.getCell('H4').protection.locked).toBe(false)
+  expect(sheet.getCell('I4').protection.locked).toBe(false)
   expect(sheet.getCell('D4').protection?.locked ?? true).toBe(true)
   expect(sheet.getCell('C5').protection?.locked ?? true).toBe(true)
   expect(sheet.getCell('A218').text).toBe('215-尾项物料中文（千克）')
@@ -815,20 +821,21 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   expect(raw.getCell('A216').value).toBe(215)
   expect(raw.getCell('B2').text).toBe('M1')
   expect((sheet.getCell('A3').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FF24374C')
-  expect((sheet.getCell('K3').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FF63477E')
+  expect((sheet.getCell('L3').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FF63477E')
   expect((sheet.getCell('C4').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FFFFF6DC')
   expect((sheet.getCell('C5').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FFFFE6AC')
-  expect((sheet.getCell('M4').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FFF1EBF8')
+  expect((sheet.getCell('N4').fill as ExcelJS.FillPattern).fgColor?.argb).toBe('FFF1EBF8')
   expect(sheet.getColumn('A').width).toBe(42)
-  expect(sheet.getColumn('K').width).toBe(16)
+  expect(sheet.getColumn('L').width).toBe(16)
   expect(sheet.views[0]).toMatchObject({ xSplit: 1, ySplit: 3 })
-  expect(sheet.getCell('P4').numFmt).toBe('0.00;[Red]-0.00;0.00')
+  expect(sheet.getCell('Q4').numFmt).toBe('0.00;[Red]-0.00;0.00')
+  expect(sheet.getCell('N4').numFmt ?? 'General').toBe('General')
   expect(raw.views[0]).toMatchObject({ySplit:1})
-  expect(sheet.autoFilter).toBe('A3:P218')
+  expect(sheet.autoFilter).toBe('A3:Q218')
   expect(raw.autoFilter).toBe('A1:H216')
   expect(sheet.pageSetup.printTitlesRow).toBe('1:3')
   expect(raw.pageSetup.printTitlesRow).toBe('1:1')
-  expect(sheet.pageSetup.printArea).toBe('A1:P218')
+  expect(sheet.pageSetup.printArea).toBe('A1:Q218')
   expect(raw.pageSetup.printArea).toBe('A1:H216')
   expect(sheet.getCell('D218').formula).toContain('B218')
   await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
@@ -869,7 +876,7 @@ test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄�
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(() => page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const wrapper = page.locator('.inventory-grid-scroll')
-    await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1440)
+    await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1448)
     const card = (await page.locator('.inventory-workbook').boundingBox())!
     const viewport = await page.evaluate(() => window.document.documentElement.clientWidth)
     const gutter = width <= 760 ? 20 : 24
@@ -891,7 +898,7 @@ test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄�
       expect(size.background).toBe('rgb(255, 248, 217)')
     }
     const table = page.getByRole('table', { name: '盘点台账', exact: true })
-    expect(await table.getByRole('columnheader').count()).toBe(16)
+    expect(await table.getByRole('columnheader').count()).toBe(17)
     await expect(table.locator('thead small')).toHaveCount(0)
     const styles = await table.locator('tbody th').first().evaluate((element) => ({
       align: getComputedStyle(element).textAlign,

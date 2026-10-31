@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 /** 固定业务列计算，不执行用户提供的脚本或任意公式；空白与零严格区分。 */
 @Component
 public class InventoryCalculator {
-    public static final Set<String> INPUT_COLUMNS = Set.of("C", "E", "G", "I", "K", "L", "O");
+    public static final Set<String> INPUT_COLUMNS = Set.of("C", "E", "G", "transferIn", "transferOut", "I", "K", "L", "O");
 
     public void validate(Map<String, Map<String, BigDecimal>> inputs, int rowCount) {
         if (inputs == null || inputs.size() > rowCount) throw invalid();
@@ -38,9 +38,10 @@ public class InventoryCalculator {
         if(price==null) price=referencePrice;
         BigDecimal d = b == null ? null : b.add(zero(c));
         BigDecimal f = b == null || c == null || e == null ? null : d.subtract(e);
-        BigDecimal h = g == null || f == null ? null : g.subtract(f);
+        BigDecimal currentStock = g == null ? null : g.add(zero(inputs.get("transferIn"))).subtract(zero(inputs.get("transferOut")));
+        BigDecimal h = currentStock == null || f == null ? null : currentStock.subtract(f);
         BigDecimal j = h == null ? null : h.add(i);
-        BigDecimal m = k == null && g == null ? null : (k == null ? g : k).add(l);
+        BigDecimal m = k == null && currentStock == null ? null : (k == null ? currentStock : k).add(l);
         BigDecimal n = m == null || f == null ? null : m.subtract(f).add(i);
         BigDecimal p = n == null ? null : n.signum() >= 0 ? BigDecimal.ZERO : price == null ? null : n.multiply(price);
         result.put("B", b); result.put("D", d); result.put("F", f); result.put("H", h);

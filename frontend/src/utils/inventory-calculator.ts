@@ -1,6 +1,6 @@
 import type { InventoryMaterial, Numeric } from '../types/inventory'
 
-export const inputColumns = ['C', 'E', 'G', 'I', 'K', 'L', 'O'] as const
+export const inputColumns = ['C', 'E', 'G', 'transferIn', 'transferOut', 'I', 'K', 'L', 'O'] as const
 export const ledgerColumns = [
   ['B', '昨存'],
   ['C', '进货'],
@@ -8,9 +8,10 @@ export const ledgerColumns = [
   ['E', '销售'],
   ['F', '应存'],
   ['G', '现存'],
-  ['H', '差异'],
+  ['transferIn', '调入'],
+  ['transferOut', '调出'],
   ['I', '报废'],
-  ['J', '报废后差异'],
+  ['J', '差异'],
   ['K', '绝对调整'],
   ['L', '相对调整'],
   ['M', '调整后现存'],
@@ -72,9 +73,10 @@ export function calculateInventoryRow(
     price = inputs.O?.trim() ? number('O') : referencePrice == null ? null : parseQuantity(referencePrice)
   const d = b === null ? null : b + (c ?? 0n)
   const f = b === null || c === null || e === null ? null : d! - e
-  const h = g === null || f === null ? null : g - f
+  const currentStock = g === null ? null : g + (number('transferIn') ?? 0n) - (number('transferOut') ?? 0n)
+  const h = currentStock === null || f === null ? null : currentStock - f
   const j = h === null ? null : h + i
-  const m = k === null && g === null ? null : (k ?? g)! + l
+  const m = k === null && currentStock === null ? null : (k ?? currentStock)! + l
   const n = m === null || f === null ? null : m - f + i
   const p = n === null ? null : n >= 0n ? 0n : price === null ? null : n * price
   return {

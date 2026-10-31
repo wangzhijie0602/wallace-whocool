@@ -64,6 +64,25 @@ class InventoryModuleTests {
         calculator.validate(Map.of("0",numbers("C","0.00000001","K","0")),1);
     }
 
+    @Test void transfersChangeCurrentStockDifferencesAndMoneyExactly() {
+        var inputs=numbers("C","10","E","20","G","80","transferIn","2.1","transferOut","0.2","I","1","L","-0.1","O","2.5");
+        calculator.validate(Map.of("0",inputs),1);
+        var row=calculator.row(material("100"),inputs);
+        assertThat(row.inputs().get("G")).isEqualByComparingTo("80");
+        assertThat(row.calculated().get("H")).isEqualByComparingTo("-8.1");
+        assertThat(row.calculated().get("J")).isEqualByComparingTo("-7.1");
+        assertThat(row.calculated().get("M")).isEqualByComparingTo("81.8");
+        assertThat(row.calculated().get("N")).isEqualByComparingTo("-7.2");
+        assertThat(row.calculated().get("P")).isEqualByComparingTo("-18");
+        inputs.put("K",BigDecimal.ZERO);
+        assertThat(calculator.row(material("100"),inputs).calculated().get("M")).isEqualByComparingTo("-0.1");
+        var blank=calculator.row(material("100"),numbers("C","0","E","0","transferIn","2")).calculated();
+        assertThat(blank.get("H")).isNull();
+        assertThat(blank.get("M")).isNull();
+        assertThatThrownBy(()->calculator.validate(Map.of("0",numbers("transferIn","0.000000001")),1)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->calculator.validate(Map.of("0",numbers("transferOut","1000000000001")),1)).isInstanceOf(ApiException.class);
+    }
+
     @Test void javaTransportSignsRequestsAndKeepsAccountSessionsSeparate() throws Exception {
         try (var upstream = new FakeUpstream()) {
             var client=upstream.client();

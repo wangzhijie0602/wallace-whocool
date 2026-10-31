@@ -6,7 +6,12 @@ import { inputColumns, ledgerColumns } from './inventory-calculator'
 
 const ledgerHeaders = ['名称', ...ledgerColumns.map(([, label]) => label)]
 const sourceHeaders = ['序号', '物料编码', '名称', '单位', '实盘数量', '理论数量', '调整后数量', '账面数量']
-const ledgerWidths = [42, 12, 12, 12, 12, 12, 12, 12, 12, 16, 16, 16, 16, 16, 12, 12]
+const ledgerWidths = [42, ...ledgerColumns.map(([column]) => ['J', 'K', 'L', 'M', 'N'].includes(column) ? 16 : 12)]
+type LedgerColumn = typeof ledgerColumns[number][0]
+// 存储键保持稳定，Excel 的实际列随显示顺序变化。
+const excelColumns = Object.fromEntries(ledgerColumns.map(([column], index) => [column, String.fromCharCode(66 + index)])) as Record<LedgerColumn, string>
+const lastExcelColumn = excelColumns.P
+const moneyColumn = (column: LedgerColumn) => column === 'O' || column === 'P'
 const sourceWidths = [14, 18, 38, 14, 14, 14, 14, 14]
 const theme = { text: '20283E', header: '24374C', adjustmentHeader: '63477E', border: 'CAD4E0', negative: 'C43C45' }
 const rowLabel = (source: InventoryMaterial) => `${source.index + 1}-${source.name}${source.unit ? `（${source.unit}）` : ''}`
@@ -35,20 +40,21 @@ function bodyColor(index: number, column: number, raw = false) {
   if (raw) return alternate ? 'E4EDF7' : 'FFFFFF'
   if (column <= 2) return alternate ? 'D4E1F0' : 'EAF0F7'
   if (inputColumns.includes(ledgerColumns[column - 2]?.[0] as typeof inputColumns[number])) return alternate ? 'FFE6AC' : 'FFF6DC'
-  if ([13, 14, 16].includes(column)) return alternate ? 'DED1ED' : 'F1EBF8'
+  if (['M', 'N', 'P'].includes(ledgerColumns[column - 2]?.[0] || '')) return alternate ? 'DED1ED' : 'F1EBF8'
   return alternate ? 'E4EDF7' : 'FFFFFF'
 }
 
 // 按每行真实位置构造公式；业务含义与网页计算器保持一致。
 function formulas(row: number): Record<string, string> {
+  const cell = (column: LedgerColumn) => excelColumns[column] + row
+  const currentStock = `${cell('G')}+SUM(${cell('transferIn')})-SUM(${cell('transferOut')})`
   return {
-    D: `IF(ISNUMBER(B${row}),SUM(B${row},C${row}),"")`,
-    F: `IF(COUNT(B${row},C${row},E${row})=3,D${row}-E${row},"")`,
-    H: `IF(COUNT(F${row},G${row})=2,G${row}-F${row},"")`,
-    J: `IF(ISNUMBER(H${row}),SUM(H${row},I${row}),"")`,
-    M: `IF(COUNT(G${row},K${row})>0,IF(ISNUMBER(K${row}),K${row},G${row})+SUM(L${row}),"")`,
-    N: `IF(COUNT(F${row},M${row})=2,M${row}-F${row}+SUM(I${row}),"")`,
-    P: `IF(ISNUMBER(N${row}),IF(N${row}<0,IF(ISNUMBER(O${row}),N${row}*O${row},""),0),"")`,
+    D: `IF(ISNUMBER(${cell('B')}),SUM(${cell('B')},${cell('C')}),"")`,
+    F: `IF(COUNT(${cell('B')},${cell('C')},${cell('E')})=3,${cell('D')}-${cell('E')},"")`,
+    J: `IF(COUNT(${cell('F')},${cell('G')})=2,${currentStock}-${cell('F')}+SUM(${cell('I')}),"")`,
+    M: `IF(COUNT(${cell('G')},${cell('K')})>0,IF(ISNUMBER(${cell('K')}),${cell('K')},${currentStock})+SUM(${cell('L')}),"")`,
+    N: `IF(COUNT(${cell('F')},${cell('M')})=2,${cell('M')}-${cell('F')}+SUM(${cell('I')}),"")`,
+    P: `IF(ISNUMBER(${cell('N')}),IF(${cell('N')}<0,IF(ISNUMBER(${cell('O')}),${cell('N')}*${cell('O')},""),0),"")`,
   }
 }
 
@@ -68,13 +74,13 @@ function prepareSheet(sheet: Worksheet, data: LedgerExportData, raw: boolean) {
   sheet.getRow(headerRow).height = 30
   sheet.getRow(headerRow).eachCell((cell, column) => {
     cell.font = { name: 'Microsoft YaHei', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + (!raw && column >= 11 ? theme.adjustmentHeader : theme.header) } }
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + (!raw && column >= ledgerColumns.findIndex(([key]) => key === 'K') + 2 ? theme.adjustmentHeader : theme.header) } }
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
     cell.border = Object.fromEntries(['top', 'bottom', 'left', 'right'].map((side) => [side, { style: 'thin', color: { argb: 'FF' + theme.border } }]))
   })
   widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width })
   sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: Math.max(headerRow, data.rows.length + headerRow), column: headers.length } }
-  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: `1:${headerRow}`, printArea: `A1:${raw ? 'H' : 'P'}${data.rows.length + headerRow}` }
+  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: `1:${headerRow}`, printArea: `A1:${raw ? 'H' : lastExcelColumn}${data.rows.length + headerRow}` }
   sheet.headerFooter.oddFooter = '&L' + data.storeName.replace(/&/g, '&&') + '&R第 &P 页 / 共 &N 页'
 }
 
@@ -101,13 +107,13 @@ export async function exportLedgerExcel(data: LedgerExportData) {
     const numericLines = Math.max(1, ...item.cells.map((value, position) => Math.ceil((value?.length ?? 0) / ledgerWidths[position + 1]!)))
     row.height = Math.max(25, Math.ceil(textWidth / 42) * 14 + 6, snapshot ? numericLines * 14 + 6 : 25)
     if (snapshot) row.getCell(1).note = '本行包含超过 Excel 15 位有效数字的值，按网页当前结果保留为只读快照。请在网页修改后重新导出。'
-    for (let column = 1; column <= 16; column++) {
+    for (let column = 1; column <= ledgerHeaders.length; column++) {
       const cell = row.getCell(column), input = inputColumns.includes(ledgerColumns[column - 2]?.[0] as typeof inputColumns[number])
       cell.font = { name: 'Microsoft YaHei', size: 10, color: { argb: 'FF' + (snapshot && column > 1 && item.cells[column - 2]?.startsWith('-') ? theme.negative : theme.text) } }
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + bodyColor(index, column) } }
       cell.alignment = { vertical: 'middle', horizontal: column === 1 ? 'left' : 'right', wrapText: true }
       cell.numFmt = snapshot && column > 1 && typeof excelNumber(item.cells[column - 2] ?? null) === 'string'
-        ? '@' : column >= 15 ? '0.00;[Red]-0.00;0.00' : 'General'
+        ? '@' : column > 1 && moneyColumn(ledgerColumns[column - 2]![0]) ? '0.00;[Red]-0.00;0.00' : 'General'
       cell.protection = { locked: !input || snapshot }
       cell.border = Object.fromEntries(['top', 'bottom', 'left', 'right'].map((side) => [side, { style: 'thin', color: { argb: 'FF' + theme.border } }]))
     }
@@ -123,7 +129,7 @@ export async function exportLedgerExcel(data: LedgerExportData) {
       cell.border = row.getCell(1).border
     }
   }
-  if (data.rows.length) sheet.addConditionalFormatting({ ref: `H4:P${data.rows.length + 3}`, rules: [{ type: 'cellIs', operator: 'lessThan', formulae: [0], priority: 1, style: { font: { color: { argb: 'FF' + theme.negative } } } }] })
+  if (data.rows.length) sheet.addConditionalFormatting({ ref: `H4:${lastExcelColumn}${data.rows.length + 3}`, rules: [{ type: 'cellIs', operator: 'lessThan', formulae: [0], priority: 1, style: { font: { color: { argb: 'FF' + theme.negative } } } }] })
   for (const target of [sheet, raw]) await target.protect('123456', { autoFilter: true, selectLockedCells: true, selectUnlockedCells: true, spinCount: 10000 })
   sheet.getCell('A1').note = '工作表保护口令：123456。保护用于避免误改来源数据和公式，不用于数据加密。'
   const buffer = await workbook.xlsx.writeBuffer()
@@ -146,7 +152,7 @@ export async function exportLedgerPdf(data: LedgerExportData) {
     const unit = (1190.55 - 48 - weights.length * 6 - 1) / weights.reduce((sum, value) => sum + value, 0)
     return weights.map((value) => value * unit)
   }
-  const header = (labels: string[], raw = false): TableCell[] => labels.map((text, index) => ({ text, color: '#ffffff', fillColor: '#' + (!raw && index >= 10 ? theme.adjustmentHeader : theme.header), alignment: 'center', margin: [0, 3, 0, 3] }))
+  const header = (labels: string[], raw = false): TableCell[] => labels.map((text, index) => ({ text, color: '#ffffff', fillColor: '#' + (!raw && index >= ledgerColumns.findIndex(([key]) => key === 'K') + 1 ? theme.adjustmentHeader : theme.header), alignment: 'center', margin: [0, 3, 0, 3] }))
   const layout = {
     hLineWidth: () => .4, vLineWidth: () => .4,
     hLineColor: () => '#' + theme.border, vLineColor: () => '#' + theme.border,
@@ -161,7 +167,7 @@ export async function exportLedgerPdf(data: LedgerExportData) {
       { table: { headerRows: 1, dontBreakRows: true, widths: widths(ledgerWidths),
         body: [header(ledgerHeaders), ...data.rows.map((item, index): TableCell[] => [
           { text: rowLabel(item.source), fillColor: '#' + bodyColor(index, 1) },
-          ...item.cells.map((value, position): TableCell => ({ text: position >= 13 ? money(value) : value ?? '', fillColor: '#' + bodyColor(index, position + 2), alignment: 'right', color: '#' + (value?.startsWith('-') ? theme.negative : theme.text) })),
+          ...item.cells.map((value, position): TableCell => ({ text: moneyColumn(ledgerColumns[position]![0]) ? money(value) : value ?? '', fillColor: '#' + bodyColor(index, position + 2), alignment: 'right', color: '#' + (value?.startsWith('-') ? theme.negative : theme.text) })),
         ])],
       }, layout },
       { pageBreak: 'before', table: { headerRows: 1, dontBreakRows: true, widths: widths(sourceWidths),
