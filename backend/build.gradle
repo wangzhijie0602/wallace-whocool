@@ -41,4 +41,5 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test') {
     useJUnitPlatform()
+    systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
 }

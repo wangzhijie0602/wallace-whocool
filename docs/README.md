@@ -12,6 +12,7 @@
 - [盘点与网页台账](development/inventory.md)
 
 - [满意堡账号管理](development/manyibao-accounts.md)
+- [满意堡账号固定代理与 HTTPS 边界](development/manyibao-proxy.md)
 
 - [用户模块扩展与当前验证状态](development/user-module.md)
 

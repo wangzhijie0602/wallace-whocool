@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "components": {
-    "backend": "1.0.1",
+    "backend": "1.0.2",
     "frontend": "1.0.1"
   }
 }

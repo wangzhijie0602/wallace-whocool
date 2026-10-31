@@ -27,6 +27,7 @@ python scripts/extract-manyibao-native-contract.py 'E:\root\Documents\codex\hls�
 ## 已对齐的HTTP请求内容
 
 - 地址固定为 `https://mobile.whocool.cn`，保持接口路径及GET/POST方法不变；生产必须协商到HTTP/2，否则明确报错，不悄悄降级。
+- 移动端和销售 BI 的 HTTPS 出口统一经账号持久绑定的 CONNECT 代理；更换只发生在连接或 TLS/协议故障时，禁止直连及证书校验降级，见 [账号固定代理](manyibao-proxy.md)。
 - 签名查询参数顺序为 `method`、`reqtime`、`sign`。逐份校验原始抓包的签名确实符合当前HMAC-SHA1算法；时间戳每次生成，签名跟随当次时间戳。
 - 登录JSON字段顺序为 `passWord`、`userName`、`code`，保留当前账号和密码值。
 - 登录后的 `x-token-mini` 和 `x-token` 使用本次登录返回的同一个token；登录请求不附加它们。

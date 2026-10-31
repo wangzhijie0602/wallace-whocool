@@ -1,27 +1,19 @@
 package com.wallace.whocool.service;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.Proxy;
-import java.net.ProxySelector;
-import java.net.SocketAddress;
 import java.net.URI;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Flow;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -63,7 +55,8 @@ public class ManyibaoClient {
     public static final String SCRAP_CATALOG = "/pss/applets/business/inventory/store/scrap/get_scrap_material";
     private static final Set<String> ALLOWED = Set.of(SALES_MODULES, LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE,
             SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
-    private final HttpClient http;
+    private final HttpClient testHttp;
+    private final ManyibaoProxyPool proxies;
     private final SecureRandom random = new SecureRandom();
     private final JsonMapper json;
     private final ManyibaoResponseParser parser;
@@ -93,7 +86,12 @@ public class ManyibaoClient {
     public ManyibaoClient(JsonMapper json,
             @Value("${app.manyibao.base-url:https://mobile.whocool.cn}") String baseUrl,
             @Value("${app.manyibao.passport-key}") String passportKey,
-            @Value("${app.manyibao.request-interval-ms:1200}") long intervalMillis) {
+            @Value("${app.manyibao.request-interval-ms:1200}") long intervalMillis, ManyibaoProxyPool proxies) {
+        this(json,baseUrl,passportKey,intervalMillis,"https://hkbi2.whocool.cn",java.time.Clock.systemUTC(),proxies);
+    }
+
+    /** 只允许本机协议测试直连；生产构造必须注入代理池。 */
+    public ManyibaoClient(JsonMapper json,String baseUrl,String passportKey,long intervalMillis) {
         this(json,baseUrl,passportKey,intervalMillis,"https://hkbi2.whocool.cn");
     }
 
@@ -101,6 +99,10 @@ public class ManyibaoClient {
         this(json,baseUrl,passportKey,intervalMillis,salesOrigin,java.time.Clock.systemUTC());
     }
     ManyibaoClient(JsonMapper json,String baseUrl,String passportKey,long intervalMillis,String salesOrigin,java.time.Clock clock) {
+        this(json,baseUrl,passportKey,intervalMillis,salesOrigin,clock,null);
+    }
+    ManyibaoClient(JsonMapper json,String baseUrl,String passportKey,long intervalMillis,String salesOrigin,
+            java.time.Clock clock,ManyibaoProxyPool proxies) {
         this.clock=clock;
         URI bi=URI.create(salesOrigin);
         if (!(salesOrigin.equals("https://hkbi2.whocool.cn") || ("http".equals(bi.getScheme()) && "127.0.0.1".equals(bi.getHost())
@@ -121,13 +123,11 @@ public class ManyibaoClient {
         this.baseUrl = baseUrl.replaceAll("/$", "");
         this.passportKey = passportKey;
         this.intervalMillis = Math.max(0, intervalMillis);
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
-                .version(production ? HttpClient.Version.HTTP_2 : HttpClient.Version.HTTP_1_1)
-                .followRedirects(HttpClient.Redirect.NEVER).proxy(new ProxySelector() {
-                    @Override public List<Proxy> select(URI uri) { return List.of(Proxy.NO_PROXY); }
-                    @Override public void connectFailed(URI uri, SocketAddress address, IOException error) { }
-                }).build();
-
+        if (production && proxies == null) throw new IllegalArgumentException("A proxy pool is required for Manyibao HTTPS");
+        this.proxies = proxies;
+        this.testHttp = proxies == null ? HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
+                .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(HttpClient.Builder.NO_PROXY).build() : null;
     }
 
     public synchronized List<InventoryModels.Summary> recent(ManyibaoAccount account, String password) {
@@ -135,6 +135,9 @@ public class ManyibaoClient {
     }
 
     public synchronized PageView<InventoryModels.Summary> page(ManyibaoAccount account, String password, int page) {
+        return withProxy(account, () -> inventoryPage(account,password,page));
+    }
+    private PageView<InventoryModels.Summary> inventoryPage(ManyibaoAccount account,String password,int page) {
         if (page < 1) throw new IllegalArgumentException("Invalid inventory page");
         Session session = session(account, password);
         JsonNode result = authenticated(account, session, password, LIST, ordered("stockType", "month_inventory",
@@ -156,6 +159,9 @@ public class ManyibaoClient {
     }
 
     public synchronized InventoryModels.Snapshot detail(ManyibaoAccount account, String password, String remoteId) {
+        return withProxy(account, () -> inventoryDetail(account,password,remoteId));
+    }
+    private InventoryModels.Snapshot inventoryDetail(ManyibaoAccount account,String password,String remoteId) {
         if (!remoteId.matches("[0-9]{1,32}")) throw malformed();
         Session session = session(account, password);
         authenticated(account, session, password, DETAIL, ordered("id", remoteId, "operationType", "查看"));
@@ -163,6 +169,9 @@ public class ManyibaoClient {
     }
 
     public synchronized PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page) {
+        return withProxy(account, () -> fetchDemandPage(account,password,page));
+    }
+    private PageView<DemandModels.Delivery> fetchDemandPage(ManyibaoAccount account,String password,int page) {
         if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid demand page");
         Session session = session(account, password);
         JsonNode data = authenticated(account, session, password, DEMAND_LIST, ordered("billType", "YQS,DQS",
@@ -191,6 +200,9 @@ public class ManyibaoClient {
     }
 
     public synchronized List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
+        return withProxy(account, () -> fetchDemandDetails(account,password,requested));
+    }
+    private List<DemandModels.Detail> fetchDemandDetails(ManyibaoAccount account,String password,DemandModels.Delivery requested) {
         if (!requested.id().matches("[0-9]{1,32}")) throw malformedDemand();
         Session session = session(account,password);
         if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
@@ -209,6 +221,9 @@ public class ManyibaoClient {
         return new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_INVALID_DEMAND_DATA", "满意堡返回的要货数据不完整或门店不匹配，请刷新后重试");
     }
     public synchronized PageView<ScrapModels.Bill> scrapPage(ManyibaoAccount account, String password, int page) {
+        return withProxy(account, () -> fetchScrapPage(account,password,page));
+    }
+    private PageView<ScrapModels.Bill> fetchScrapPage(ManyibaoAccount account,String password,int page) {
         if (page < 1 || page > 1500) throw new IllegalArgumentException("Invalid scrap page");
         Session session = session(account,password);
         JsonNode data = authenticated(account,session,password,SCRAP_LIST,ordered("page",ordered("pageSize",10,"currentPage",page),
@@ -231,12 +246,18 @@ public class ManyibaoClient {
     }
 
     public synchronized ScrapModels.Catalog scrapCatalog(ManyibaoAccount account,String password) {
+        return withProxy(account, () -> fetchScrapCatalog(account,password));
+    }
+    private ScrapModels.Catalog fetchScrapCatalog(ManyibaoAccount account,String password) {
         Session session=session(account,password);
         authenticated(account,session,password,SCRAP_CATALOG,ordered());
         return parser.scrapCatalog(lastRawResponseJson);
     }
 
     public synchronized ScrapModels.Detail scrapDetail(ManyibaoAccount account,String password,ScrapModels.Bill requested) {
+        return withProxy(account, () -> fetchScrapDetail(account,password,requested));
+    }
+    private ScrapModels.Detail fetchScrapDetail(ManyibaoAccount account,String password,ScrapModels.Bill requested) {
         if(!requested.id().matches("[0-9]{1,32}")) throw malformedScrap();
         Session session=session(account,password);
         if(!session.storeId().equals(requested.storeId())) throw malformedScrap();
@@ -249,6 +270,9 @@ public class ManyibaoClient {
     /** 按账号复用BI会话；每次点击重新确认门店、权限并请求销售报表，不缓存结果。 */
     public synchronized com.wallace.whocool.vo.SalesModels.Report sales(ManyibaoAccount account, String password,
             LocalDate start, LocalDate end) {
+        return withProxy(account, () -> fetchSales(account,password,start,end));
+    }
+    private com.wallace.whocool.vo.SalesModels.Report fetchSales(ManyibaoAccount account,String password,LocalDate start,LocalDate end) {
         if (start==null || end==null || start.getYear()<2000 || end.getYear()>2099 || start.isAfter(end))
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SALES_RANGE","请选择有效的日期范围");
         Session current=session(account,password);
@@ -268,20 +292,20 @@ public class ManyibaoClient {
         boolean reused=cached!=null && cached.mobile()==current && cached.context().equals(context)
                 && clock.instant().isBefore(cached.expires()) && salesCookiesValid(cached);
         if (!reused) salesSessions.remove(account.id());
-        var bi=reused ? cached : openSalesSession(current,context,referer);
+        var bi=reused ? cached : openSalesSession(account.id(),current,context,referer);
         try {
             return fetchSalesReport(account.id(),bi,referer,start,end);
         } catch(ApiException error) {
             // 仅已复用会话明确认证或CSRF失效时重建一次；限流、网络及业务错误不自动重试。
             if(reused && (error.code().equals("SALES_AUTH_REJECTED") || error.code().equals("SALES_CSRF_REJECTED")))
-                return fetchSalesReport(account.id(),openSalesSession(current,context,referer),referer,start,end);
+                return fetchSalesReport(account.id(),openSalesSession(account.id(),current,context,referer),referer,start,end);
             throw error;
         }
     }
 
-    private SalesSession openSalesSession(Session mobile,Map<String,String> context,String referer) {
+    private SalesSession openSalesSession(long accountId,Session mobile,Map<String,String> context,String referer) {
         var cookies=new java.net.CookieManager(null,java.net.CookiePolicy.ACCEPT_ORIGINAL_SERVER);
-        String csrf=SalesReportProtocol.csrf(biRequest(SalesReportProtocol.DASHBOARD,referer,null,null,cookies));
+        String csrf=SalesReportProtocol.csrf(biRequest(accountId,SalesReportProtocol.DASHBOARD,referer,null,null,cookies));
         return new SalesSession(mobile,java.util.Collections.unmodifiableMap(new LinkedHashMap<>(context)),cookies,csrf,salesCookieNames(cookies),clock.instant().plus(SALES_SESSION_IDLE));
     }
 
@@ -290,7 +314,7 @@ public class ManyibaoClient {
         try {
             String chartReferer=referer+"&conditions="+java.net.URLEncoder.encode(json.writeValueAsString(
                     SalesReportProtocol.refererConditions(start,end)),StandardCharsets.UTF_8).replace("+","%20");
-            String raw=biRequest(SalesReportProtocol.CHART,chartReferer,SalesReportProtocol.payload(bi.context(),start,end),bi.csrf(),bi.cookies());
+            String raw=biRequest(accountId,SalesReportProtocol.CHART,chartReferer,SalesReportProtocol.payload(bi.context(),start,end),bi.csrf(),bi.cookies());
             var report=SalesReportProtocol.parse(json.readTree(raw),start,end);
             salesSessions.entrySet().removeIf(entry->!clock.instant().isBefore(entry.getValue().expires()));
             if(salesSessions.size()>=512 && !salesSessions.containsKey(accountId)) salesSessions.clear();
@@ -316,7 +340,7 @@ public class ManyibaoClient {
         return authenticatedReply(account,session,password,path,body,SALES_USER_AGENT).node();
     }
 
-    private String biRequest(String path,String referer,Object payload,String csrf,java.net.CookieManager cookies) {
+    private String biRequest(long accountId,String path,String referer,Object payload,String csrf,java.net.CookieManager cookies) {
         if (!path.equals(SalesReportProtocol.DASHBOARD) && !path.equals(SalesReportProtocol.CHART))
             throw new IllegalArgumentException("Unsupported sales endpoint");
         URI uri=URI.create(payload==null ? referer : salesOrigin+path);
@@ -337,7 +361,7 @@ public class ManyibaoClient {
                     .header("Sec-Fetch-Site","same-origin").header("Sec-Fetch-Mode","cors").header("Sec-Fetch-Dest","empty")
                     .header("sugar-company", "").header("share-lang", "")
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload),StandardCharsets.UTF_8));
-            var response=http.send(builder.build(),ignored->new LimitedBody());
+            var response=send(accountId,builder.build(),ignored->new LimitedHttpBody(32 * 1024 * 1024));
             cookies.put(uri,response.headers().map());
             if(response.statusCode()==429) {
                 String retry=response.headers().firstValue("Retry-After").orElse("");
@@ -380,10 +404,10 @@ public class ManyibaoClient {
             return current;
         }
         forgetSession(account.id());
-        JsonNode login = request(LOGIN, ordered("passWord", password, "userName", account.username(),
+        JsonNode login = request(account.id(),LOGIN, ordered("passWord", password, "userName", account.username(),
                 "code", placeholderCode()), null);
         String token = text(login.path("data"), "token", 16384, true);
-        JsonNode profile = request(PROFILE, null, token).path("data").path("loginUser").path("sysUser");
+        JsonNode profile = request(account.id(),PROFILE, null, token).path("data").path("loginUser").path("sysUser");
         if (!profile.isObject() || !identifier(profile.path("id"))) throw malformed();
         String username = text(profile, "username", 256, false);
         if (!username.isEmpty() && !username.equals(account.username())) throw malformed();
@@ -399,6 +423,27 @@ public class ManyibaoClient {
     private void forgetSession(long accountId) {
         sessions.remove(accountId); sessionAccess.remove(accountId); salesSessions.remove(accountId);
     }
+
+    /** 所有远端操作均为只读查询；换代理时重建整个登录及 BI 会话，最多尝试三个代理。 */
+    private <T> T withProxy(ManyibaoAccount account,java.util.function.Supplier<T> operation) {
+        for (int attempt = 0; ; attempt++) {
+            try { return operation.get(); }
+            catch (ApiException error) {
+                if (!ManyibaoProxyPool.FAILED.equals(error.code())) throw error;
+                forgetSession(account.id());
+                if (attempt >= 2) throw error;
+            }
+        }
+    }
+
+    private <T> HttpResponse<T> send(long accountId,HttpRequest request,HttpResponse.BodyHandler<T> handler)
+            throws IOException,InterruptedException {
+        if (proxies != null) return proxies.send(accountId,request,handler);
+        URI uri=request.uri();
+        if (!"http".equals(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost()))
+            throw new IllegalArgumentException("Direct requests are restricted to loopback protocol tests");
+        return testHttp.send(request,handler);
+    }
     private JsonNode authenticated(ManyibaoAccount account, Session original,String password,String path,Object body) {
         var reply=authenticatedReply(account,original,password,path,body,USER_AGENT);
         lastRawResponseJson=reply.rawJson();
@@ -411,7 +456,7 @@ public class ManyibaoClient {
                 forgetSession(account.id());
                 throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_STORE_CHANGED","满意堡账号所属门店已变化，请重新获取");
             }
-            try { return requestReply(path,body,active.token(),userAgent); }
+            try { return requestReply(account.id(),path,body,active.token(),userAgent); }
             catch(ApiException error) {
                 if(!error.code().equals("MANYIBAO_SESSION_EXPIRED")) throw error;
                 forgetSession(account.id());
@@ -427,11 +472,11 @@ public class ManyibaoClient {
     private static final String SALES_USER_AGENT = USER_AGENT.replace("0xf2541d41","0xf2541f38").replace("XWEB/25560","XWEB/25799");
     private static final String REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/376/page-frame.html";
 
-    private JsonNode request(String path,Object body,String token) {return requestReply(path,body,token).node();}
-    private Reply requestReply(String path, Object body, String token) {
-        return requestReply(path,body,token,USER_AGENT);
+    private JsonNode request(long accountId,String path,Object body,String token) {return requestReply(accountId,path,body,token).node();}
+    private Reply requestReply(long accountId,String path, Object body, String token) {
+        return requestReply(accountId,path,body,token,USER_AGENT);
     }
-    private Reply requestReply(String path, Object body, String token,String userAgent) {
+    private Reply requestReply(long accountId,String path, Object body, String token,String userAgent) {
         if (!ALLOWED.contains(path)) throw new IllegalArgumentException("Unsupported Manyibao endpoint");
         try {
             long wait = nextRequestAt - System.currentTimeMillis();
@@ -445,7 +490,7 @@ public class ManyibaoClient {
             if (token != null) builder.header("x-token-mini", token).header("x-token", token);
             if (body == null) builder.GET();
             else builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body), StandardCharsets.UTF_8));
-            var response = http.send(builder.build(), ignored -> new LimitedBody());
+            var response = send(accountId,builder.build(), ignored -> new LimitedHttpBody(32 * 1024 * 1024));
             if (baseUrl.startsWith("https:") && response.version() != HttpClient.Version.HTTP_2)
                 throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_PROTOCOL_MISMATCH", "满意堡未协商到小程序使用的HTTP/2协议，请稍后重试");
             int status = response.statusCode();
@@ -556,22 +601,4 @@ public class ManyibaoClient {
                 ? "满意堡登录失败，请检查该账号和密码" : "满意堡登录或业务校验已失效，请重新获取");
     }
     private ApiException malformed() { return new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_INVALID_DATA", "满意堡返回的盘点数据不完整或门店不匹配，未保存本次数据"); }
-    private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final CompletableFuture<byte[]> body = new CompletableFuture<>();
-        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        private Flow.Subscription subscription;
-        @Override public CompletionStage<byte[]> getBody() { return body; }
-        @Override public void onSubscribe(Flow.Subscription subscription) { this.subscription = subscription; subscription.request(1); }
-        @Override public void onNext(List<ByteBuffer> buffers) {
-            for (ByteBuffer buffer : buffers) {
-                if ((long)bytes.size() + buffer.remaining() > 32 * 1024 * 1024) {
-                    subscription.cancel(); body.completeExceptionally(new IllegalStateException("Response limit exceeded")); return;
-                }
-                byte[] chunk = new byte[buffer.remaining()]; buffer.get(chunk); bytes.writeBytes(chunk);
-            }
-            subscription.request(1);
-        }
-        @Override public void onError(Throwable error) { body.completeExceptionally(error); }
-        @Override public void onComplete() { body.complete(bytes.toByteArray()); }
-    }
 }

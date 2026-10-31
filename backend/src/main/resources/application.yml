@@ -50,6 +50,9 @@ app:
     request-interval-ms: 1200
     encryption-key: ${MANYIBAO_ENCRYPTION_KEY:}
     key-file: ${MANYIBAO_KEY_FILE:./manyibao-accounts.key}
+    proxy:
+      # 提取接口不接收业务凭据；满意堡业务流量只允许经代理建立 HTTPS CONNECT 隧道。
+      api-url: ${MANYIBAO_PROXY_API_URL:}
   bootstrap-admin:
     username: ${APP_BOOTSTRAP_ADMIN_USERNAME:admin}
     password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
