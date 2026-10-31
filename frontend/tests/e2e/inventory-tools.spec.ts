@@ -1,0 +1,344 @@
+import { expect, test, type Page } from '@playwright/test'
+import { calculateInventoryRow } from '../../src/utils/inventory-calculator'
+import { evaluateLedgerExpression } from '../../src/utils/ledger-calculator'
+import { prepareInventoryImport, type ImportSource } from '../../src/utils/inventory-import'
+import type { InventoryLedger } from '../../src/types/inventory'
+import type { DemandDelivery, DemandSummary } from '../../src/types/demand'
+import type { SalesReport } from '../../src/types/sales'
+
+const ledgerId = '00000000-0000-4000-8000-000000001100'
+const path = `/inventory/accounts/11/ledgers/${ledgerId}`
+const now = '2026-11-01T10:00:00Z'
+function ledgerFixture(): InventoryLedger {
+  return {
+    id: ledgerId, accountId: 11, documentId: 1100, version: 0, name: '十月盘点台账',
+    inventoryDate: '2026-09-30', module: '盘点', createdAt: now, updatedAt: now, period: '2026-10',
+    info: { remoteId: '900', storeId: '11', storeName: '门店A', orgCode: 'ORG', busiDate: '2026-09-30', billNo: 'INV-1', status: '' },
+    rows: [
+      ['M1', '鸡肉', '千克'], ['M2', '餐盒', '盒'], ['001', '调味料', '盒'], ['M3', '油', '升'],
+    ].map(([code, name, unit], index) => {
+      const source = { index, code: code!, name: name!, unit: unit!, factQty: '100', theryQty: null, adjustedQty: null, accQty: null }
+      const inputs = { C: index === 2 ? '3' : '9', E: '8', G: '6', I: '1', K: '0', L: '2', O: '3.5' }
+      return { source, inputs, calculated: calculateInventoryRow(source, inputs) }
+    }),
+  }
+}
+const stock: ImportSource[] = [
+  { code: 'M1', name: '鸡肉', unit: '克', quantity: '1500', issueLines: 0 },
+  { code: 'M1', name: '鸡肉', unit: '千克', quantity: '0.5', issueLines: 0 },
+  { code: 'M2', name: '餐盒', unit: '袋', quantity: '3', issueLines: 0 },
+  { code: '001', name: '调味料', unit: '盒', quantity: '0', issueLines: 0 },
+  { code: 'M3', name: '油', unit: '升', quantity: null, issueLines: 1 },
+  { code: '999', name: '外部物料', unit: '盒', quantity: '7', issueLines: 0 },
+]
+const summary: DemandSummary = {
+  orderCount: 1, deliveryCount: 2, lineCount: 6, cachedCount: 2, fetchedCount: 0,
+  stock: stock.map(row => ({ ...row, issueLines: row.issueLines || 0 })), goods: [{
+    code: 'DELIVERY-X', name: '未匹配货物', specification: '', unit: '箱', quantity: '2', missingQuantityLines: 0,
+    mapping: { materialCode: '', materialName: '', standardUnit: '', factor: null, conversionUnit: '', quantity: null, status: '配送编码未匹配' },
+    price: null, amount: null, priceVaries: false, unitPrice: null,
+  }], sources: [],
+}
+const report: SalesReport = {
+  record: { id: 'sales-1', startDate: '2026-10-01', endDate: '2026-10-31', fetchedAt: now, lineCount: 2, name: '', version: 0 },
+  rows: [{ code: 'M1', name: '菜单鸡肉', quantity: '999' }],
+  usage: {
+    materials: [
+      { code: 'M1', name: '鸡肉', unit: '千克', quantity: '2.12345678915' },
+      { code: 'M2', name: '餐盒', unit: '盒', quantity: '0' },
+    ], details: [], categories: [{ label: '排除类别', rows: [{ code: 'P1', name: '赠品', quantity: '2' }] }],
+    issues: [{ code: 'P2', name: '缺配方商品', quantity: '1', reason: '未维护配方' }],
+  }, rawResponseJson: '{}',
+}
+function delivery(index: number, count: number): DemandDelivery {
+  return { id: 'D' + index, storeId: '11', storeName: '门店A', billNo: 'PS-' + index,
+    upBillNo: index < 2 || (count > 30 && index === 30) ? 'YH-ONE' : 'YH-' + String(index).padStart(3, '0'),
+    deliverDate: '2026-10-02', supplierId: 'S1', supplierName: '供应商A', billType: '配送' }
+}
+async function setup(page: Page, options: { orderCount?: number; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean } = {}) {
+  let ledger = ledgerFixture(), failSummary = options.failSummaryOnce
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const queries: number[] = [], summaries: string[][] = [], sales: { startDate: string; endDate: string }[] = []
+  const saves: unknown[] = []
+  const account = { id: 11, username: 'store-a', storeName: '门店A', remark: '', createdAt: now, updatedAt: now }
+  await page.context().route(/^https?:\/\/[^/]+\/api\//, async route => {
+    const request = route.request(), url = new URL(request.url()), endpoint = url.pathname.replace('/api', '')
+    if (endpoint === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member@example.com', email: null, displayName: '成员', roles: ['USER'], permissions: [], directPermissions: [], superAdmin: false, enabled: true, createdAt: now } })
+    if (endpoint === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
+    if (endpoint === '/manyibao-accounts/11') return route.fulfill({ json: account })
+    if (endpoint === '/manyibao-accounts') return route.fulfill({ json: { items: [account], total: 1 } })
+    if (endpoint === `/manyibao-accounts/11/inventory/ledgers/${ledgerId}`) {
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON()
+        expect(body.version).toBe(ledger.version)
+        saves.push(body)
+        ledger = { ...ledger, version: ledger.version + 1, rows: ledger.rows.map(row => ({ ...row, inputs: body.inputs[row.source.index] || {}, calculated: calculateInventoryRow(row.source, body.inputs[row.source.index] || {}) })) }
+      }
+      return route.fulfill({ json: ledger })
+    }
+    if (endpoint === '/manyibao-accounts/11/demand/query') {
+      const pageNumber = Number(url.searchParams.get('page')), count = options.orderCount ?? 3
+      queries.push(pageNumber)
+      const items = Array.from({ length: count }, (_, index) => delivery(index, count)).slice((pageNumber - 1) * 30, pageNumber * 30)
+      if (pageNumber === options.badPage && items.length) items[0] = delivery(0, count)
+      return route.fulfill({ json: { items, total: count, page: pageNumber, size: 30 } })
+    }
+    if (endpoint === '/manyibao-accounts/11/demand/summary') {
+      summaries.push(request.postDataJSON().deliveryIds)
+      if (options.delaySummary) await gate
+      if (failSummary) { failSummary = false; return route.fulfill({ status: 422, json: { message: '要货汇总失败，请重试' } }) }
+      return route.fulfill({ json: summary }).catch(() => {})
+    }
+    if (endpoint === '/manyibao-accounts/11/sales/query') {
+      sales.push(request.postDataJSON())
+      if (options.delaySales) await gate
+      return route.fulfill({ json: report }).catch(() => {})
+    }
+    return route.fulfill({ status: 404, json: { message: '测试未定义的请求：' + endpoint } })
+  })
+  await page.goto(path)
+  await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toBeVisible()
+  return { queries, summaries, sales, saves, release, ledger: () => ledger }
+}
+const cell = (page: Page, index: number, column: string) => page.locator(`input[data-row="${index}"][data-column="${column}"]`)
+async function openImport(page: Page, kind: 'purchase' | 'sales') {
+  await page.getByRole('button', { name: '导入台账信息' }).click()
+  await page.getByRole('menuitem', { name: kind === 'purchase' ? '导入进货信息' : '导入销售信息', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: kind === 'purchase' ? '导入进货信息' : '导入销售信息', exact: true })
+  await expect(drawer).toBeVisible()
+  return drawer
+}
+
+test('计算器精确处理优先级、括号、负数和重复小数，并拒绝脚本与无效运算', () => {
+  expect(evaluateLedgerExpression('0.1+0.2')).toBe('0.3')
+  expect(evaluateLedgerExpression('（12+3）×2−4÷2')).toBe('28')
+  expect(evaluateLedgerExpression('-2 * -(3+4)')).toBe('14')
+  expect(evaluateLedgerExpression('1 / 3 * 3')).toBe('1')
+  expect(evaluateLedgerExpression('-1 / 6')).toBe('-0.16666667')
+  for (const expression of ['1/0', 'alert(1)', '2(3)', '(1+2', '1..2', '1e9', '1000000000001']) expect(() => evaluateLedgerExpression(expression)).toThrow()
+})
+
+test('导入按完整编码精确换算后覆盖，保留零、前导零、未匹配和其他列', () => {
+  const ledger = ledgerFixture(), inputs = Object.fromEntries(ledger.rows.map(row => [row.source.index, { ...row.inputs }])) as Record<string, Record<string, string>>
+  const plan = prepareInventoryImport(ledger, inputs, 'C', stock)
+  expect(plan.changes).toEqual([{ index: 0, before: '9', value: '2' }, { index: 2, before: '3', value: '0' }])
+  expect(plan.entries.find(row => row.code === 'M2')?.reason).toContain('单位无法换算')
+  expect(plan.entries.find(row => row.code === 'M3')?.reason).toContain('数量不完整')
+  expect(plan.entries.find(row => row.code === '999')?.status).toBe('unmatched')
+  for (const change of plan.changes) inputs[change.index]!.C = change.value
+  expect(prepareInventoryImport(ledger, inputs, 'C', stock).changes).toEqual([])
+  expect(inputs[0]!.E).toBe('8')
+  expect(inputs[1]!.C).toBe('9')
+  expect(inputs[3]!.C).toBe('9')
+})
+
+test('同编码任一来源无效时不导入部分合计，重复目标和数量越界均跳过', () => {
+  const ledger = ledgerFixture()
+  const source = { code: 'M1', name: '鸡肉', unit: '千克', quantity: '1' }
+  for (const other of [{ ...source, quantity: null }, { ...source, unit: '箱' }, { ...source, quantity: '1000000000001' }, { ...source, quantity: 'abc' }]) {
+    expect(prepareInventoryImport(ledger, {}, 'C', [source, other]).changes).toEqual([])
+  }
+  ledger.rows.push({ ...ledger.rows[0]!, source: { ...ledger.rows[0]!.source, index: 9 } })
+  expect(prepareInventoryImport(ledger, {}, 'C', [source]).entries[0]!.reason).toContain('重复行')
+})
+
+test('销售数量精确合并后仅四舍五入一次到8位小数', () => {
+  const ledger = ledgerFixture()
+  const source = { code: 'M1', name: '鸡肉', unit: '千克', quantity: '0.000000004' }
+  const plan = prepareInventoryImport(ledger, {}, 'E', [source, source])
+  expect(plan.changes[0]!.value).toBe('0.00000001')
+  expect(plan.entries[0]!.rounded).toBe(true)
+})
+
+test('右侧计算器默认收起，可用箭头展开、键盘计算并收起，不修改台账', async ({ page }) => {
+  const state = await setup(page)
+  await expect(page.getByLabel('计算器面板')).toHaveCount(0)
+  await page.getByRole('button', { name: '展开计算器' }).click()
+  await page.getByRole('textbox', { name: '计算器算式' }).fill('(0.1 + 0.2) × 10')
+  await page.getByRole('textbox', { name: '计算器算式' }).press('Enter')
+  await expect(page.getByLabel('计算结果')).toHaveText('3')
+  await page.getByRole('button', { name: '清空算式' }).click()
+  await page.getByRole('textbox', { name: '计算器算式' }).fill('1 / 0')
+  await page.getByRole('textbox', { name: '计算器算式' }).press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('不能除以 0')
+  await page.getByRole('button', { name: '收起计算器' }).click()
+  await expect(page.getByRole('button', { name: '展开计算器' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toEqual([])
+})
+
+test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且保存后可重开', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const state = await setup(page)
+  await page.getByRole('textbox', { name: '搜索物料', exact: true }).fill('鸡肉')
+  let drawer = await openImport(page, 'purchase')
+  const bounds = await drawer.boundingBox()
+  expect(bounds!.width).toBeCloseTo(1440 * 0.8, 0)
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.summaries).toEqual([['D0', 'D1']])
+  await expect(drawer.getByRole('row').filter({ hasText: '单位无法换算' })).toContainText('M2')
+  await expect(drawer.getByRole('row').filter({ hasText: '汇总数量不完整' })).toContainText('M3')
+  await expect(drawer.getByRole('row').filter({ hasText: '台账中没有此盘点编码' })).toContainText('999')
+  await drawer.getByText('查看未计入的来源', { exact: true }).click()
+  await expect(drawer.getByText('DELIVERY-X 未匹配货物：配送编码未匹配')).toBeVisible()
+  expect(state.saves).toEqual([])
+  await page.screenshot({ path: testInfo.outputPath('purchase-desktop.png'), fullPage: true })
+  await drawer.getByRole('button', { name: '导入进货列', exact: true }).click()
+  await expect(drawer).toHaveCount(0)
+  await expect(cell(page, 0, 'C')).toHaveValue('2')
+  await page.getByRole('textbox', { name: '搜索物料', exact: true }).clear()
+  await expect(cell(page, 2, 'C')).toHaveValue('0')
+  await expect(cell(page, 1, 'C')).toHaveValue('9')
+  await expect(cell(page, 3, 'C')).toHaveValue('9')
+  await expect(cell(page, 0, 'E')).toHaveValue('8')
+  await expect(cell(page, 0, 'G')).toHaveValue('6')
+  drawer = await openImport(page, 'purchase')
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('heading', { name: /导入预览/ })).toContainText('0 行待更新 · 2 行已一致')
+  await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  const saved = page.waitForResponse(response => response.url().endsWith(`/inventory/ledgers/${ledgerId}`) && response.request().method() === 'PUT')
+  await page.getByRole('button', { name: '保存台账', exact: true }).click()
+  await saved
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toHaveLength(1)
+  expect(state.ledger().rows[0]!.inputs).toMatchObject({ C: '2', E: '8', G: '6', K: '0' })
+  await page.reload()
+  await expect(cell(page, 0, 'C')).toHaveValue('2')
+  await expect(cell(page, 2, 'C')).toHaveValue('0')
+})
+
+test('销售按所选日期查询配方耗用，显示缺配方来源，导入销售列且保留其他行', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const state = await setup(page)
+  const drawer = await openImport(page, 'sales')
+  const start = drawer.getByPlaceholder('开始日期'), end = drawer.getByPlaceholder('结束日期')
+  await expect(start).toHaveValue('2026-10-01')
+  await expect(end).toHaveValue('2026-10-31')
+  await start.fill('2026-10-05'); await start.press('Tab')
+  await end.fill('2026-10-10'); await end.press('Tab')
+  await drawer.getByRole('heading', { name: '导入销售信息', exact: true }).click()
+  await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.sales).toEqual([{ startDate: '2026-10-05', endDate: '2026-10-10' }])
+  await expect(drawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('2.12345679')
+  await drawer.getByText('查看未计入的来源', { exact: true }).click()
+  await expect(drawer.getByText('P2 缺配方商品：未维护配方')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('sales-desktop.png'), fullPage: true })
+  await drawer.getByRole('button', { name: '导入销售列', exact: true }).click()
+  await expect(cell(page, 0, 'E')).toHaveValue('2.12345679')
+  await expect(cell(page, 1, 'E')).toHaveValue('0')
+  await expect(cell(page, 2, 'E')).toHaveValue('8')
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+  expect(state.saves).toEqual([])
+})
+
+test('要货跨页合并、筛选保留选择，列表不完整时阻止计算', async ({ page }) => {
+  const state = await setup(page, { orderCount: 95, badPage: 4 })
+  const drawer = await openImport(page, 'purchase')
+  await expect(drawer.getByRole('status')).toContainText('已加载 90 / 95')
+  expect(state.queries).toEqual([1, 2, 3])
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
+  await drawer.getByRole('searchbox', { name: '搜索导入货单' }).fill('YH-089')
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-089 D89', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.summaries[0]).toEqual(['D0', 'D1', 'D30', 'D89'])
+  await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+  await expect(drawer.getByText('货单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '计算要货', exact: true })).toBeDisabled()
+  await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+})
+
+test('汇总失败可重试，变更选择立即使预览失效，取消保留原值', async ({ page }) => {
+  await setup(page, { failSummaryOnce: true })
+  const drawer = await openImport(page, 'purchase')
+  const selection = drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
+  await selection.check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByText('要货汇总失败，请重试', { exact: true })).toBeVisible()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  await selection.uncheck()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+})
+
+test('关闭面板后的迟到汇总不会修改台账或污染新销售面板', async ({ page }) => {
+  const state = await setup(page, { delaySummary: true })
+  const drawer = await openImport(page, 'purchase')
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect.poll(() => state.summaries.length).toBe(1)
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  const salesDrawer = await openImport(page, 'sales')
+  state.release()
+  await salesDrawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  await expect(salesDrawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('2.12345679')
+  await salesDrawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+  await expect(cell(page, 0, 'E')).toHaveValue('8')
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+})
+
+test('手机计算器和80%导入面板保持屏幕内，表格独立横向滚动', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await setup(page)
+  await page.getByRole('button', { name: '展开计算器' }).click()
+  const calculator = await page.getByLabel('计算器面板').boundingBox()
+  expect(calculator!.x).toBeGreaterThanOrEqual(0)
+  expect(calculator!.x + calculator!.width).toBeLessThanOrEqual(390)
+  await page.screenshot({ path: testInfo.outputPath('calculator-mobile.png'), fullPage: true })
+  await page.getByRole('button', { name: '收起计算器' }).click()
+  const drawer = await openImport(page, 'purchase')
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  const bounds = await drawer.boundingBox()
+  expect(bounds!.width).toBeCloseTo(312, 0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({ path: testInfo.outputPath('purchase-mobile.png'), fullPage: true })
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  const salesDrawer = await openImport(page, 'sales')
+  await expect.poll(async () => Math.round((await salesDrawer.boundingBox())!.x)).toBe(78)
+  await page.screenshot({ path: testInfo.outputPath('sales-mobile.png'), fullPage: true })
+  expect(await salesDrawer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await salesDrawer.getByPlaceholder('开始日期').click()
+  const calendar = page.locator('.inventory-import-date-popper:visible')
+  await expect(calendar).toBeVisible()
+  const calendarBounds = await calendar.boundingBox()
+  expect(calendarBounds!.x).toBeGreaterThanOrEqual(0)
+  expect(calendarBounds!.x + calendarBounds!.width).toBeLessThanOrEqual(390)
+  expect(calendarBounds!.y + calendarBounds!.height).toBeLessThanOrEqual(844)
+  const saturday = await calendar.locator('.el-date-range-picker__content.is-left th').last().boundingBox()
+  expect(saturday!.x + saturday!.width).toBeLessThanOrEqual(calendarBounds!.x + calendarBounds!.width)
+  await page.screenshot({ path: testInfo.outputPath('sales-calendar-mobile.png'), fullPage: true })
+})
+
+test('修改销售日期会取消旧计算，迟到响应不恢复旧预览', async ({ page }) => {
+  const state = await setup(page, { delaySales: true })
+  const drawer = await openImport(page, 'sales')
+  await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  await expect.poll(() => state.sales.length).toBe(1)
+  const end = drawer.getByPlaceholder('结束日期')
+  await end.fill('2026-10-20'); await end.press('Tab')
+  await drawer.getByRole('heading', { name: '导入销售信息', exact: true }).click()
+  state.release()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  await expect(drawer.getByRole('button', { name: '导入销售列', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.sales[1]).toEqual({ startDate: '2026-10-01', endDate: '2026-10-20' })
+  await expect(drawer.getByText(/2026-10-01 至 2026-10-20/)).toBeVisible()
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(cell(page, 0, 'E')).toHaveValue('8')
+})

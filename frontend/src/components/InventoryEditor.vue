@@ -31,6 +31,9 @@ import { errorMessage } from '../api/errors'
 import InventoryLedgerName from './InventoryLedgerName.vue'
 import { notifyLedgerChanged } from '../utils/inventory-events'
 import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf, rawHeaders } from '../utils/inventory-export'
+import InventoryCalculator from './InventoryCalculator.vue'
+import InventoryImportDrawer from './InventoryImportDrawer.vue'
+import type { InventoryImportKind, InventoryImportPayload } from '../utils/inventory-import'
 const props = defineProps<{
   account: ManyibaoAccount
   document?: InventoryDocument
@@ -53,6 +56,7 @@ const dirty = ref(false),
 const materialQuery = ref(''),
   grid = ref<HTMLTableElement | null>(null)
 const exporting = ref(false)
+const importKind = ref<InventoryImportKind | null>(null)
 let generation = 0
 const controller = new AbortController()
 const current = (token: number, id: number) =>
@@ -280,6 +284,24 @@ function edit(index: number, column: string, event: Event) {
   inputs[index]![column] = (event.target as HTMLInputElement).value
   dirty.value = true
 }
+function openImport(kind: InventoryImportKind) {
+  if (ledger.value && !busy.value && !exporting.value) importKind.value = kind
+}
+function applyImport(value: InventoryImportPayload) {
+  const target = ledger.value
+  if (!target || busy.value || target.id !== value.ledgerId || account.value.id !== value.accountId) return
+  const indices = new Set(target.rows.map(row => row.source.index))
+  if (!value.changes.length || value.changes.some(change => !indices.has(change.index)
+    || (inputs[change.index]?.[value.column] || '') !== change.before)) {
+    ElMessage.warning('台账内容已变化，请核对预览后重新导入。')
+    return
+  }
+  for (const change of value.changes) inputs[change.index]![value.column] = change.value
+  dirty.value = true
+  activeTab.value = 'ledger'
+  importKind.value = null
+  ElMessage.success(`已导入${value.column === 'C' ? '进货' : '销售'}数量，共 ${value.changes.length} 行。请保存台账。`)
+}
 function focusCell(index: number, column: string) {
   grid.value
     ?.querySelector<HTMLInputElement>(
@@ -406,6 +428,10 @@ defineExpose({ confirmClose: discard })
         </p>
       </div>
       <div class="inventory-actions">
+        <ElDropdown v-if="ledger && activeTab === 'ledger'" trigger="click" :disabled="!!busy || exporting" @command="openImport">
+          <ElButton :disabled="!!busy || exporting" aria-label="导入台账信息">导入 <span aria-hidden="true">▾</span></ElButton>
+          <template #dropdown><ElDropdownMenu><ElDropdownItem command="purchase">导入进货信息</ElDropdownItem><ElDropdownItem command="sales">导入销售信息</ElDropdownItem></ElDropdownMenu></template>
+        </ElDropdown>
         <ElButton
           v-if="ledger"
           type="primary"
@@ -536,4 +562,6 @@ defineExpose({ confirmClose: discard })
       </table>
     </div>
   </section>
+  <InventoryCalculator v-if="ledger && activeTab === 'ledger'" :key="ledger.id" :suspended="!!importKind" />
+  <InventoryImportDrawer v-if="ledger && importKind" :key="`${account.id}-${ledger.id}-${importKind}`" :kind="importKind" :account="account" :ledger="ledger" :inputs="inputs" @close="importKind = null" @apply="applyImport" />
 </template>

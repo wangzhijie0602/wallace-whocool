@@ -1,0 +1,264 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElDatePicker, ElDrawer, ElTag } from 'element-plus'
+import type { ManyibaoAccount } from '../api/manyibao'
+import type { InventoryLedger } from '../types/inventory'
+import type { DemandDelivery } from '../types/demand'
+import { demandApi } from '../api/demand'
+import { salesApi } from '../api/sales'
+import { errorMessage } from '../api/errors'
+import { groupDemand } from '../utils/demand'
+import { prepareInventoryImport, type ImportSource, type InventoryImportKind, type InventoryImportPayload } from '../utils/inventory-import'
+
+const props = defineProps<{
+  kind: InventoryImportKind
+  account: ManyibaoAccount
+  ledger: InventoryLedger
+  inputs: Record<string, Record<string, string>>
+}>()
+const emit = defineEmits<{ close: []; apply: [value: InventoryImportPayload] }>()
+const purchase = computed(() => props.kind === 'purchase')
+const column = computed(() => purchase.value ? 'C' as const : 'E' as const)
+const title = computed(() => purchase.value ? '导入进货信息' : '导入销售信息')
+const rows = ref<DemandDelivery[]>([]), total = ref(0), loadedPage = ref(0), pendingPage = ref(0)
+const loading = ref(false), listError = ref(''), needsRefresh = ref(false)
+const month = ref<string | null>(null), search = ref(''), selected = ref(new Set<string>())
+const calculating = ref(false), calculationError = ref(''), sources = ref<ImportSource[] | null>(null)
+const warnings = ref<string[]>([]), resultDescription = ref('')
+const dates = ref<[string, string] | null>(defaultDates(props.ledger.period))
+let alive = true, listGeneration = 0, calculationGeneration = 0
+let listController = new AbortController(), calculationController = new AbortController()
+const context = [props.account.id, props.ledger.id, props.kind] as const
+const current = () => alive && props.account.id === context[0] && props.ledger.id === context[1] && props.kind === context[2]
+const groups = computed(() => groupDemand(rows.value))
+const visible = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase()
+  return groups.value.filter(group => (!month.value || group.info.deliverDate.startsWith(month.value + '-'))
+    && (!query || [group.orderNo, group.info.storeName, group.info.supplierName, ...group.children.map(child => child.billNo)]
+      .join(' ').toLocaleLowerCase().includes(query)))
+})
+const selectedGroups = computed(() => groups.value.filter(group => selected.value.has(group.key)))
+const selectedIds = computed(() => [...new Set(selectedGroups.value.flatMap(group => group.children.map(child => child.id)))])
+const allSelected = computed(() => visible.value.length > 0 && visible.value.every(group => selected.value.has(group.key)))
+const hasMore = computed(() => rows.value.length < total.value)
+const plan = computed(() => sources.value === null ? null : prepareInventoryImport(props.ledger, props.inputs, column.value, sources.value))
+const skippedCount = computed(() => plan.value?.entries.filter(entry => entry.status === 'blocked' || entry.status === 'unmatched').length || 0)
+
+function defaultDates(period: string): [string, string] | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(period)
+  if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return null
+  const last = new Date(Number(match[1]), Number(match[2]), 0).getDate()
+  return [period + '-01', period + '-' + String(last).padStart(2, '0')]
+}
+function invalidateCalculation() {
+  calculationController.abort(); calculationGeneration++
+  calculating.value = false; calculationError.value = ''; sources.value = null
+  warnings.value = []; resultDescription.value = ''
+}
+watch(() => selectedIds.value.join('\n'), invalidateCalculation, { flush: 'sync' })
+watch(dates, invalidateCalculation, { deep: true, flush: 'sync' })
+watch(() => [props.account.id, props.ledger.id, props.kind], () => {
+  if (!current()) { stop(); emit('close') }
+})
+function toggle(key: string) {
+  const next = new Set(selected.value)
+  if (next.has(key)) next.delete(key); else next.add(key)
+  selected.value = next
+}
+function selectVisible() {
+  const next = new Set(selected.value), remove = allSelected.value
+  for (const group of visible.value) { if (remove) next.delete(group.key); else next.add(group.key) }
+  selected.value = next
+}
+async function fetchPage(refresh = false) {
+  if (!current() || loading.value || calculating.value || (!refresh && (needsRefresh.value || !hasMore.value))) return
+  listController.abort(); listController = new AbortController()
+  const signal = listController.signal, token = ++listGeneration
+  if (refresh) {
+    invalidateCalculation(); selected.value = new Set(); rows.value = []
+    total.value = 0; loadedPage.value = 0; needsRefresh.value = false
+  }
+  loading.value = true; listError.value = ''
+  try {
+    // 与要货页一致：初次串行获取三页，随后按需追加，不并发请求上游。
+    for (let index = 0; index < (refresh ? 3 : 1); index++) {
+      const page = loadedPage.value + 1
+      pendingPage.value = page
+      const { data } = await demandApi.query(context[0], page, signal)
+      if (!current() || token !== listGeneration || signal.aborted) return
+      const known = new Set(rows.value.map(row => row.id))
+      if (data.page !== page || data.size !== 30 || !Number.isSafeInteger(data.total) || data.total < 0
+        || data.items.length !== Math.min(30, Math.max(0, data.total - (page - 1) * 30))
+        || (loadedPage.value > 0 && total.value !== data.total)
+        || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
+        needsRefresh.value = true
+        throw new Error('货单列表发生变化或分页不完整，请刷新后重新选择。')
+      }
+      rows.value = [...rows.value, ...data.items]; total.value = data.total; loadedPage.value = page
+      if (!hasMore.value) break
+    }
+  } catch (cause) {
+    if (current() && token === listGeneration) listError.value = needsRefresh.value
+      ? '货单列表发生变化或分页不完整，请刷新后重新选择。' : errorMessage(cause)
+  } finally {
+    if (current() && token === listGeneration) { loading.value = false; pendingPage.value = 0 }
+  }
+}
+function loadAtBottom(event: Event) {
+  const target = event.target as HTMLElement
+  if (!month.value && !search.value.trim() && !listError.value && target.scrollTop > 0
+    && target.scrollHeight - target.scrollTop - target.clientHeight < 40) void fetchPage()
+}
+async function calculate() {
+  if (!current() || calculating.value || loading.value) return
+  if (purchase.value ? !selectedIds.value.length || needsRefresh.value : !dates.value?.[0] || !dates.value?.[1]) return
+  invalidateCalculation(); calculationController = new AbortController()
+  const token = ++calculationGeneration, signal = calculationController.signal
+  calculating.value = true
+  try {
+    if (purchase.value) {
+      const ids = [...selectedIds.value]
+      const { data } = await demandApi.summary(context[0], ids, signal)
+      if (!current() || token !== calculationGeneration || signal.aborted) return
+      sources.value = data.stock
+      warnings.value = data.goods.filter(row => !row.mapping.materialCode || row.mapping.quantity === null || row.missingQuantityLines > 0)
+        .map(row => `${row.code} ${row.name}：${row.mapping.status || '数量或盘点编码未完善'}`)
+      resultDescription.value = `已汇总 ${data.orderCount} 张货单、${data.deliveryCount} 张配送单，使用换算后的盘点物料数量。`
+    } else {
+      const [start, end] = dates.value!
+      const { data } = await salesApi.query(context[0], start, end, signal)
+      if (!current() || token !== calculationGeneration || signal.aborted) return
+      sources.value = data.usage.materials
+      warnings.value = data.usage.issues.map(row => `${row.code} ${row.name}：${row.reason}`)
+      const excluded = data.usage.categories.reduce((count, category) => count + category.rows.length, 0)
+      resultDescription.value = `${start} 至 ${end}，按销售配方计算原料耗用。${excluded ? `分类排除 ${excluded} 项商品。` : ''}`
+    }
+  } catch (cause) {
+    if (current() && token === calculationGeneration) calculationError.value = errorMessage(cause)
+  } finally {
+    if (current() && token === calculationGeneration) calculating.value = false
+  }
+}
+function apply() {
+  if (!current() || !plan.value?.changes.length || calculating.value || loading.value || needsRefresh.value) return
+  emit('apply', { accountId: context[0], ledgerId: context[1], column: column.value, changes: plan.value.changes.map(change => ({ ...change })) })
+}
+function stop() {
+  alive = false; listGeneration++; calculationGeneration++
+  listController.abort(); calculationController.abort()
+}
+onMounted(() => { if (purchase.value) void fetchPage(true) })
+onBeforeUnmount(stop)
+</script>
+
+<template>
+  <ElDrawer class="inventory-import-drawer" :model-value="true" :title="title" size="80%" direction="rtl" append-to-body :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
+    <p class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
+    <ElAlert title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
+    <section v-if="purchase" class="import-source-section" aria-label="选择要货单">
+      <div class="import-filters">
+        <label>配送月份<ElDatePicker v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="全部月份" aria-label="导入配送月份" clearable /></label>
+        <label class="import-search">搜索<input v-model="search" type="search" placeholder="单号、门店或供应商" aria-label="搜索导入货单" /></label>
+        <ElButton @click="month = null; search = ''">重置筛选</ElButton>
+        <ElButton :disabled="loading || calculating" @click="fetchPage(true)">刷新货单</ElButton>
+      </div>
+      <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
+      <div class="import-selection" aria-live="polite">
+        <span>已选 <strong>{{ selectedGroups.length }}</strong> 张货单 / <strong>{{ selectedIds.length }}</strong> 张配送单</span>
+        <ElButton text :disabled="!visible.length || loading || needsRefresh" @click="selectVisible">{{ allSelected ? '取消选择筛选结果' : '全选筛选结果' }}</ElButton>
+        <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>
+        <ElButton type="primary" :loading="calculating" :disabled="!selectedIds.length || loading || needsRefresh" @click="calculate">计算要货</ElButton>
+      </div>
+      <div class="import-orders-scroll" @scroll.passive="loadAtBottom">
+        <table class="import-table import-orders" aria-label="导入要货单">
+          <thead><tr><th>选择</th><th>要货单号 / 配送单号</th><th>配送日期</th><th>门店</th><th>供应商</th><th>单据类型</th><th>配送单</th></tr></thead>
+          <tbody><tr v-for="group in visible" :key="group.key" :class="{ selected: selected.has(group.key) }">
+            <td><input type="checkbox" :aria-label="'选择导入货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="loading || needsRefresh" @change="toggle(group.key)" /></td>
+            <td>{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td><td>{{ group.info.supplierName || '未标注' }}</td>
+            <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ group.format === 'merged' ? '合并要货' : '逐条配送' }}</ElTag></td>
+            <td><details><summary>{{ group.children.length }} 张</summary><ul><li v-for="child in group.children" :key="child.id">{{ child.billNo || child.id }}</li></ul></details></td>
+          </tr></tbody>
+        </table>
+        <p v-if="!visible.length" class="import-empty">{{ loading ? '正在获取货单…' : '暂无符合条件的货单' }}</p>
+      </div>
+      <div class="import-pagination" role="status">
+        <span>{{ loading ? `正在获取第 ${pendingPage} 页…` : `已加载 ${rows.length} / ${total} 张配送单，归类为 ${groups.length} 张货单` }}</span>
+        <ElButton v-if="!needsRefresh && (hasMore || (listError && !loadedPage))" :loading="loading" :disabled="calculating" @click="fetchPage(!loadedPage)">{{ listError ? '重试加载' : '加载下一页' }}</ElButton>
+      </div>
+    </section>
+    <section v-else class="import-source-section" aria-label="选择销售日期">
+      <p class="import-help">选择销售日期范围，按配方换算为盘点物料的耗用数量。</p>
+      <div class="import-sales-filters">
+        <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" aria-label="销售日期范围" popper-class="inventory-import-date-popper" />
+        <ElButton type="primary" :loading="calculating" :disabled="!dates?.[0] || !dates?.[1]" @click="calculate">计算销售</ElButton>
+      </div>
+    </section>
+    <ElAlert v-if="calculationError" :title="calculationError" type="error" :closable="false" show-icon />
+    <p v-if="calculating" role="status" class="import-help">{{ purchase ? '正在汇总所选要货单…' : '正在获取销售并计算原料耗用…' }} 可关闭面板取消。</p>
+    <section v-if="plan" class="import-preview" aria-label="导入预览">
+      <h3>导入预览 <span>{{ plan.changes.length }} 行待更新 · {{ plan.matchedCount - plan.changes.length }} 行已一致 · {{ skippedCount }} 项跳过</span></h3>
+      <p class="import-help">{{ resultDescription }}</p>
+      <ElAlert v-if="warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
+      <details v-if="warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
+      <div class="import-preview-scroll">
+        <table class="import-table" aria-label="物料导入预览">
+          <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th>原{{ purchase ? '进货' : '销售' }}数量</th><th>导入数量</th><th>状态</th></tr></thead>
+          <tbody><tr v-for="entry in plan.entries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
+            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td>{{ entry.reason }}</td>
+          </tr></tbody>
+        </table>
+        <p v-if="!plan.entries.length" class="import-empty">没有可导入的盘点物料，原有数量将保留。</p>
+      </div>
+    </section>
+    <template #footer>
+      <div class="import-footer"><span>{{ plan ? `将覆盖${purchase ? '进货' : '销售'}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span><ElButton @click="emit('close')">取消</ElButton><ElButton type="primary" :disabled="!plan?.changes.length || calculating || loading || needsRefresh" @click="apply">{{ purchase ? '导入进货列' : '导入销售列' }}</ElButton></div>
+    </template>
+  </ElDrawer>
+</template>
+
+<style>
+.inventory-import-drawer .el-drawer__header { margin-bottom:0; padding-bottom:16px; border-bottom:1px solid #e4ece6; }
+.inventory-import-drawer .el-drawer__body { padding:20px 24px; }
+.inventory-import-drawer .el-drawer__footer { border-top:1px solid #e4ece6; padding:16px 24px; }
+@media(max-width:760px) {
+  .inventory-import-date-popper .el-date-range-picker { width:min(350px, calc(100vw - 24px)); max-height:50vh; overflow-y:auto; }
+  .inventory-import-date-popper .el-picker-panel__body { min-width:0; }
+  .inventory-import-date-popper .el-date-range-picker__content { display:block; width:100%; }
+  .inventory-import-date-popper .el-date-range-picker__content.is-left { border-right:0; border-bottom:1px solid #e4ece6; }
+}
+</style>
+<style scoped>
+.import-context { color:#677e6e; margin:0 0 16px; font-size:13px; overflow-wrap:anywhere; }
+.import-source-section { margin:22px 0; }
+.import-filters { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; }
+.import-filters label { display:flex; flex-direction:column; gap:7px; font-size:13px; color:#647c6c; }
+.import-filters label :deep(.el-date-editor) { width:190px; }
+.import-search { flex:1; min-width:180px; }
+.import-search input { box-sizing:border-box; width:100%; height:32px; padding:6px 10px; border:1px solid #cbd9cf; border-radius:5px; font:inherit; }
+.import-selection,.import-pagination,.import-sales-filters { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:16px 0; font-size:13px; color:#617a69; }
+.import-selection .el-button + .el-button,.import-filters .el-button + .el-button { margin-left:0; }
+.import-selection > .el-button:last-child { margin-left:auto; }
+.import-orders-scroll,.import-preview-scroll { overflow:auto; border:1px solid #dce6df; border-radius:7px; }
+.import-orders-scroll { max-height:38vh; }
+.import-preview-scroll { max-height:40vh; }
+.import-table { width:100%; min-width:730px; border-collapse:collapse; font-size:13px; color:#3e5c49; }
+.import-table th { position:sticky; top:0; z-index:1; background:#f1f6f2; font-weight:500; white-space:nowrap; }
+.import-table th,.import-table td { padding:12px 14px; border-bottom:1px solid #e6ede8; text-align:left; }
+.import-table .numeric { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.import-table input[type=checkbox] { width:17px; height:17px; accent-color:#2f7357; }
+.import-table tr.selected { background:#f0f7f2; }
+.import-table tr.skipped { color:#9a7350; }
+.import-table details ul { margin:8px 0 0; padding-left:16px; }
+.import-table summary,.import-warnings summary { cursor:pointer; }
+.import-preview h3 { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:#2c5a40; font-size:16px; }
+.import-preview h3 span { font-size:12px; font-weight:400; color:#718878; }
+.import-help { font-size:13px; color:#75897c; line-height:1.7; }
+.import-warnings { margin:12px 0; font-size:13px; color:#98713c; }
+.import-warnings li { margin:6px 0; }
+.import-empty { text-align:center; padding:22px; font-size:13px; color:#7d9083; }
+.import-footer { display:flex; align-items:center; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
+.import-footer span { margin-right:auto; font-size:12px; color:#788e7e; }
+.import-footer .el-button + .el-button { margin-left:0; }
+.import-sales-filters :deep(.el-date-editor) { max-width:100%; width:350px; flex-grow:0; }
+@media(max-width:760px) { .import-footer span { flex-basis:100%; text-align:left; } .import-selection > .el-button:last-child { margin-left:0; } }
+</style>
