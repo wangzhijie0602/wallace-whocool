@@ -34,8 +34,10 @@ class ManyibaoProxyMigrationTests {
                 var before=jdbc.queryForList("SELECT * FROM manyibao_accounts ORDER BY id");
                 Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("34").load().migrate();
                 jdbc.update("INSERT INTO manyibao_account_proxies(account_id,proxy_host,proxy_port) VALUES(801,'8.8.8.8',8080)");
+                var proxyUpgrade=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("35").load();
+                assertThat(proxyUpgrade.migrate().migrationsExecuted).isEqualTo(1);
                 var latest=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).load();
-                assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
+                latest.migrate();
                 var dataSource=new DriverManagerDataSource(url,user,password);
                 var config=new Configuration(new Environment("proxy-test",new JdbcTransactionFactory(),dataSource));
                 config.setMapUnderscoreToCamelCase(true);
