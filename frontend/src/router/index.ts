@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { useManyibaoStore } from '../stores/manyibao'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -117,6 +118,8 @@ router.beforeEach(async (to) => {
   if (typeof to.meta.permission === 'string' && !auth.can(to.meta.permission))
     return { name: 'home' }
   if (to.meta.guestOnly && auth.loggedIn) return { name: 'home' }
+  if (to.meta.requiresAuth)
+    void useManyibaoStore().initialize(to.params.accountId ?? to.query.accountId)
   return true
 })
 

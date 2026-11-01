@@ -10,6 +10,7 @@
   --el-color-primary: #25675a;
   --workspace-content-width: 1200px;
   --workspace-gutter: 24px;
+  --header-control-size: 40px;
 }
 
 * {
@@ -50,6 +51,7 @@ h2 {
   font-size: 18px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .brand small {
   display: block;
@@ -234,23 +236,36 @@ h2 {
 /* 登录后的工作区页面 */
 .app-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 38px;
-  min-height: 92px;
-  padding: 20px max(var(--workspace-gutter), calc((100% - var(--workspace-content-width)) / 2));
+  gap: 24px;
+  min-height: 80px;
+  padding: 16px max(var(--workspace-gutter), calc((100% - var(--workspace-content-width)) / 2));
   background: #fff;
   border-bottom: 1px solid #e0e7df;
 }
+.app-header > .brand { height: var(--header-control-size); }
 .main-nav {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 28px;
-  font-size: 14px;
+  gap: 8px;
+  height: var(--header-control-size);
+  font-size: 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 .main-nav a {
-  padding: 10px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  height: 100%;
+  white-space: nowrap;
+  padding: 0 10px;
   color: #75827b;
   border-bottom: 2px solid transparent;
 }
@@ -265,7 +280,40 @@ h2 {
   gap: 12px;
   margin-left: auto;
   font-size: 13px;
+  flex-shrink: 0;
+  height: var(--header-control-size);
 }
+.header-store-select {
+  width: 200px;
+  min-width: 0;
+  min-height: var(--header-control-size);
+  height: var(--header-control-size);
+  padding: 0 12px;
+  border: 1px solid #d8e0d6;
+  border-radius: 8px;
+  color: #40594e;
+  background: #fff;
+  font: inherit;
+}
+.header-store-select > span { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
+.header-store-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.header-store-chevron { flex-shrink: 0; color: #819187; transition: transform .18s ease; }
+.header-store-select[aria-expanded='true'] .header-store-chevron { transform: rotate(180deg); }
+.header-store-select:hover, .header-store-select[aria-expanded='true'] { color: #25675a; border-color: #9db9aa; background: #f7faf7; }
+.header-store-select:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
+.header-store-popper.el-popper { width: min(280px, calc(100vw - 32px)); border: 1px solid #dfe7e1; border-radius: 12px; box-shadow: 0 8px 28px rgb(32 60 55 / 12%); overflow: hidden; }
+.header-store-menu { max-height: min(360px, calc(100vh - 100px)); overflow-y: auto; padding: 6px; }
+.header-store-menu .el-dropdown-menu__item { min-height: 40px; padding: 10px 12px; gap: 12px; border-radius: 7px; color: #40594e; line-height: 20px; }
+.header-store-menu .el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus) { color: #25675a; background: #f0f5f1; }
+.header-store-menu .is-current-store { color: #25675a; background: #edf4ef; }
+.header-store-option-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.header-store-option-label small { display: block; color: #8a978f; font-size: 12px; line-height: 18px; }
+.header-store-check { flex-shrink: 0; color: #25675a; }
+.header-store-menu .header-store-manage { margin-top: 6px; border-color: #e6ece7; border-radius: 0 0 7px 7px; color: #25675a; }
+.header-profile-popper.el-popper { min-width: 152px; border: 1px solid #dfe7e1; border-radius: 12px; box-shadow: 0 8px 28px rgb(32 60 55 / 12%); overflow: hidden; }
+.header-profile-menu { padding: 6px; }
+.header-profile-menu .el-dropdown-menu__item { min-height: 40px; padding: 10px 14px; border-radius: 7px; color: #40594e; line-height: 20px; }
+.header-profile-menu .el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus) { color: #25675a; background: #f0f5f1; }
 .workspace {
   width: 100%;
   min-width: 0;
@@ -386,19 +434,16 @@ h2 {
     padding: 40px 24px 60px;
   }
   .app-header {
-    gap: 18px;
-    padding: 20px var(--workspace-gutter);
+    gap: 12px;
+    padding: 16px var(--workspace-gutter);
   }
   .main-nav {
-    order: 3;
-    flex-basis: 100%;
-    gap: 24px;
+    gap: 4px;
+    font-size: 14px;
   }
+  .main-nav a { padding-inline: 8px; }
   .header-account {
     gap: 4px;
-  }
-  .header-account > span {
-    display: none;
   }
   .workspace {
     padding-bottom: 40px;
@@ -484,16 +529,10 @@ fieldset.checkbox-stack {
   outline-offset: 3px;
 }
 
-/* 个人主页入口和账号设置 */
-.profile-entry {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: #25675a;
-}
-.profile-entry.active {
-  font-weight: 600;
-}
+/* 头像菜单和账号设置 */
+.profile-menu-trigger.el-button { width: var(--header-control-size); height: var(--header-control-size); min-height: var(--header-control-size); padding: 0; border: 0; border-radius: 50%; background: transparent; }
+.profile-menu-trigger.el-button:hover, .profile-menu-trigger.el-button[aria-expanded='true'] { box-shadow: 0 0 0 2px #adc5b6; background: #f4f8f4; }
+.profile-menu-trigger:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
 .account-avatar,
 .profile-avatar {
   display: grid;
@@ -504,8 +543,8 @@ fieldset.checkbox-stack {
   border-radius: 50%;
 }
 .account-avatar {
-  width: 32px;
-  height: 32px;
+  width: var(--header-control-size);
+  height: var(--header-control-size);
 }
 .profile-avatar {
   width: 72px;
@@ -620,9 +659,6 @@ fieldset.checkbox-stack {
 .manyibao-secret-label {
   display: grid;
   gap: 12px;
-}
-.main-nav {
-  flex-wrap: wrap;
 }
 
 /* 每个满意堡账号独立的盘点工作区。 */
@@ -813,37 +849,7 @@ fieldset.checkbox-stack {
   margin-bottom: 0;
 }
 
-/* 门店共用筛选与盘点二级页面。 */
-.inventory-store-bar {
-  margin-top: 24px;
-  display: flex;
-  align-items: end;
-  gap: 16px;
-  padding: 22px 26px;
-}
-.inventory-store-bar .inventory-account-label {
-  flex: 0 1 360px;
-  min-width: 0;
-  width: 360px;
-  max-width: 100%;
-  margin: 0;
-}
-.inventory-manage-accounts {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  height: 42px;
-  padding: 0 18px;
-  border: 1px solid #cadfd2;
-  border-radius: 8px;
-  color: #25675a;
-  background: #f4f8f4;
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 500;
-}
-.inventory-manage-accounts:hover { background: #e9f1eb; border-color: #8ab49d; }
+/* 盘点二级页面。 */
 .inventory-subnav {
   display: flex;
   gap: 12px;
@@ -984,10 +990,6 @@ fieldset.checkbox-stack {
   margin-top: 0;
 }
 @media (max-width: 760px) {
-  .inventory-store-bar { padding: 20px; }
-  .inventory-store-bar .inventory-account-label { flex: 1; width: auto; }
-  .inventory-store-bar { gap: 12px; }
-  .inventory-manage-accounts { padding: 0 12px; }
   .inventory-subnav .el-button {
     flex: 1;
     min-width: 0;
@@ -1018,9 +1020,15 @@ fieldset.checkbox-stack {
     position: static;
   }
   .header-account {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
-  .profile-entry-label {
-    display: none;
-  }
+}
+@media (max-width: 1100px) {
+  .app-header .brand > span:last-child { display: none; }
+}
+@media (max-width: 600px) {
+  .header-store-select { width: 128px; }
+}
+@media (max-width: 360px) {
+  .header-store-select { width: 112px; }
 }

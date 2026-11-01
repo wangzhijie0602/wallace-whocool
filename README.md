@@ -42,7 +42,7 @@
 
 ## 项目状态
 
-当前项目版本为 `1.2.0`，新增员工排班管理，支持时间轴拖动、多段工作安排和跨周期复制；网页台账继续支持进货、销售、报废导入及调入调出计算。
+当前项目版本为 `1.2.1`，统一全站门店选择并按账号记忆，完善单行顶栏、头像菜单和独立修改密码弹窗；继续支持员工排班、跨周期复制及台账进货、销售、报废导入和调拨计算。
 
 已实现 PostgreSQL 接入、登录和角色权限管理；公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
@@ -66,7 +66,7 @@
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品版本为 `1.2.0`，后端 `1.2.0`、前端 `1.2.0`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品版本为 `1.2.1`，后端 `1.2.0`、前端 `1.2.1`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 

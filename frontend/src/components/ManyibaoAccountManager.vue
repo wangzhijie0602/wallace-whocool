@@ -12,8 +12,10 @@ import {
 } from 'element-plus'
 import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
 import { errorMessage } from '../api/errors'
+import { useManyibaoStore } from '../stores/manyibao'
 
 const props = defineProps<{ embedded?: boolean }>()
+const stores = useManyibaoStore()
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>()
 const accounts = ref<ManyibaoAccount[]>([])
 const total = ref(0)
@@ -95,6 +97,7 @@ async function save() {
     query.value = ''
     appliedQuery.value = ''
     await load()
+    await stores.refresh()
     emit('changed')
   } catch (cause) {
     formError.value = errorMessage(cause)
@@ -155,6 +158,7 @@ async function remove(account: ManyibaoAccount) {
     if (accounts.value.length === 1 && page.value > 1) page.value--
     ElMessage.success('满意堡账号已删除')
     await load()
+    await stores.refresh()
     emit('changed')
   } catch (cause) {
     error.value = errorMessage(cause)

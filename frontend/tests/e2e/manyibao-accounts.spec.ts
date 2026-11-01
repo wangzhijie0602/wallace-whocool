@@ -34,7 +34,8 @@ async function setup(
     createdAt: stamp,
     updatedAt: stamp,
   }))
-  let failList = options.failList ?? false
+  // 顶部门店与管理列表各自加载，模拟两处初次查询均失败。
+  let failedLists = options.failList ? 2 : 0
   let releaseSecret: (() => void) | undefined
   const secretGate = new Promise<void>((resolve) => {
     releaseSecret = resolve
@@ -50,8 +51,8 @@ async function setup(
         json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' },
       })
     if (path === '/manyibao-accounts' && method === 'GET') {
-      if (failList) {
-        failList = false
+      if (failedLists > 0) {
+        failedLists--
         return route.fulfill({
           status: 503,
           json: { message: '服务暂时不可用' },
@@ -201,7 +202,7 @@ test('支持备注搜索、分页及加载失败重试', async ({ page }) => {
   await setup(page, { count: 21, failList: true })
   await page.goto('/manyibao-accounts')
   await expect(page.getByText('账号列表加载失败，请重试。')).toBeVisible()
-  await page.getByRole('button', { name: '重新加载' }).click()
+  await page.getByRole('button', { name: '重新加载', exact: true }).click()
   await expect(page.getByRole('row')).toHaveCount(21)
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByRole('row')).toHaveCount(2)

@@ -15,40 +15,24 @@ const profile = reactive({
   displayName: auth.user?.displayName || '',
   currentPassword: '',
 })
-const password = reactive({
-  currentPassword: '',
-  newPassword: '',
-  confirmation: '',
-})
-const saving = ref<'profile' | 'password' | null>(null)
+const saving = ref(false)
 const accessBusy = ref(false)
 const error = ref('')
 
-async function save(kind: 'profile' | 'password') {
+async function saveProfile() {
+  if (saving.value) return
   error.value = ''
-  if (kind === 'password' && password.newPassword !== password.confirmation) {
-    error.value = '两次输入的新密码不一致。'
-    return
-  }
-  saving.value = kind
+  saving.value = true
   try {
-    if (kind === 'profile') await authApi.updateProfile(profile)
-    else
-      await authApi.changePassword({
-        currentPassword: password.currentPassword,
-        newPassword: password.newPassword,
-      })
+    await authApi.updateProfile(profile)
     profile.currentPassword = ''
-    password.currentPassword = ''
-    password.newPassword = ''
-    password.confirmation = ''
     auth.clear()
     ElMessage.success('修改成功，已有登录已退出，请重新登录')
     await router.replace({ name: 'login' })
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
-    saving.value = null
+    saving.value = false
   }
 }
 </script>
@@ -95,7 +79,7 @@ async function save(kind: 'profile' | 'password') {
           <form
             class="account-form"
             aria-label="个人资料"
-            @submit.prevent="save('profile')"
+            @submit.prevent="saveProfile"
           >
             <label
               >显示名称<input
@@ -104,7 +88,7 @@ async function save(kind: 'profile' | 'password') {
                 minlength="2"
                 maxlength="40"
                 autocomplete="nickname"
-                :disabled="saving !== null || accessBusy"
+                :disabled="saving || accessBusy"
             /></label>
             <label
               >邮箱<input
@@ -113,7 +97,7 @@ async function save(kind: 'profile' | 'password') {
                 required
                 maxlength="254"
                 autocomplete="email"
-                :disabled="saving !== null || accessBusy"
+                :disabled="saving || accessBusy"
             /></label>
             <label
               >当前密码<input
@@ -122,66 +106,18 @@ async function save(kind: 'profile' | 'password') {
                 required
                 maxlength="128"
                 autocomplete="current-password"
-                :disabled="saving !== null || accessBusy"
+                :disabled="saving || accessBusy"
             /></label>
             <ElButton
               type="primary"
               native-type="submit"
-              :loading="saving === 'profile'"
-              :disabled="saving !== null || accessBusy"
+              :loading="saving"
+              :disabled="saving || accessBusy"
               >保存资料</ElButton
             >
           </form>
         </article>
-        <article class="surface">
-          <h2>修改密码</h2>
-          <p class="description">
-            新密码为 12–128 个字符。修改后，所有设备上的已有登录都会失效。
-          </p>
-          <form
-            class="account-form"
-            aria-label="修改密码"
-            @submit.prevent="save('password')"
-          >
-            <label
-              >当前密码<input
-                v-model="password.currentPassword"
-                type="password"
-                required
-                maxlength="128"
-                autocomplete="current-password"
-                :disabled="saving !== null || accessBusy"
-            /></label>
-            <label
-              >新密码<input
-                v-model="password.newPassword"
-                type="password"
-                required
-                minlength="12"
-                maxlength="128"
-                autocomplete="new-password"
-                :disabled="saving !== null || accessBusy"
-            /></label>
-            <label
-              >确认新密码<input
-                v-model="password.confirmation"
-                type="password"
-                required
-                minlength="12"
-                maxlength="128"
-                autocomplete="new-password"
-                :disabled="saving !== null || accessBusy"
-            /></label>
-            <ElButton
-              type="primary"
-              native-type="submit"
-              :loading="saving === 'password'"
-              :disabled="saving !== null || accessBusy"
-              >更新密码</ElButton
-            >
-          </form>
-        </article>
-        <article class="surface" :inert="saving !== null || undefined">
+        <article class="surface" :inert="saving || undefined">
           <h2>角色与权限</h2>
           <UserAccessEditor :user="auth.user" @busy="accessBusy = $event" />
         </article>

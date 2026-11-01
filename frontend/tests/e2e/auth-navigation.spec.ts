@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { accountAction } from './helpers/account-menu'
 
 const permissions = ['users:read', 'users:write', 'roles:read', 'roles:write']
 const admin = {
@@ -33,6 +34,7 @@ async function mockAdministration(page: Page) {
   await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const path = new URL(route.request().url()).pathname
     const responses: Record<string, unknown> = {
+      '/api/manyibao-accounts': { items: [], total: 0 },
       '/api/admin/users': { items: [admin], total: 1, page: 1, size: 20 },
       '/api/admin/roles': roles,
       '/api/admin/permissions': availablePermissions,
@@ -174,7 +176,7 @@ test('退出后的迟到会话响应不能恢复旧登录状态', async ({ page 
     await menu(page, '用户管理').click()
     await expect(page).toHaveURL('/users', { timeout: 1500 })
     await expect.poll(() => queries).toBe(2)
-    await page.getByRole('button', { name: '退出登录' }).click()
+    await accountAction(page, '退出登录')
     await expect(page).toHaveURL('/login')
     pending.resolve()
     await expect.poll(() => delayedResponseCompleted).toBe(true)

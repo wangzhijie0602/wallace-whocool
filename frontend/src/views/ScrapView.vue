@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElDatePicker } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import ScrapSummaryDialog from '../components/ScrapSummaryDialog.vue'
-import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import type { ScrapSummary } from '../types/scrap'
-import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
+import { useManyibaoStore } from '../stores/manyibao'
 import { scrapApi } from '../api/scrap'
 import type { ScrapBill } from '../types/scrap'
 import { formatAmount } from '../utils/demand-price'
@@ -14,9 +14,8 @@ import { scrapAwaitingAmounts, scrapStatus } from '../utils/scrap'
 import { errorMessage } from '../api/errors'
 
 const route = useRoute(), router = useRouter()
-const accountManagerOpen = ref(false)
-const accounts = ref<ManyibaoAccount[]>([]), accountId = ref<number>()
-const accountLoading = ref(true), loading = ref(false), error = ref('')
+const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
+const loading = ref(false), error = ref('')
 const rows = ref<ScrapBill[]>([]), total = ref(0), loadedPage = ref(0)
 const needsRefresh = ref(false)
 const loadTrigger = ref<HTMLElement | null>(null), pendingPage = ref(0)
@@ -150,65 +149,24 @@ function onTouchMove(event: TouchEvent) {
   lastTouchY = position
 }
 function changeAccount(id?: number) {
-  if (accountId.value === id) return
   closeSummary()
   controller.abort(); generation++
-  accountId.value = id
   rows.value = []; total.value = 0; loadedPage.value = 0
   selected.value = new Set(); loading.value = false; error.value = ''; needsRefresh.value = false
   initialReady.value = false; pendingPage.value = 0
   clearFilters()
-  if (id) void fetchPage(true)
-}
-async function choose(event: Event) {
-  const id = Number((event.target as HTMLSelectElement).value) || undefined
-  changeAccount(id)
-  await router.replace({ query: id ? { accountId: id } : {} })
-}
-watch(() => route.query.accountId, value => {
-  if (accountLoading.value) return
-  const id = Number(value)
-  changeAccount(accounts.value.some(account => account.id === id) ? id : undefined)
-})
-let accountRequest = 0
-async function loadAccounts() {
-  const request = ++accountRequest
-  accountLoading.value = true
-  try {
-    const all: ManyibaoAccount[] = []
-    let page = 1, count = 0
-    do {
-      const { data } = await manyibaoApi.list(page++, '')
-      if (!alive || request !== accountRequest) return
-      all.push(...data.items); count = data.total
-      if (!data.items.length) break
-    } while (all.length < count)
-    accounts.value = all
-    const previous = accountId.value
-    const requested = previous ?? Number(route.query.accountId)
-    const first = all.find(account => account.id === requested) || (previous || !route.query.accountId ? all[0] : undefined)
-    accountLoading.value = false
-    if (first) {
-      changeAccount(first.id)
-      if (Number(route.query.accountId) !== first.id) await router.replace({ query: { accountId: first.id } })
-    } else {
-      changeAccount(undefined)
-      if (previous) await router.replace({ query: {} })
-      else if (route.query.accountId) error.value = '该满意堡账号不存在或无权访问，请重新选择。'
-    }
-  } catch (cause) {
-    if (alive && request === accountRequest) error.value = errorMessage(cause)
-  } finally {
-    if (alive && request === accountRequest) accountLoading.value = false
+  if (id) {
+    void router.replace({ query: { ...route.query, accountId: id } })
+    void fetchPage(true)
   }
 }
+watch(accountId, changeAccount, { immediate: true })
 onMounted(() => {
   lastScrollY = window.scrollY
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('wheel', onWheel, { passive: true })
   window.addEventListener('touchstart', onTouchStart, { passive: true })
   window.addEventListener('touchmove', onTouchMove, { passive: true })
-  void loadAccounts()
 })
 onBeforeRouteLeave(() => {
   closeSummary()
@@ -228,18 +186,8 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell>
-    <ManyibaoAccountDialog v-model="accountManagerOpen" @changed="loadAccounts" />
-    <section class="surface inventory-store-bar demand-account-bar">
-      <label for="scrap-account" class="inventory-account-label">门店
-        <select id="scrap-account" aria-label="门店" :value="accountId || ''" :disabled="accountLoading" @change="choose">
-          <option value="">{{ accountLoading ? '正在加载门店…' : '请选择门店' }}</option>
-          <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.storeName || account.remark || account.username }} · {{ account.username }}</option>
-        </select>
-      </label>
-      <ElButton class="inventory-manage-accounts" @click="accountManagerOpen = true">管理账号</ElButton>
-    </section>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
-    <section v-if="!accountLoading && !accounts.length && !error" class="surface demand-empty">
+    <section v-if="!accountLoading && !accounts.length && !error && !accountError" class="surface demand-empty">
       请先添加满意堡账号，再获取报废单。
       <ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton>
     </section>
@@ -291,12 +239,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.demand-account-bar { flex-wrap: wrap; margin-bottom: 22px; }
-.demand-account-bar > .el-button { margin-left: 0; }
-select, input:not([type='checkbox']) { border: 1px solid #cbd9cf; border-radius: 7px; background: white; color: #294538; padding: 10px 12px; min-height: 40px; font: inherit; }
-select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
-#scrap-account { width: 100%; min-width: 0; height: 42px; }
-.demand-panel { overflow: hidden; padding: 0; }
+input:not([type='checkbox']) { border: 1px solid #cbd9cf; border-radius: 7px; background: white; color: #294538; padding: 10px 12px; min-height: 40px; font: inherit; }
+input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
+.demand-panel { margin-top: 24px; overflow: hidden; padding: 0; }
 .demand-filters { display:grid; grid-template-columns:240px minmax(0,1fr) auto; align-items:end; gap:20px; padding:24px; }
 .demand-filters label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #617469; }
 .demand-filter-month { display:flex; flex-direction:column; gap:8px; min-width:0; }

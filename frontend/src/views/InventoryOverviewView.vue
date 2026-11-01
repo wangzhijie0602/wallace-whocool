@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -11,12 +12,12 @@ import {
   ElTooltip,
 } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
-import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import InventoryEditor from '../components/InventoryEditor.vue'
 import InventoryLedgerName from '../components/InventoryLedgerName.vue'
 import NewTabIcon from '../components/NewTabIcon.vue'
 import { inventoryChannel, notifyLedgerChanged } from '../utils/inventory-events'
-import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
+import { useManyibaoStore } from '../stores/manyibao'
+import type { ManyibaoAccount } from '../api/manyibao'
 import {
   inventoryApi,
   type InventoryDocument,
@@ -28,12 +29,9 @@ import { errorMessage } from '../api/errors'
 type Panel = 'ledgers' | 'fetch'
 const route = useRoute(),
   router = useRouter()
-const accountManagerOpen = ref(false)
+const { selectedAccount: account, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
 const panel = ref<Panel>(route.query.view === 'fetch' ? 'fetch' : 'ledgers')
-const account = ref<ManyibaoAccount | null>(null)
-const choices = ref<ManyibaoAccount[]>([]), choiceTotal = ref(0)
-const accountLoading = ref(false),
-  loading = ref(false),
+const loading = ref(false),
   error = ref('')
 const documents = ref<InventoryDocument[]>([]),
   documentTotal = ref(0),
@@ -46,19 +44,11 @@ const editorVisible = ref(false),
   editor = ref<InstanceType<typeof InventoryEditor> | null>(null)
 const editorDocument = ref<InventoryDocument>(),
   autoCreate = ref(false)
-let generation = 0,
-  accountSearch = 0
+let generation = 0
 let disposed = false
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel(inventoryChannel) : null
 let controller = new AbortController()
-const options = computed(() =>
-  account.value &&
-  !choices.value.some((choice) => choice.id === account.value!.id)
-    ? [account.value, ...choices.value]
-    : choices.value,
-)
-const storeLabel = (choice: ManyibaoAccount) =>
-  choice.storeName || choice.remark || choice.username
+const storeLabel = (choice: ManyibaoAccount) => choice.storeName || choice.remark || choice.username
 const current = (token: number, id: number, selectedPanel: Panel) =>
   generation === token &&
   account.value?.id === id &&
@@ -81,72 +71,6 @@ async function confirmClose() {
 }
 async function beforeClose(done: () => void) {
   if (await confirmClose()) done()
-}
-async function loadAccounts() {
-  const request = ++accountSearch
-  accountLoading.value = true
-  try {
-    const all: ManyibaoAccount[] = []
-    let page = 1, total = 0
-    do {
-      const { data } = await manyibaoApi.list(page++, '')
-      if (request !== accountSearch) return
-      all.push(...data.items)
-      total = data.total
-      if (!data.items.length) break
-    } while (all.length < total)
-    choices.value = all
-    choiceTotal.value = total
-    return true
-  } catch (cause) {
-    if (request === accountSearch) error.value = errorMessage(cause)
-  } finally {
-    if (request === accountSearch) accountLoading.value = false
-  }
-}
-async function accountsChanged() {
-  if (!(await loadAccounts())) return
-  const selected = choices.value.find(choice => choice.id === account.value?.id)
-  if (selected && account.value) {
-    account.value = { ...selected, storeName: selected.storeName || account.value.storeName }
-    return
-  }
-  editorVisible.value = false
-  resetRequests()
-  account.value = null
-  loading.value = false
-  if (choices.value[0]) await selectAccount(choices.value[0].id)
-  else await updateLocation()
-}
-async function selectAccount(id: number) {
-  if (account.value?.id === id || !(await confirmClose())) return
-  editorVisible.value = false
-  resetRequests()
-  const token = generation
-  account.value = null
-  documentPage.value = 1
-  historyPage.value = 1
-  loading.value = true
-  try {
-    const selected =
-      choices.value.find((choice) => choice.id === id) ||
-      (await manyibaoApi.get(id)).data
-    if (generation !== token) return
-    account.value = selected
-    await updateLocation()
-    if (generation === token) await loadPanel()
-  } catch (cause) {
-    if (generation === token) {
-      error.value = errorMessage(cause)
-      loading.value = false
-    }
-  }
-}
-async function choose(event: Event) {
-  const select = event.target as HTMLSelectElement,
-    id = Number(select.value)
-  select.value = String(account.value?.id || '')
-  if (id) await selectAccount(id)
 }
 async function updateLocation() {
   await router.replace({
@@ -278,46 +202,35 @@ function clearEditor() {
 async function closeEditor() {
   if (await confirmClose()) editorVisible.value = false
 }
-onMounted(async () => {
+watch(() => account.value?.id, async id => {
+  editorVisible.value = false
+  resetRequests()
+  const token = generation
+  documentPage.value = 1
+  historyPage.value = 1
+  loading.value = false
+  if (!id) return
+  await updateLocation()
+  if (!disposed && generation === token) await loadPanel()
+}, { immediate: true })
+onMounted(() => {
   if (channel) channel.onmessage = ({ data }) => {
     if (data?.type === 'deleted' && typeof data.id === 'string' && typeof data.accountId === 'number')
       void ledgerDeleted(data)
     else if (data && typeof data.id === 'string' && typeof data.name === 'string' && typeof data.version === 'number')
       updateLedgerName(data)
   }
-  await loadAccounts()
-  const query = Number(route.query.accountId)
-  const id =
-    Number.isSafeInteger(query) && query > 0 ? query : choices.value[0]?.id
-  if (id) await selectAccount(id)
 })
 onBeforeUnmount(() => {
   disposed = true
   generation++
-  accountSearch++
   controller.abort()
   channel?.close()
 })
 </script>
 
 <template>
-  <AppShell>
-    <ManyibaoAccountDialog v-model="accountManagerOpen" @changed="accountsChanged" />
-    <section class="surface inventory-store-bar">
-      <label class="inventory-account-label"
-        >门店<select
-          :value="account?.id || ''"
-          aria-label="当前门店"
-          @change="choose"
-        >
-          <option value="" disabled>请选择门店</option>
-          <option v-for="choice in options" :key="choice.id" :value="choice.id">
-            {{ storeLabel(choice) }} · {{ choice.username }}
-          </option>
-        </select></label
-      >
-      <ElButton class="inventory-manage-accounts" @click="accountManagerOpen = true">管理账号</ElButton>
-    </section>
+  <AppShell :before-store-change="confirmClose">
     <div class="inventory-subnav" role="tablist" aria-label="盘点子页面">
       <ElButton
         role="tab"
@@ -347,10 +260,10 @@ onBeforeUnmount(() => {
       class="page-alert"
     />
     <section
-      v-if="!account && !loading && !accountLoading"
+      v-if="!account && !loading && !accountLoading && !accountError"
       class="surface inventory-empty"
     >
-      <h2>{{ choiceTotal ? '请选择门店' : '先添加满意堡账号' }}</h2>
+      <h2>先添加满意堡账号</h2>
       <p class="description">每个满意堡账号的台账和盘点记录独立保存。</p>
       <ElButton link type="primary" @click="accountManagerOpen = true">管理满意堡账号 →</ElButton>
     </section>
