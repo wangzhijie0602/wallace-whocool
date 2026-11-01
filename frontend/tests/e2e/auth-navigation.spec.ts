@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { accountAction } from './helpers/account-menu'
 
 const permissions = ['users:read', 'users:write', 'roles:read', 'roles:write']
 const admin = {
@@ -175,7 +176,7 @@ test('退出后的迟到会话响应不能恢复旧登录状态', async ({ page 
     await menu(page, '用户管理').click()
     await expect(page).toHaveURL('/users', { timeout: 1500 })
     await expect.poll(() => queries).toBe(2)
-    await page.getByRole('button', { name: '退出登录' }).click()
+    await accountAction(page, '退出登录')
     await expect(page).toHaveURL('/login')
     pending.resolve()
     await expect.poll(() => delayedResponseCompleted).toBe(true)

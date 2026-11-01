@@ -50,6 +50,7 @@ h2 {
   font-size: 18px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .brand small {
   display: block;
@@ -234,24 +235,28 @@ h2 {
 /* 登录后的工作区页面 */
 .app-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 16px 28px;
-  min-height: 92px;
-  padding: 20px max(var(--workspace-gutter), calc((100% - var(--workspace-content-width)) / 2));
+  gap: 24px;
+  min-height: 80px;
+  padding: 16px max(var(--workspace-gutter), calc((100% - var(--workspace-content-width)) / 2));
   background: #fff;
   border-bottom: 1px solid #e0e7df;
 }
 .main-nav {
   display: flex;
-  order: 3;
-  flex-basis: 100%;
-  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 28px;
+  gap: 20px;
   font-size: 14px;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .main-nav a {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 10px 0;
   color: #75827b;
   border-bottom: 2px solid transparent;
@@ -267,6 +272,7 @@ h2 {
   gap: 12px;
   margin-left: auto;
   font-size: 13px;
+  flex-shrink: 0;
 }
 .header-store-select {
   width: 200px;
@@ -295,6 +301,10 @@ h2 {
 .header-store-option-label small { display: block; color: #8a978f; font-size: 12px; line-height: 18px; }
 .header-store-check { flex-shrink: 0; color: #25675a; }
 .header-store-menu .header-store-manage { margin-top: 6px; border-color: #e6ece7; border-radius: 0 0 7px 7px; color: #25675a; }
+.header-profile-popper.el-popper { min-width: 152px; border: 1px solid #dfe7e1; border-radius: 12px; box-shadow: 0 8px 28px rgb(32 60 55 / 12%); overflow: hidden; }
+.header-profile-menu { padding: 6px; }
+.header-profile-menu .el-dropdown-menu__item { min-height: 40px; padding: 10px 14px; border-radius: 7px; color: #40594e; line-height: 20px; }
+.header-profile-menu .el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus) { color: #25675a; background: #f0f5f1; }
 .workspace {
   width: 100%;
   min-width: 0;
@@ -415,19 +425,14 @@ h2 {
     padding: 40px 24px 60px;
   }
   .app-header {
-    gap: 18px;
-    padding: 20px var(--workspace-gutter);
+    gap: 12px;
+    padding: 16px var(--workspace-gutter);
   }
   .main-nav {
-    order: 3;
-    flex-basis: 100%;
-    gap: 24px;
+    gap: 16px;
   }
   .header-account {
     gap: 4px;
-  }
-  .header-account > span {
-    display: none;
   }
   .workspace {
     padding-bottom: 40px;
@@ -513,16 +518,10 @@ fieldset.checkbox-stack {
   outline-offset: 3px;
 }
 
-/* 个人主页入口和账号设置 */
-.profile-entry {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: #25675a;
-}
-.profile-entry.active {
-  font-weight: 600;
-}
+/* 头像菜单和账号设置 */
+.profile-menu-trigger.el-button { width: 36px; height: 36px; min-height: 36px; padding: 1px; border: 1px solid transparent; border-radius: 50%; background: transparent; }
+.profile-menu-trigger.el-button:hover, .profile-menu-trigger.el-button[aria-expanded='true'] { border-color: #adc5b6; background: #f4f8f4; }
+.profile-menu-trigger:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
 .account-avatar,
 .profile-avatar {
   display: grid;
@@ -649,9 +648,6 @@ fieldset.checkbox-stack {
 .manyibao-secret-label {
   display: grid;
   gap: 12px;
-}
-.main-nav {
-  flex-wrap: wrap;
 }
 
 /* 每个满意堡账号独立的盘点工作区。 */
@@ -1015,12 +1011,13 @@ fieldset.checkbox-stack {
   .header-account {
     flex-wrap: nowrap;
   }
-  .profile-entry-label {
-    display: none;
-  }
+}
+@media (max-width: 1100px) {
+  .app-header .brand > span:last-child { display: none; }
 }
 @media (max-width: 600px) {
-  .app-header { gap: 16px 8px; }
-  .app-header .brand > span:last-child { display: none; }
-  .header-store-select { width: clamp(120px, calc(100vw - 228px), 200px); }
+  .header-store-select { width: 128px; }
+}
+@media (max-width: 360px) {
+  .header-store-select { width: 112px; }
 }

@@ -6,6 +6,7 @@ import type { ManyibaoAccount } from '../api/manyibao'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
+import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
 import { errorMessage } from '../api/errors'
 
 const auth = useAuthStore()
@@ -16,6 +17,8 @@ const route = useRoute()
 const leaving = ref(false)
 const error = ref('')
 const storeDropdown = ref<InstanceType<typeof ElDropdown>>()
+const profileDropdown = ref<InstanceType<typeof ElDropdown>>()
+const passwordOpen = ref(false)
 const storeLabel = (account: ManyibaoAccount) => account.storeName || account.remark || account.username
 const currentStoreLabel = computed(() => stores.selectedAccount ? storeLabel(stores.selectedAccount)
   : stores.loading ? '正在加载门店…' : stores.error ? '门店不可用' : '暂无门店')
@@ -36,6 +39,7 @@ async function changeStore(value: number | string) {
 }
 
 async function logout() {
+  if (leaving.value) return
   leaving.value = true
   error.value = ''
   try {
@@ -46,6 +50,13 @@ async function logout() {
   } finally {
     leaving.value = false
   }
+}
+
+async function accountAction(command: string) {
+  if (leaving.value) return
+  if (command === 'profile') await router.push({ name: 'profile' })
+  else if (command === 'password') passwordOpen.value = true
+  else if (command === 'logout') await logout()
 }
 </script>
 
@@ -100,21 +111,22 @@ async function logout() {
             </ElDropdownMenu>
           </template>
         </ElDropdown>
-        <RouterLink
-          class="profile-entry"
-          to="/profile"
-          aria-label="个人主页"
-          active-class="active"
-        >
-          <span class="account-avatar" aria-hidden="true">{{
-            auth.user?.displayName.slice(0, 1)
-          }}</span>
-          <span class="profile-entry-label">个人主页</span>
-        </RouterLink>
-        <ElButton text :loading="leaving" @click="logout">退出登录</ElButton>
+        <ElDropdown ref="profileDropdown" trigger="click" placement="bottom-end" popper-class="header-profile-popper" :show-arrow="false" :disabled="leaving" @command="accountAction">
+          <ElButton class="profile-menu-trigger" aria-label="账号菜单" :title="auth.user?.displayName" :disabled="leaving" @keydown.esc.stop="profileDropdown?.handleClose()">
+            <span class="account-avatar" aria-hidden="true">{{ auth.user?.displayName.slice(0, 1) }}</span>
+          </ElButton>
+          <template #dropdown>
+            <ElDropdownMenu class="header-profile-menu" @keydown.esc.stop="profileDropdown?.handleClose()">
+              <ElDropdownItem command="profile" :disabled="leaving">个人主页</ElDropdownItem>
+              <ElDropdownItem command="password" :disabled="leaving">修改密码</ElDropdownItem>
+              <ElDropdownItem command="logout" divided :disabled="leaving">退出登录</ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
       </div>
     </header>
     <ManyibaoAccountDialog v-model="stores.managerOpen" />
+    <ChangePasswordDialog v-model="passwordOpen" />
     <main class="workspace">
       <ElAlert v-if="stores.error" :title="stores.error" type="error" :closable="false" show-icon class="page-alert">
         <ElButton link type="primary" :loading="stores.loading" @click="stores.refresh">重新加载门店</ElButton>

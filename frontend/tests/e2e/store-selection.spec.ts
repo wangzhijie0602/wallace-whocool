@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 import { storeSelector as selector, storeMenu, selectStore } from './helpers/store-selection'
+import { accountAction } from './helpers/account-menu'
 const storageKey = (id: number) => `wallace-whocool:store:${id}`
 
 async function setup(page: Page) {
@@ -35,7 +36,7 @@ async function setup(page: Page) {
 }
 
 async function login(page: Page, userId: number) {
-  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await accountAction(page, '退出登录')
   await page.getByLabel('登录账号', { exact: true }).fill(String(userId))
   await page.getByLabel('密码', { exact: true }).fill('test-password')
   await page.getByRole('button', { name: '登录', exact: true }).click()

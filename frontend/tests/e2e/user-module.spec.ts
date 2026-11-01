@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { CurrentUser } from '../../src/types/auth'
+import { accountAction, accountMenuTrigger } from './helpers/account-menu'
 
 const codes = ['users:read', 'users:write', 'roles:read', 'roles:write']
 const permissions = codes.map((code, index) => ({
@@ -137,7 +138,7 @@ test('右上角进入个人主页，普通用户可维护账号但不能自行�
 }, info) => {
   const mutations = await setup(page, member)
   await page.goto('/')
-  await page.getByRole('link', { name: '个人主页', exact: true }).click()
+  await accountAction(page, '个人主页')
   await expect(page).toHaveURL('/profile')
   await expect(
     page.getByRole('heading', { name: '个人主页', exact: true }),
@@ -163,7 +164,7 @@ test('右上角进入个人主页，普通用户可维护账号但不能自行�
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(
-    page.getByRole('link', { name: '个人主页', exact: true }),
+    accountMenuTrigger(page),
   ).toBeVisible()
   expect(
     await page.evaluate(
@@ -199,8 +200,10 @@ test('个人资料先提示当前密码错误，成功修改后退出并要求�
 
 test('修改密码阻止不一致的确认，保存成功后退出会话', async ({ page }) => {
   const mutations = await setup(page, member)
-  await page.goto('/profile')
-  const form = page.getByRole('form', { name: '修改密码', exact: true })
+  await page.goto('/')
+  await accountAction(page, '修改密码')
+  const dialog = page.getByRole('dialog', { name: '修改密码', exact: true })
+  const form = dialog.getByRole('form', { name: '修改密码', exact: true })
   await form
     .getByLabel('当前密码', { exact: true })
     .fill('Current-password-42!')
@@ -209,12 +212,65 @@ test('修改密码阻止不一致的确认，保存成功后退出会话', async
     .getByLabel('确认新密码', { exact: true })
     .fill('Different-password-42!')
   await form.getByRole('button', { name: '更新密码' }).click()
-  await expect(page.getByRole('alert')).toContainText('两次输入的新密码不一致')
+  await expect(dialog.getByRole('alert')).toContainText('两次输入的新密码不一致')
   expect(mutations).toHaveLength(0)
   await form.getByLabel('确认新密码', { exact: true }).fill('New-password-84!')
   await form.getByRole('button', { name: '更新密码' }).click()
   await expect(page).toHaveURL('/login')
   expect(mutations[0]?.body.newPassword).toBe('New-password-84!')
+  expect(mutations[0]?.path).toBe('/account/password')
+  expect(mutations[0]?.body).not.toHaveProperty('confirmation')
+})
+
+test('顶栏同一行展示，头像菜单只有三个入口，个人主页移除改密表单', async ({ page }, info) => {
+  await setup(page)
+  await page.setViewportSize({ width: 1441, height: 1000 })
+  await page.goto('/profile')
+  const centers = await page.locator('.app-header > .brand, .app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
+    const box = element.getBoundingClientRect(); return box.y + box.height / 2
+  }))
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
+  await expect(page.locator('main').getByRole('form', { name: '修改密码', exact: true })).toHaveCount(0)
+  await expect(page.locator('.header-account')).not.toContainText('个人主页')
+  await expect(page.getByRole('button', { name: '退出登录', exact: true })).toHaveCount(0)
+  await accountMenuTrigger(page).click()
+  const menu = page.locator('.header-profile-menu:visible')
+  await expect(menu.getByRole('menuitem')).toHaveText(['个人主页', '修改密码', '退出登录'])
+  await expect(page.locator('.header-profile-popper:visible')).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: info.outputPath('account-menu-desktop.png') })
+  await accountMenuTrigger(page).press('Escape')
+  await expect(menu).toBeHidden()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  const mobileCenters = await page.locator('.app-header > .brand, .app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
+    const box = element.getBoundingClientRect(); return box.y + box.height / 2
+  }))
+  expect(Math.max(...mobileCenters) - Math.min(...mobileCenters)).toBeLessThan(2)
+  await page.screenshot({ path: info.outputPath('header-mobile.png') })
+})
+
+test('修改密码弹窗可取消并清空输入，当前密码错误时保留表单供重试', async ({ page }, info) => {
+  const mutations = await setup(page, member)
+  await page.goto('/profile')
+  await accountAction(page, '修改密码')
+  const dialog = page.getByRole('dialog', { name: '修改密码', exact: true })
+  await dialog.getByLabel('当前密码', { exact: true }).fill('wrong-password')
+  await dialog.getByLabel('新密码', { exact: true }).fill('New-password-84!')
+  await dialog.getByLabel('确认新密码', { exact: true }).fill('New-password-84!')
+  await dialog.getByRole('button', { name: '更新密码', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('当前密码不正确')
+  await expect(page).toHaveURL('/profile')
+  expect(mutations).toHaveLength(1)
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await accountAction(page, '修改密码')
+  for (const label of ['当前密码', '新密码', '确认新密码']) await expect(dialog.getByLabel(label, { exact: true })).toHaveValue('')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(dialog).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect(dialog).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: info.outputPath('change-password-mobile.png') })
 })
 
 test('超级管理员能创建用户、重置密码、封禁和删除，内置账号没有危险操作', async ({
