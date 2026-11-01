@@ -236,7 +236,7 @@ h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 38px;
+  gap: 16px 28px;
   min-height: 92px;
   padding: 20px max(var(--workspace-gutter), calc((100% - var(--workspace-content-width)) / 2));
   background: #fff;
@@ -244,6 +244,8 @@ h2 {
 }
 .main-nav {
   display: flex;
+  order: 3;
+  flex-basis: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 28px;
@@ -266,6 +268,20 @@ h2 {
   margin-left: auto;
   font-size: 13px;
 }
+.header-store-select {
+  width: 200px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 28px 0 10px;
+  border: 1px solid #d8e0d6;
+  border-radius: 8px;
+  color: #25675a;
+  background: #f4f8f4;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.header-store-select:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
 .workspace {
   width: 100%;
   min-width: 0;
@@ -813,37 +829,7 @@ fieldset.checkbox-stack {
   margin-bottom: 0;
 }
 
-/* 门店共用筛选与盘点二级页面。 */
-.inventory-store-bar {
-  margin-top: 24px;
-  display: flex;
-  align-items: end;
-  gap: 16px;
-  padding: 22px 26px;
-}
-.inventory-store-bar .inventory-account-label {
-  flex: 0 1 360px;
-  min-width: 0;
-  width: 360px;
-  max-width: 100%;
-  margin: 0;
-}
-.inventory-manage-accounts {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  height: 42px;
-  padding: 0 18px;
-  border: 1px solid #cadfd2;
-  border-radius: 8px;
-  color: #25675a;
-  background: #f4f8f4;
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 500;
-}
-.inventory-manage-accounts:hover { background: #e9f1eb; border-color: #8ab49d; }
+/* 盘点二级页面。 */
 .inventory-subnav {
   display: flex;
   gap: 12px;
@@ -984,10 +970,6 @@ fieldset.checkbox-stack {
   margin-top: 0;
 }
 @media (max-width: 760px) {
-  .inventory-store-bar { padding: 20px; }
-  .inventory-store-bar .inventory-account-label { flex: 1; width: auto; }
-  .inventory-store-bar { gap: 12px; }
-  .inventory-manage-accounts { padding: 0 12px; }
   .inventory-subnav .el-button {
     flex: 1;
     min-width: 0;
@@ -1018,9 +1000,14 @@ fieldset.checkbox-stack {
     position: static;
   }
   .header-account {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
   .profile-entry-label {
     display: none;
   }
+}
+@media (max-width: 600px) {
+  .app-header { gap: 16px 8px; }
+  .app-header .brand > span:last-child { display: none; }
+  .header-store-select { width: clamp(120px, calc(100vw - 228px), 200px); }
 }

@@ -1,18 +1,16 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElDatePicker, ElPagination, ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
-import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import SalesRecordName from '../components/SalesRecordName.vue'
 import SalesSummaryDialog from '../components/SalesSummaryDialog.vue'
-import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
+import { useManyibaoStore } from '../stores/manyibao'
 import { salesApi, type SalesReport, type SalesRecord } from '../api/sales'
 import { errorMessage } from '../api/errors'
 
-const route = useRoute(), router = useRouter()
-const accounts = ref<ManyibaoAccount[]>([]), accountId = ref<number>()
-const accountLoading = ref(true), loading = ref(false), accountManagerOpen = ref(false)
+const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
+const loading = ref(false)
 const error = ref(''), report = ref<SalesReport | null>(null)
 const records = ref<SalesRecord[]>([]), recordTotal = ref(0), recordPage = ref(1), recordsLoading = ref(false), recordsError = ref('')
 const deletingId = ref('')
@@ -86,32 +84,7 @@ watch(accountId, () => {
   deleteGeneration++; deletingId.value = ''
   clearResult(); records.value = []; recordTotal.value = 0; recordPage.value = 1
   void loadRecords(1)
-}, { flush: 'sync' })
-watch(() => route.query.accountId, value => {
-  const id = Number(value)
-  accountId.value = accounts.value.some(account => account.id === id) ? id : undefined
-})
-async function loadAccounts() {
-  clearResult(); accountLoading.value = true
-  try {
-    const result: ManyibaoAccount[] = []
-    for (let page = 1; ; page++) {
-      const { data } = await manyibaoApi.list(page, '')
-      if (!alive) return
-      result.push(...data.items)
-      if (result.length >= data.total || !data.items.length) break
-    }
-    accounts.value = result
-    const requested = Number(route.query.accountId)
-    accountId.value = result.some(account => account.id === requested) ? requested : result.length === 1 ? result[0]!.id : undefined
-    if (route.query.accountId && !accountId.value) error.value = '该满意堡账号不存在或无权访问，请重新选择。'
-  } catch (cause) { if (alive) error.value = errorMessage(cause) }
-  finally { if (alive) accountLoading.value = false }
-}
-function choose(event: Event) {
-  accountId.value = Number((event.target as HTMLSelectElement).value) || undefined
-  void router.replace({ query: { ...route.query, accountId: accountId.value ? String(accountId.value) : undefined } })
-}
+}, { flush: 'sync', immediate: true })
 async function fetchSales() {
   if (!accountId.value || loading.value) return
   clearResult()
@@ -132,22 +105,11 @@ async function fetchSales() {
 function fetchedTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value))
 }
-onMounted(loadAccounts)
 onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGeneration++; listController?.abort() })
 </script>
 
 <template>
   <AppShell>
-    <ManyibaoAccountDialog v-model="accountManagerOpen" @changed="loadAccounts" />
-    <section class="surface inventory-store-bar demand-account-bar">
-      <label for="sales-account" class="inventory-account-label">门店
-        <select id="sales-account" aria-label="门店" :value="accountId || ''" :disabled="accountLoading" @change="choose">
-          <option value="">{{ accountLoading ? '正在加载门店…' : '请选择门店' }}</option>
-          <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.storeName || account.remark || account.username }} · {{ account.username }}</option>
-        </select>
-      </label>
-      <ElButton class="inventory-manage-accounts" @click="accountManagerOpen = true">管理账号</ElButton>
-    </section>
     <section class="surface demand-panel sales-panel" :aria-busy="loading">
       <div class="sales-controls">
         <div class="sales-range"><span id="sales-range-label">销售日期</span>
@@ -159,8 +121,7 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
       <p v-if="accountLoading" class="description" role="status">正在加载门店…</p>
-      <p v-else-if="!accounts.length" class="description">请先添加满意堡账号，再获取销售。<ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton></p>
-      <p v-else-if="!accountId" class="description">请选择要查询的门店。</p>
+      <p v-else-if="!accounts.length && !accountError" class="description">请先添加满意堡账号，再获取销售。<ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton></p>
       <p v-else-if="loading" class="description" role="status">正在获取销售，请稍候…</p>
       <div class="sales-record-header"><h2>我的销售</h2></div>
       <ElAlert v-if="recordsError" :title="recordsError" type="error" :closable="false" show-icon />
@@ -179,8 +140,7 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
 </template>
 
 <style scoped>
-.demand-account-bar { margin-bottom: 22px; flex-wrap: wrap; }
-.sales-panel { display: grid; gap: 24px; min-width: 0; }
+.sales-panel { margin-top: 24px; display: grid; gap: 24px; min-width: 0; }
 .sales-panel > p { margin: 0; }
 .table-wrap { overflow-x: auto; min-width: 0; border: 1px solid #e7ede8; border-radius: 8px; }
 .data-table { width: 100%; min-width: 680px; border-collapse: collapse; }

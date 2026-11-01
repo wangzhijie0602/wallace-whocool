@@ -33,6 +33,7 @@ async function mockAdministration(page: Page) {
   await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const path = new URL(route.request().url()).pathname
     const responses: Record<string, unknown> = {
+      '/api/manyibao-accounts': { items: [], total: 0 },
       '/api/admin/users': { items: [admin], total: 1, page: 1, size: 20 },
       '/api/admin/roles': roles,
       '/api/admin/permissions': availablePermissions,

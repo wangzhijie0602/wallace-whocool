@@ -30,6 +30,7 @@ async function setup(page: Page, count = 0) {
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method()
     if (path === '/api/auth/me') return route.fulfill({ json: user })
+    if (path === '/api/manyibao-accounts') return route.fulfill({ json: { items: [], total: 0 } })
     if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'test-hours-token' } })
     if (path === '/api/work-hours' && method === 'POST') {
       expect(request.headers()['x-csrf-token']).toBe('test-hours-token')

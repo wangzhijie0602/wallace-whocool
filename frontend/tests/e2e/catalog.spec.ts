@@ -27,6 +27,7 @@ async function setup(page: Page, user: typeof owner | null = owner) {
     const method = route.request().method()
     const endpoint = url.pathname.replace('/api','')
     if (endpoint === '/auth/me') { await route.fulfill(user ? { json:user } : { status:401,json:{message:'请先登录'} }); return }
+    if (endpoint === '/manyibao-accounts') return route.fulfill({ json: { items: [], total: 0 } })
     if (endpoint === '/auth/csrf') { await route.fulfill({json:{headerName:'X-CSRF-TOKEN',token:'test-token'}}); return }
     if (endpoint.startsWith('/admin/catalog')) {
       catalogCalls++
@@ -280,7 +281,7 @@ test('配方物料支持名称编码搜索且不混入旧结果',async ({page})=
   await expect(dialog.getByText('包',{exact:true})).toBeVisible()
   await expect(dialog.getByText('沙拉酱（21004）',{exact:true})).toBeVisible()
   await material.fill('没有这种物料')
-  await expect(page.getByRole('option')).not.toBeVisible()
+  await expect(page.getByRole('listbox').getByRole('option')).not.toBeVisible()
   await material.fill('M999')
   await page.getByRole('option',{name:'后续物料（M999）',exact:true}).click()
   await dialog.getByRole('button',{name:'保存配方',exact:true}).click()
@@ -342,7 +343,7 @@ test('供应商新增编辑的保存条件下拉仅常温和冷冻',async ({page
   const dialog=page.getByRole('dialog')
   await expect(dialog.getByText('冷冻',{exact:true})).toBeVisible()
   await dialog.getByRole('combobox',{name:'保存条件',exact:true}).press('Enter')
-  await expect(page.getByRole('option')).toHaveText(['常温','冷冻'])
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['常温','冷冻'])
   await page.getByRole('option',{name:'常温',exact:true}).click()
   await dialog.getByRole('button',{name:'保存',exact:true}).click()
   await expect(page.getByRole('cell',{name:'常温',exact:true})).toBeVisible()
@@ -350,7 +351,7 @@ test('供应商新增编辑的保存条件下拉仅常温和冷冻',async ({page
   await dialog.getByRole('textbox',{name:'物料ID',exact:true}).fill('101')
   await dialog.getByRole('textbox',{name:'物料名称',exact:true}).fill('新物料')
   await dialog.getByRole('combobox',{name:'保存条件',exact:true}).press('Enter')
-  await expect(page.getByRole('option')).toHaveText(['常温','冷冻'])
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['常温','冷冻'])
   await page.getByRole('option',{name:'冷冻',exact:true}).click()
   await dialog.getByRole('button',{name:'保存',exact:true}).click()
   await expect(page.getByRole('row').filter({hasText:'新物料'})).toContainText('冷冻')

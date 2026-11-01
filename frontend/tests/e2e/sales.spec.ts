@@ -74,7 +74,7 @@ async function close(page: Page) { await page.getByRole('button', { name: '关�
 
 test('获取后保存记录并自动弹出耗用，保留原始销售且刷新后可重新打开', async ({ page }) => {
   const state = await setup(page)
-  await page.goto('/sales?accountId=11'); await expect(page.getByLabel('门店', { exact: true })).toHaveValue('11')
+  await page.goto('/sales?accountId=11'); await expect(page.getByLabel('当前门店', { exact: true })).toHaveValue('11')
   await setRange(page, '2026年10月01日', '2026年10月19日')
   await page.getByRole('button', { name: '获取销售', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '销售与原材料耗用' })).toBeVisible()
@@ -126,7 +126,7 @@ test('获取失败保留已有销售记录', async ({ page }) => {
 test('切换账号时丢弃迟到查询，不弹出旧账号销售', async ({ page }) => {
   const state = await setup(page, { delay: true }); await page.goto('/sales?accountId=11')
   await page.getByRole('button', { name: '获取销售' }).click(); await expect.poll(() => state.calls.length).toBe(1)
-  await page.getByLabel('门店', { exact: true }).selectOption('22'); state.release()
+  await page.getByLabel('当前门店', { exact: true }).selectOption('22'); state.release()
   await expect(page.getByText('暂无销售记录，选择日期后点击“获取销售”。')).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })

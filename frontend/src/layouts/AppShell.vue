@@ -3,13 +3,34 @@ import { ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
+import { useManyibaoStore } from '../stores/manyibao'
+import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import { errorMessage } from '../api/errors'
 
 const auth = useAuthStore()
+const stores = useManyibaoStore()
+const props = defineProps<{ beforeStoreChange?: () => Promise<boolean> }>()
 const router = useRouter()
 const route = useRoute()
 const leaving = ref(false)
 const error = ref('')
+
+async function changeStore(event: Event) {
+  const select = event.target as HTMLSelectElement, value = select.value
+  select.value = String(stores.selectedId ?? '')
+  if (value === 'manage') { stores.managerOpen = true; return }
+  const id = Number(value)
+  if (!id || id === stores.selectedId) return
+  // 独立台账绑定 URL 中的门店，切换时返回列表，由编辑器的离开守卫确认未保存内容。
+  if (route.name === 'inventory-ledger') {
+    await router.push({ name: 'inventory', query: { accountId: id } })
+    return
+  }
+  if (props.beforeStoreChange && !(await props.beforeStoreChange())) return
+  stores.select(id)
+  if (route.query.accountId !== undefined)
+    await router.replace({ query: { ...route.query, accountId: id } })
+}
 
 async function logout() {
   leaving.value = true
@@ -60,6 +81,11 @@ async function logout() {
         <RouterLink v-if="auth.catalogAdmin" to="/catalog" active-class="active">货物资料</RouterLink>
       </nav>
       <div class="header-account">
+        <select class="header-store-select" aria-label="当前门店" :value="stores.selectedId ?? ''" :disabled="stores.loading" @change="changeStore">
+          <option v-if="!stores.selectedAccount" value="" disabled>{{ stores.loading ? '正在加载门店…' : stores.error ? '门店不可用' : '暂无门店' }}</option>
+          <option v-for="account in stores.accounts" :key="account.id" :value="account.id">{{ account.storeName || account.remark || account.username }} · {{ account.username }}</option>
+          <option value="manage">管理门店</option>
+        </select>
         <RouterLink
           class="profile-entry"
           to="/profile"
@@ -74,7 +100,11 @@ async function logout() {
         <ElButton text :loading="leaving" @click="logout">退出登录</ElButton>
       </div>
     </header>
+    <ManyibaoAccountDialog v-model="stores.managerOpen" />
     <main class="workspace">
+      <ElAlert v-if="stores.error" :title="stores.error" type="error" :closable="false" show-icon class="page-alert">
+        <ElButton link type="primary" :loading="stores.loading" @click="stores.refresh">重新加载门店</ElButton>
+      </ElAlert>
       <ElAlert
         v-if="error"
         :title="error"

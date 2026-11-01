@@ -73,6 +73,7 @@ async function setup(page: Page, currentUser = owner) {
           ? { json: current }
           : { status: 401, json: { message: '请先登录' } },
       )
+    if (path === '/manyibao-accounts') return route.fulfill({ json: { items: [], total: 0 } })
     if (path === '/admin/roles') return route.fulfill({ json: roles })
     if (path === '/admin/permissions')
       return route.fulfill({ json: permissions })
