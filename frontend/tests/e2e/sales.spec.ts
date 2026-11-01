@@ -70,6 +70,7 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
 async function setRange(page: Page, start: string, end: string) {
   await page.getByPlaceholder('开始日期').fill(start); await page.getByPlaceholder('结束日期').fill(end)
   await page.getByPlaceholder('结束日期').press('Enter'); await page.getByText('销售日期', { exact: true }).click()
+  await expect(page.locator('.el-picker__popper:visible')).toHaveCount(0)
 }
 async function close(page: Page) { await page.getByRole('button', { name: '关闭', exact: true }).click(); await expect(page.getByRole('dialog')).toBeHidden() }
 
