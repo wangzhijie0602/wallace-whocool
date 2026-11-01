@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton } from 'element-plus'
+import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
+import type { ManyibaoAccount } from '../api/manyibao'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
@@ -14,10 +15,12 @@ const router = useRouter()
 const route = useRoute()
 const leaving = ref(false)
 const error = ref('')
+const storeDropdown = ref<InstanceType<typeof ElDropdown>>()
+const storeLabel = (account: ManyibaoAccount) => account.storeName || account.remark || account.username
+const currentStoreLabel = computed(() => stores.selectedAccount ? storeLabel(stores.selectedAccount)
+  : stores.loading ? '正在加载门店…' : stores.error ? '门店不可用' : '暂无门店')
 
-async function changeStore(event: Event) {
-  const select = event.target as HTMLSelectElement, value = select.value
-  select.value = String(stores.selectedId ?? '')
+async function changeStore(value: number | string) {
   if (value === 'manage') { stores.managerOpen = true; return }
   const id = Number(value)
   if (!id || id === stores.selectedId) return
@@ -81,11 +84,22 @@ async function logout() {
         <RouterLink v-if="auth.catalogAdmin" to="/catalog" active-class="active">货物资料</RouterLink>
       </nav>
       <div class="header-account">
-        <select class="header-store-select" aria-label="当前门店" :value="stores.selectedId ?? ''" :disabled="stores.loading" @change="changeStore">
-          <option v-if="!stores.selectedAccount" value="" disabled>{{ stores.loading ? '正在加载门店…' : stores.error ? '门店不可用' : '暂无门店' }}</option>
-          <option v-for="account in stores.accounts" :key="account.id" :value="account.id">{{ account.storeName || account.remark || account.username }} · {{ account.username }}</option>
-          <option value="manage">管理门店</option>
-        </select>
+        <ElDropdown ref="storeDropdown" class="header-store-dropdown" trigger="click" placement="bottom-end" popper-class="header-store-popper" :show-arrow="false" :disabled="stores.loading" @command="changeStore">
+          <ElButton class="header-store-select" :aria-label="`当前门店：${currentStoreLabel}`" :data-store-id="stores.selectedId ?? ''" :title="stores.selectedAccount ? `${currentStoreLabel} · ${stores.selectedAccount.username}` : currentStoreLabel" :loading="stores.loading" :disabled="stores.loading" @keydown.esc.stop="storeDropdown?.handleClose()">
+            <span class="header-store-name">{{ currentStoreLabel }}</span>
+            <svg class="header-store-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </ElButton>
+          <template #dropdown>
+            <ElDropdownMenu class="header-store-menu" @keydown.esc.stop="storeDropdown?.handleClose()">
+              <ElDropdownItem v-if="!stores.selectedAccount" disabled>{{ currentStoreLabel }}</ElDropdownItem>
+              <ElDropdownItem v-for="account in stores.accounts" :key="account.id" :command="account.id" :data-store-id="account.id" :class="{ 'is-current-store': account.id === stores.selectedId }" :aria-current="account.id === stores.selectedId ? 'true' : undefined" :aria-label="`${storeLabel(account)} · ${account.username}`">
+                <span class="header-store-option-label">{{ storeLabel(account) }}<small>{{ account.username }}</small></span>
+                <svg v-if="account.id === stores.selectedId" class="header-store-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+              </ElDropdownItem>
+              <ElDropdownItem command="manage" divided class="header-store-manage">管理门店</ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
         <RouterLink
           class="profile-entry"
           to="/profile"

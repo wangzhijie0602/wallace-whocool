@@ -1,3 +1,4 @@
+import { storeSelector, selectStore, storeMenu } from './helpers/store-selection'
 import { expect, test, type Page } from '@playwright/test'
 import ExcelJS from 'exceljs'
 import { readFile } from 'node:fs/promises'
@@ -292,7 +293,7 @@ test('删除末页最后一条自动回到上一页，删除最后一份台账�
   }
   await expect(page.getByRole('table', { name: '我的台账列表' }).getByText('A台账 01', { exact: true })).toBeVisible()
   expect(fixture.listings.at(-1)?.page).toBe(1)
-  await page.getByRole('combobox', { name: '当前门店' }).selectOption('22')
+  await selectStore(page, '22')
   await page.getByRole('button', { name: '删除台账 B台账 01', exact: true }).click()
   await page.getByRole('dialog', { name: '删除台账', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
   await expect(page.getByText('这个门店还没有台账', { exact: true })).toBeVisible()
@@ -412,7 +413,7 @@ test('默认我的台账显示四列、每页10条，并使用所选门店的全
   await expect(table.getByRole('row')).toHaveCount(3)
   await expect(table.getByText('A台账 12', { exact: true })).toBeVisible()
   expect(fixture.listings.at(-1)).toEqual({ account: 11, page: 2, size: 10 })
-  await page.getByRole('combobox', { name: '当前门店' }).selectOption('22')
+  await selectStore(page, '22')
   await expect(table.getByText('B台账 01', { exact: true })).toBeVisible()
   await expect(table.getByText('A台账 12', { exact: true })).toHaveCount(0)
   expect(fixture.listings.at(-1)).toEqual({ account: 22, page: 1, size: 10 })
@@ -434,7 +435,7 @@ test('盘点账号弹窗编辑保留当前台账页并在删除当前账号后�
   await page.getByRole('button',{name:'下一页',exact:true}).click()
   await expect(table.getByText('A台账 12',{exact:true})).toBeVisible()
   const listingCount=fixture.listings.length
-  await page.getByRole('combobox',{name:'当前门店',exact:true}).selectOption('manage')
+  await selectStore(page, 'manage')
   const manager=page.getByRole('dialog',{name:'管理满意堡账号',exact:true})
   await manager.getByRole('row').filter({hasText:'store-a'}).getByRole('button',{name:'编辑',exact:true}).click()
   const editor=page.getByRole('dialog',{name:'编辑满意堡账号',exact:true})
@@ -446,10 +447,10 @@ test('盘点账号弹窗编辑保留当前台账页并在删除当前账号后�
   await expect(table.getByText('A台账 12',{exact:true})).toBeVisible()
   expect(fixture.listings.length).toBe(listingCount)
   await expect(page).toHaveURL(/\/inventory\?/)
-  await page.getByRole('combobox',{name:'当前门店',exact:true}).selectOption('manage')
+  await selectStore(page, 'manage')
   await manager.getByRole('row').filter({hasText:'store-a'}).getByRole('button',{name:'删除',exact:true}).click()
   await page.getByRole('button',{name:'确认删除',exact:true}).click()
-  await expect(page.getByRole('combobox',{name:'当前门店'})).toHaveValue('22')
+  await expect(storeSelector(page)).toHaveAttribute('data-store-id', '22')
   await expect(table.getByText('B台账 01',{exact:true})).toBeVisible()
   await expect(table.getByText('A台账 12',{exact:true})).toHaveCount(0)
 })
@@ -464,8 +465,9 @@ test('去掉账号搜索后，下拉框仍包含超过一页的所有门店', as
     return route.fulfill({ json: { items: all.slice((current - 1) * 20, current * 20), total: all.length } })
   })
   await page.goto('/inventory')
-  await expect(page.getByRole('combobox', { name: '当前门店' }).getByRole('option')).toHaveCount(23)
-  await expect(page.getByRole('option', { name: '额外门店19 · extra-19', exact: true })).toBeAttached()
+  await storeSelector(page).click()
+  await expect(storeMenu(page).getByRole('menuitem')).toHaveCount(23)
+  await expect(storeMenu(page).getByRole('menuitem', { name: '额外门店19 · extra-19', exact: true })).toBeAttached()
 })
 
 test('盘点进入即实时查询，每页10条，悬停数量显示本单关联台账名称', async ({
@@ -528,7 +530,7 @@ test('在盘点页切换门店会立即请求新门店第一页', async ({ page 
   ).toHaveCount(11)
   await page.getByRole('button', { name: '下一页' }).click()
   await expect.poll(() => fixture.fetches.at(-1)?.page).toBe(2)
-  await page.getByRole('combobox', { name: '当前门店' }).selectOption('22')
+  await selectStore(page, '22')
   await expect
     .poll(() => fixture.fetches.at(-1))
     .toEqual({ account: 22, page: 1 })
@@ -548,11 +550,11 @@ test('迟到的旧门店响应不会改变新门店页面', async ({ page }) => 
   const fixture = await setup(page, { delayFirstStore: true })
   await page.goto('/inventory?view=fetch')
   await expect(page.getByRole('status')).toContainText('正在实时获取')
-  await page.getByRole('combobox', { name: '当前门店' }).selectOption('22')
+  await selectStore(page, '22')
   const table = page.getByRole('table', { name: '盘点列表' })
   await expect(table.getByRole('row')).toHaveCount(11)
   fixture.release()
-  await expect(page.getByRole('combobox', { name: '当前门店' })).toHaveValue(
+  await expect(storeSelector(page)).toHaveAttribute('data-store-id',
     '22',
   )
   await table
@@ -575,7 +577,7 @@ test('实时获取失败显示重试，并保留当前门店选择', async ({ pa
   await expect(
     page.getByText('满意堡暂不可用，请稍后重试', { exact: true }),
   ).toBeVisible()
-  await expect(page.getByRole('combobox', { name: '当前门店' })).toHaveValue(
+  await expect(storeSelector(page)).toHaveAttribute('data-store-id',
     '11',
   )
   await page.getByRole('button', { name: '重新获取', exact: true }).click()
@@ -627,7 +629,9 @@ test('列表行内重命名支持取消与保存，名称会持久化并更新�
   await page.goto('/inventory')
   await expect(page.getByRole('search')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /刷新台账|刷新盘点|查找|更多门店/ })).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: '当前门店' }).getByRole('option', { name: '管理门店', exact: true })).toBeAttached()
+  await storeSelector(page).click()
+  await expect(storeMenu(page).getByRole('menuitem', { name: '管理门店', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '重命名台账 A台账 01', exact: true }).click()
   const rename = page.getByRole('group', { name: '台账名称编辑', exact: true })
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -717,7 +721,7 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
   await setup(page)
   await page.goto('/inventory')
   await expect(page.getByRole('table', { name: '我的台账列表' })).toBeVisible()
-  const storeBox = await page.getByRole('combobox', { name: '当前门店' }).boundingBox()
+  const storeBox = await storeSelector(page).boundingBox()
   const avatarBox = await page.locator('.account-avatar').boundingBox()
   expect(avatarBox!.x).toBeGreaterThan(storeBox!.x + storeBox!.width)
   expect(Math.abs(avatarBox!.y - storeBox!.y)).toBeLessThan(3)
@@ -756,7 +760,7 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
     path: testInfo.outputPath('my-ledgers-mobile.png'),
     fullPage: true,
   })
-  await page.getByRole('combobox', { name: '当前门店' }).selectOption('manage')
+  await selectStore(page, 'manage')
   await expect(page.getByRole('dialog', { name: '管理满意堡账号', exact: true })).toBeVisible()
   await expect(page).toHaveURL(/\/inventory/)
 })
@@ -767,19 +771,19 @@ test('独立台账切换顶部门店先确认未保存修改，取消后保留�
   await page.goto(ledgerPage)
   const input = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
   await input.fill('8')
-  const stores = page.getByRole('combobox', { name: '当前门店', exact: true })
-  await stores.selectOption('22')
+  const stores = storeSelector(page)
+  await selectStore(page, '22')
   const confirmation = page.getByRole('dialog', { name: '未保存的台账', exact: true })
   await confirmation.getByRole('button', { name: '继续编辑', exact: true }).click()
   await expect(confirmation).toBeHidden()
-  await expect(stores).toHaveValue('11')
+  await expect(stores).toHaveAttribute('data-store-id', '11')
   await expect(input).toHaveValue('8')
   expect(await page.evaluate(() => localStorage.getItem('wallace-whocool:store:3'))).toBe('11')
-  await stores.selectOption('22')
+  await selectStore(page, '22')
   await confirmation.getByRole('button', { name: '放弃修改', exact: true }).click()
   await expect(page).toHaveURL(/\/inventory\?accountId=22/)
   await expect(page.getByRole('table', { name: '我的台账列表' })).toContainText('B台账 01')
-  await expect(stores).toHaveValue('22')
+  await expect(stores).toHaveAttribute('data-store-id', '22')
 })
 
 async function fillExportInputs(page: Page) {

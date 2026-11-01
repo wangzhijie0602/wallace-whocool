@@ -1,3 +1,4 @@
+import { selectStore } from './helpers/store-selection'
 import { expect, test, type Page } from '@playwright/test'
 import type { ScrapBill, ScrapLine } from '../../src/types/scrap'
 import { scrapPricedTotal } from '../../src/utils/scrap'
@@ -101,7 +102,7 @@ test('跨筛选保留所选单据，明细支持重试并明确显示缺失金�
   await dialog.getByRole('tab', { name: '报废明细' }).click()
   await expect(dialog.getByRole('table', { name: '报废来源明细' })).toContainText('0.04170')
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
-  await page.getByLabel('当前门店', { exact: true }).selectOption('22')
+  await selectStore(page, '22')
   await expect(page.getByText('已获取 1 / 1 张报废单；当前显示 1 张。')).toBeVisible()
   await expect(page.getByRole('button', { name: '汇总所选报废单' })).toBeDisabled()
 })
@@ -112,7 +113,7 @@ test('切换门店丢弃迟到分页，新账号只获取一页', async ({ page 
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
   await page.mouse.wheel(0, 10000)
   await expect.poll(() => state.calls.length).toBe(2)
-  await page.getByLabel('当前门店', { exact: true }).selectOption('22')
+  await selectStore(page, '22')
   await expect(page.getByText('已获取 1 / 1 张报废单；当前显示 1 张。')).toBeVisible()
   state.release()
   await expect(page.getByRole('table', { name: '报废单据' })).not.toContainText('门店11')
@@ -147,7 +148,7 @@ test('未授权账号不会发送查询，可重新选择自己的账号', async
   await page.goto('/scrap?accountId=99')
   await expect(page.getByText('该满意堡账号不存在或无权访问，请重新选择。')).toBeVisible()
   expect(state.calls).toHaveLength(0)
-  await page.getByLabel('当前门店', { exact: true }).selectOption('22')
+  await selectStore(page, '22')
   await expect(page.getByText('已获取 1 / 1 张报废单；当前显示 1 张。')).toBeVisible()
 })
 
