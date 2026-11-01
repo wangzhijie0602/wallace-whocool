@@ -4,6 +4,8 @@
 
 - [Excel 工时计算与我的工时](development/work-hours.md)
 
+- [员工排班管理](development/scheduling.md)
+
 - [销售实时查询](development/sales.md)
 
 - [货物基础数据库与导入说明](development/goods-catalog.md)

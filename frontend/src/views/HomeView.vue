@@ -53,6 +53,12 @@ const roleLabel = (role: string) =>
         <p class="description">上传考勤 Excel，计算工时、补贴并保存到我的工时。</p>
         <span class="text-link">进入工时工作区 →</span>
       </RouterLink>
+      <RouterLink class="surface action-card" to="/schedules">
+        <span class="card-number">员工工作安排</span>
+        <h2>排班管理</h2>
+        <p class="description">创建排班表，维护员工与班次，按日期安排工作和休息。</p>
+        <span class="text-link">进入排班工作区 →</span>
+      </RouterLink>
       <RouterLink class="surface action-card" to="/manyibao-accounts">
         <span class="card-number">我的业务</span>
         <h2>满意堡账号</h2>

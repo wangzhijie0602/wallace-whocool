@@ -39,6 +39,7 @@ import com.wallace.whocool.service.InventoryGateway;
 import com.wallace.whocool.service.ManyibaoPasswordCipher;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.InventoryModels;
+import com.wallace.whocool.vo.ScheduleModels;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -1699,6 +1700,145 @@ class WallaceWhocoolApplicationTests {
             assertThat(first.path("items").get(0).path("id")).isNotEqualTo(second.path("items").get(0).path("id"));
             jdbc.update("DELETE FROM app_users WHERE id=?", ownerId);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void schedulesPersistPrivateVersionedPlansAndPublishedPlansMustBeRetractedBeforeEditing() throws Exception {
+        long ownerId = createAccount("schedule.owner@example.com", userRoleId);
+        createAccount("schedule.stranger@example.com", userRoleId);
+        var start = LocalDate.of(2026, 11, 2);
+        try (Browser owner = new Browser(); Browser stranger = new Browser(); Browser guest = new Browser()) {
+            assertThat(guest.request("GET", "/schedules", null, false).status()).isEqualTo(401);
+            owner.login("schedule.owner@example.com"); stranger.login("schedule.stranger@example.com");
+            var body = new ScheduleModels.Create("  十一月排班  ", start, start.plusDays(6), null);
+            assertThat(owner.request("POST", "/schedules", body, false).status()).isEqualTo(403);
+            var created = owner.request("POST", "/schedules", body, true);
+            assertThat(created.status()).isEqualTo(201);
+            String id = created.body().path("record").path("id").asString();
+            assertThat(created.body().path("record").path("name").asString()).isEqualTo("十一月排班");
+            assertThat(created.body().path("content").path("shifts").size()).isEqualTo(3);
+            var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "员工甲", "前台", "01");
+            var shift = new ScheduleModels.Shift(UUID.randomUUID().toString(), "早班", "08:00", "16:00", 60, "green");
+            var content = new ScheduleModels.Content(List.of(employee), List.of(shift), List.of(new ScheduleModels.Cell(employee.id(), start, List.of(shift.id()), false, "负责开店")), "门店安排");
+            var draft = new ScheduleModels.Save("十一月排班", 0L, "DRAFT", content);
+            assertThat(stranger.request("GET", "/schedules/" + id, null, false).status()).isEqualTo(404);
+            assertThat(stranger.request("PUT", "/schedules/" + id, draft, true).status()).isEqualTo(404);
+            assertThat(stranger.request("DELETE", "/schedules/" + id + "?version=0", null, true).status()).isEqualTo(404);
+            assertThat(stranger.request("GET", "/schedules", null, false).body().path("total").asInt()).isZero();
+            var saved = owner.request("PUT", "/schedules/" + id, draft, true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("record").path("plannedMinutes").asInt()).isEqualTo(420);
+            assertThat(saved.body().path("record").path("assignedDays").asInt()).isEqualTo(1);
+            assertThat(owner.request("GET", "/schedules/" + id, null, false).body().path("content").path("cells").get(0).path("note").asString()).isEqualTo("负责开店");
+            assertThat(owner.request("PUT", "/schedules/" + id, draft, true).status()).isEqualTo(409);
+            assertThat(owner.request("DELETE", "/schedules/" + id + "?version=0", null, true).status()).isEqualTo(409);
+            assertThat(owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("十一月排班", 1L, "PUBLISHED", content), true).status()).isEqualTo(200);
+            assertThat(owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("修改已发布", 2L, "DRAFT", content), true).status()).isEqualTo(409);
+            assertThat(owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("十一月排班", 2L, "DRAFT", content), true).status()).isEqualTo(200);
+            assertThat(owner.request("GET", "/schedules?page=0", null, false).status()).isEqualTo(400);
+            var listed = owner.request("GET", "/schedules", null, false);
+            assertThat(listed.raw()).doesNotContain("负责开店", "员工甲", "content_json");
+            assertThat(owner.request("DELETE", "/schedules/" + id + "?version=3", null, true).status()).isEqualTo(204);
+            assertThat(owner.request("GET", "/schedules/" + id, null, false).status()).isEqualTo(404);
+            assertThat(owner.request("POST", "/schedules", body, true).status()).isEqualTo(201);
+            jdbc.update("DELETE FROM app_users WHERE id=?", ownerId);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM staff_schedules", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void schedulesRejectCrossMidnightConflictsAndInvalidReferencesWithoutSavingPartialChanges() throws Exception {
+        createAccount("schedule.rules@example.com", userRoleId);
+        var start = LocalDate.of(2026, 11, 2);
+        try (Browser owner = new Browser()) {
+            owner.login("schedule.rules@example.com");
+            var created = owner.request("POST", "/schedules", new ScheduleModels.Create("排班校验", start, start.plusDays(6), null), true);
+            String id = created.body().path("record").path("id").asString();
+            var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "员工甲", "", "");
+            var night = new ScheduleModels.Shift(UUID.randomUUID().toString(), "夜班", "22:00", "09:00", 60, "purple");
+            var day = new ScheduleModels.Shift(UUID.randomUUID().toString(), "早班", "08:00", "16:00", 60, "green");
+            var content = new ScheduleModels.Content(List.of(employee), List.of(night, day), List.of(
+                    new ScheduleModels.Cell(employee.id(), start, List.of(night.id()), false, ""),
+                    new ScheduleModels.Cell(employee.id(), start.plusDays(1), List.of(day.id()), false, "")), "");
+            var conflict = owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("排班校验", 0L, "DRAFT", content), true);
+            assertThat(conflict.status()).isEqualTo(400);
+            assertThat(conflict.body().path("message").asString()).contains("时间重叠");
+            var reopened = owner.request("GET", "/schedules/" + id, null, false);
+            assertThat(reopened.body().path("record").path("version").asLong()).isZero();
+            assertThat(reopened.body().path("content").path("cells").size()).isZero();
+            var empty = JSON.readValue(reopened.body().path("content").toString(), ScheduleModels.Content.class);
+            assertThat(owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("排班校验", 0L, "PUBLISHED", empty), true).status()).isEqualTo(400);
+            assertThat(owner.request("PUT", "/schedules/" + id, Map.of("name", "排班校验", "version", -1, "status", "DRAFT", "content", empty), true).status()).isEqualTo(400);
+            assertThat(owner.request("POST", "/schedules", new ScheduleModels.Create("周期过长", start, start.plusDays(93), null), true).status()).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void schedulesPersistDraggedPeriodsAndRejectOverlapsWithoutPartialUpdates() throws Exception {
+        createAccount("schedule.timeline@example.com", userRoleId);
+        var start = LocalDate.of(2026, 11, 2);
+        var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "时间轴员工", "前台", "T01");
+        var first = new ScheduleModels.Segment(UUID.randomUUID().toString(), 480, 720, 15, "开店", "green", "早间准备");
+        var second = new ScheduleModels.Segment(UUID.randomUUID().toString(), 840, 1080, 30, "晚高峰", "blue", "");
+        var content = new ScheduleModels.Content(List.of(employee), List.of(), List.of(
+                new ScheduleModels.Cell(employee.id(), start, List.of(), false, "", List.of(first, second))), "拖动排班");
+        try (Browser owner = new Browser()) {
+            owner.login("schedule.timeline@example.com");
+            var created = owner.request("POST", "/schedules", new ScheduleModels.Create("自由时段", start, start.plusDays(6), content), true);
+            assertThat(created.status()).isEqualTo(201);
+            String id = created.body().path("record").path("id").asString();
+            assertThat(created.body().path("record").path("plannedMinutes").asInt()).isEqualTo(435);
+            var reopened = owner.request("GET", "/schedules/" + id, null, false);
+            assertThat(reopened.body().path("content").path("cells").get(0).path("segments").size()).isEqualTo(2);
+            assertThat(reopened.body().path("content").path("cells").get(0).path("segments").get(0).path("note").asString()).isEqualTo("早间准备");
+            var moved = new ScheduleModels.Segment(second.id(), 660, 900, 30, second.label(), second.color(), "");
+            var invalid = new ScheduleModels.Content(content.employees(), content.shifts(), List.of(
+                    new ScheduleModels.Cell(employee.id(), start, List.of(), false, "", List.of(first, moved))), "");
+            var rejected = owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("自由时段", 0L, "DRAFT", invalid), true);
+            assertThat(rejected.status()).isEqualTo(400);
+            assertThat(rejected.body().path("message").asString()).contains("时间重叠");
+            var unchanged = owner.request("GET", "/schedules/" + id, null, false);
+            assertThat(unchanged.body().path("record").path("version").asLong()).isZero();
+            assertThat(unchanged.body().path("content").path("cells").get(0).path("segments").get(1).path("startMinute").asInt()).isEqualTo(840);
+            assertThat(owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("自由时段", 0L, "PUBLISHED", content), true).status()).isEqualTo(200);
+            assertThat(owner.request("PUT", "/schedules/" + id, new ScheduleModels.Save("自由时段", 1L, "DRAFT", content), true).status()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void schedulesCanSaveCopiedPeriodsToAnotherCycleWithoutChangingPublishedSource() throws Exception {
+        createAccount("schedule.crosscycle@example.com", userRoleId);
+        var start = LocalDate.of(2026, 11, 2);
+        var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "跨周期员工", "前台", "001");
+        var first = new ScheduleModels.Segment(UUID.randomUUID().toString(), 480, 720, 15, "开店", "green", "交接备注");
+        var last = new ScheduleModels.Segment(UUID.randomUUID().toString(), 1080, 1260, 30, "收尾", "purple", "");
+        var source = new ScheduleModels.Content(List.of(employee), List.of(), List.of(
+                new ScheduleModels.Cell(employee.id(), start, List.of(), false, "当天说明", List.of(first, last))), "来源周期");
+        try (Browser owner = new Browser()) {
+            owner.login("schedule.crosscycle@example.com");
+            var created = owner.request("POST", "/schedules", new ScheduleModels.Create("来源周", start, start.plusDays(6), source), true);
+            assertThat(created.status()).isEqualTo(201);
+            String sourceId = created.body().path("record").path("id").asString();
+            var published = owner.request("PUT", "/schedules/" + sourceId, new ScheduleModels.Save("来源周", 0L, "PUBLISHED", source), true);
+            assertThat(published.status()).isEqualTo(200);
+            var targetEmployee = new ScheduleModels.Employee(UUID.randomUUID().toString(), employee.name(), employee.position(), employee.number());
+            var blank = new ScheduleModels.Content(List.of(targetEmployee), List.of(), List.of(), "目标周期");
+            var target = owner.request("POST", "/schedules", new ScheduleModels.Create("下周", start.plusDays(7), start.plusDays(13), blank), true);
+            String targetId = target.body().path("record").path("id").asString();
+            var copied = new ScheduleModels.Content(blank.employees(), List.of(), List.of(new ScheduleModels.Cell(targetEmployee.id(), start.plusDays(9), List.of(), false, "当天说明", List.of(
+                    new ScheduleModels.Segment(UUID.randomUUID().toString(), first.startMinute(), first.endMinute(), first.breakMinutes(), first.label(), first.color(), first.note()),
+                    new ScheduleModels.Segment(UUID.randomUUID().toString(), last.startMinute(), last.endMinute(), last.breakMinutes(), last.label(), last.color(), last.note())))), blank.note());
+            var saved = owner.request("PUT", "/schedules/" + targetId, new ScheduleModels.Save("下周", 0L, "DRAFT", copied), true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("record").path("plannedMinutes").asInt()).isEqualTo(375);
+            assertThat(owner.request("GET", "/schedules/" + sourceId, null, false).body()).isEqualTo(published.body());
+            var reopened = owner.request("GET", "/schedules/" + targetId, null, false).body();
+            assertThat(reopened.path("content").path("cells").get(0).path("employeeId").asString()).isEqualTo(targetEmployee.id());
+            assertThat(reopened.path("content").path("cells").get(0).path("date").asString()).isEqualTo("2026-11-11");
+            assertThat(reopened.path("content").path("cells").get(0).path("segments").get(0).path("note").asString()).isEqualTo("交接备注");
+            assertThat(owner.request("PUT", "/schedules/" + targetId, new ScheduleModels.Save("下周", 0L, "DRAFT", blank), true).status()).isEqualTo(409);
+            assertThat(owner.request("GET", "/schedules/" + targetId, null, false).body()).isEqualTo(reopened);
         }
     }
 

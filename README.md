@@ -42,7 +42,7 @@
 
 ## 项目状态
 
-当前项目版本为 `1.1.0`，网页台账支持进货、销售和报废导入，新增调入、调出，统一网页及 Excel/PDF 的差异展示和计算。
+当前项目版本为 `1.2.0`，新增员工排班管理，支持时间轴拖动、多段工作安排和跨周期复制；网页台账继续支持进货、销售、报废导入及调入调出计算。
 
 已实现 PostgreSQL 接入、登录和角色权限管理；公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
@@ -60,11 +60,13 @@
 
 新增 Excel 工时计算：上传考勤原始记录，按既有规则计算工时、高低温补贴、夜宵与可选三薪工时，自动保存到“我的工时”，见 [工时模块](docs/development/work-hours.md)。
 
+新增单页排班管理：员工姓名固定右侧，每人一条时间轴，支持拖动安排多个时段、跨周期复制当天时段、批量安排工作与休息、检查跨夜冲突、统计计划工时，并支持发布与撤回，见 [排班管理](docs/development/scheduling.md)。
+
 要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，来源为 `database.xlsx`，详见 [货物数据库](docs/development/goods-catalog.md)。
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品版本为 `1.1.0`，后端 `1.1.0`、前端 `1.1.0`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+当前产品版本为 `1.2.0`，后端 `1.2.0`、前端 `1.2.0`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
 
 采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
 

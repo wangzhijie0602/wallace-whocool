@@ -5,6 +5,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/schedules',
+      name: 'schedules',
+      component: () => import('../views/ScheduleView.vue'),
+      meta: { requiresAuth: true, fullWidth: true },
+    },
+    {
       path: '/work-hours',
       name: 'work-hours',
       component: () => import('../views/WorkHoursView.vue'),
