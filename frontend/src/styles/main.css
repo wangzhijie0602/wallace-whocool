@@ -10,6 +10,7 @@
   --el-color-primary: #25675a;
   --workspace-content-width: 1200px;
   --workspace-gutter: 24px;
+  --header-control-size: 40px;
 }
 
 * {
@@ -243,21 +244,28 @@ h2 {
   background: #fff;
   border-bottom: 1px solid #e0e7df;
 }
+.app-header > .brand { height: var(--header-control-size); }
 .main-nav {
   display: flex;
   flex: 1;
   min-width: 0;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 20px;
-  font-size: 14px;
+  gap: 8px;
+  height: var(--header-control-size);
+  font-size: 16px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: thin;
 }
 .main-nav a {
-  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  height: 100%;
   white-space: nowrap;
-  padding: 10px 0;
+  padding: 0 10px;
   color: #75827b;
   border-bottom: 2px solid transparent;
 }
@@ -273,12 +281,13 @@ h2 {
   margin-left: auto;
   font-size: 13px;
   flex-shrink: 0;
+  height: var(--header-control-size);
 }
 .header-store-select {
   width: 200px;
   min-width: 0;
-  min-height: 36px;
-  height: 36px;
+  min-height: var(--header-control-size);
+  height: var(--header-control-size);
   padding: 0 12px;
   border: 1px solid #d8e0d6;
   border-radius: 8px;
@@ -429,8 +438,10 @@ h2 {
     padding: 16px var(--workspace-gutter);
   }
   .main-nav {
-    gap: 16px;
+    gap: 4px;
+    font-size: 14px;
   }
+  .main-nav a { padding-inline: 8px; }
   .header-account {
     gap: 4px;
   }
@@ -519,8 +530,8 @@ fieldset.checkbox-stack {
 }
 
 /* 头像菜单和账号设置 */
-.profile-menu-trigger.el-button { width: 36px; height: 36px; min-height: 36px; padding: 1px; border: 1px solid transparent; border-radius: 50%; background: transparent; }
-.profile-menu-trigger.el-button:hover, .profile-menu-trigger.el-button[aria-expanded='true'] { border-color: #adc5b6; background: #f4f8f4; }
+.profile-menu-trigger.el-button { width: var(--header-control-size); height: var(--header-control-size); min-height: var(--header-control-size); padding: 0; border: 0; border-radius: 50%; background: transparent; }
+.profile-menu-trigger.el-button:hover, .profile-menu-trigger.el-button[aria-expanded='true'] { box-shadow: 0 0 0 2px #adc5b6; background: #f4f8f4; }
 .profile-menu-trigger:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
 .account-avatar,
 .profile-avatar {
@@ -532,8 +543,8 @@ fieldset.checkbox-stack {
   border-radius: 50%;
 }
 .account-avatar {
-  width: 32px;
-  height: 32px;
+  width: var(--header-control-size);
+  height: var(--header-control-size);
 }
 .profile-avatar {
   width: 72px;

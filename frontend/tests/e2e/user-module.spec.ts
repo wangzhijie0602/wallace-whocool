@@ -230,6 +230,8 @@ test('顶栏同一行展示，头像菜单只有三个入口，个人主页移�
     const box = element.getBoundingClientRect(); return box.y + box.height / 2
   }))
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
+  const heights = await page.locator('.app-header > .brand, .main-nav, .header-store-select, .account-avatar').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1)
   await expect(page.locator('main').getByRole('form', { name: '修改密码', exact: true })).toHaveCount(0)
   await expect(page.locator('.header-account')).not.toContainText('个人主页')
   await expect(page.getByRole('button', { name: '退出登录', exact: true })).toHaveCount(0)
