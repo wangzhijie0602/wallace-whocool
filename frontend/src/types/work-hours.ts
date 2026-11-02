@@ -18,7 +18,12 @@ export interface WorkHoursWindow {
   employee: WorkHoursPerson; date: string; rawHours: number; hours: number
   segments: { start: string; end: string }[]
 }
+export interface WorkHoursHourlyRate { employee: WorkHoursPerson; rate: string; manager?: boolean }
+export interface WorkHoursHourlyRates { hourlyRates: WorkHoursHourlyRate[]; hourlyRatesVersion: number; subsidyStandard?: string }
 export interface WorkHoursDetail {
+  hourlyRates?: WorkHoursHourlyRate[]
+  hourlyRatesVersion?: number
+  subsidyStandard?: string
   record: WorkHoursRecord
   calculation: {
     ruleVersion: string; dates: string[]; tripleDates: string[]; employees: WorkHoursEmployee[]

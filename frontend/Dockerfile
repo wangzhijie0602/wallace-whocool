@@ -1,20 +1,21 @@
 # syntax=docker/dockerfile:1
 FROM node:24-alpine AS build
-WORKDIR /workspace
+WORKDIR /workspace/frontend
 
-COPY package.json pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN npm install --global "$(node -p 'require("./package.json").packageManager')" \
     && pnpm install --frozen-lockfile
 
-COPY index.html vite.config.ts tsconfig*.json ./
-COPY public ./public
-COPY src ./src
+COPY VERSION /workspace/VERSION
+COPY frontend/index.html frontend/vite.config.ts frontend/tsconfig*.json ./
+COPY frontend/public ./public
+COPY frontend/src ./src
 ENV VITE_API_BASE_URL=/api
 RUN pnpm build
 
 FROM node:24-alpine AS server-dependencies
 WORKDIR /app
-COPY server/package.json server/pnpm-lock.yaml ./
+COPY frontend/server/package.json frontend/server/pnpm-lock.yaml ./
 RUN npm install --global "$(node -p 'require("./package.json").packageManager')" \
     && pnpm install --prod --frozen-lockfile
 
@@ -39,9 +40,9 @@ ENV NODE_ENV=production \
 
 COPY --from=server-dependencies /app/node_modules ./node_modules
 COPY --from=server-dependencies /app/package.json ./package.json
-COPY --from=build /workspace/dist ./dist
-COPY server/server.mjs server/logging.mjs ./
-COPY docker/entrypoint.sh /usr/local/bin/frontend-entrypoint.sh
+COPY --from=build /workspace/frontend/dist ./dist
+COPY frontend/server/server.mjs frontend/server/logging.mjs ./
+COPY frontend/docker/entrypoint.sh /usr/local/bin/frontend-entrypoint.sh
 RUN chmod 755 /usr/local/bin/frontend-entrypoint.sh
 EXPOSE 3000
 ENTRYPOINT ["/usr/local/bin/frontend-entrypoint.sh"]

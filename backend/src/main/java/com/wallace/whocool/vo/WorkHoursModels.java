@@ -25,5 +25,12 @@ public final class WorkHoursModels {
                          LocalDate endDate, int recordCount, int employeeCount, double totalHours,
                          double nightHours, double tripleHours, int subsidyDays, int anomalyCount,
                          OffsetDateTime createdAt, OffsetDateTime updatedAt) { }
-    public record Detail(Record record, Calculation calculation) { }
+    public record HourlyRate(Person employee, String rate, Boolean manager) {
+        public HourlyRate { manager = Boolean.TRUE.equals(manager); }
+        public HourlyRate(Person employee, String rate) { this(employee, rate, false); }
+    }
+    public record HourlyRates(List<HourlyRate> hourlyRates, long hourlyRatesVersion, String subsidyStandard) { }
+    public record Detail(Record record, Calculation calculation, List<HourlyRate> hourlyRates, long hourlyRatesVersion, String subsidyStandard) {
+        public Detail(Record record, Calculation calculation) { this(record, calculation, List.of(), 0, "3"); }
+    }
 }

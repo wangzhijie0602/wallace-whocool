@@ -33,6 +33,14 @@ public class WorkHoursController {
     public ResponseEntity<WorkHoursModels.Detail> get(@AuthenticationPrincipal SessionPrincipal user, @PathVariable String id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(hours.get(user.id(), id));
     }
+    public record SaveHourlyRates(@NotNull @PositiveOrZero Long version,
+                                  @NotNull @Size(max = 10000) java.util.List<WorkHoursModels.HourlyRate> hourlyRates, String subsidyStandard) { }
+    @PutMapping("/{id}/hourly-rates")
+    public ResponseEntity<WorkHoursModels.HourlyRates> saveHourlyRates(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable String id, @Valid @RequestBody SaveHourlyRates body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(hours.saveHourlyRates(user.id(), id, body.version(), body.hourlyRates(), body.subsidyStandard()));
+    }
     public record Rename(@NotBlank @Size(max = 120) @Pattern(regexp = "[^\\p{Cntrl}]+") String name, @NotNull @PositiveOrZero Long version) { }
     @PatchMapping("/{id}/name")
     public ResponseEntity<WorkHoursModels.Record> rename(@AuthenticationPrincipal SessionPrincipal user,

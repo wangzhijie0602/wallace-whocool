@@ -1,6 +1,5 @@
 {
   "name": "wallace-whocool-frontend",
-  "version": "1.2.6",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",

@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 FROM eclipse-temurin:21-jdk-jammy AS build
-WORKDIR /workspace
+WORKDIR /workspace/backend
 
-COPY gradlew build.gradle settings.gradle gradle.properties ./
-COPY gradle ./gradle
-COPY src/main ./src/main
+COPY VERSION /workspace/VERSION
+COPY backend/gradlew backend/build.gradle backend/settings.gradle ./
+COPY backend/gradle ./gradle
+COPY backend/src/main ./src/main
 RUN --mount=type=cache,target=/root/.gradle \
     sh ./gradlew bootJar --no-daemon --console=plain
 
@@ -28,8 +29,8 @@ ENV TZ=Asia/Shanghai \
     BACKEND_LOG_DIR=/app/log \
     MANYIBAO_KEY_FILE=/app/data/manyibao-accounts.key
 
-COPY --from=build /workspace/build/libs/*.jar /app/app.jar
-COPY docker/entrypoint.sh /usr/local/bin/app-entrypoint.sh
+COPY --from=build /workspace/backend/build/libs/*.jar /app/app.jar
+COPY backend/docker/entrypoint.sh /usr/local/bin/app-entrypoint.sh
 RUN chmod 755 /usr/local/bin/app-entrypoint.sh
 
 EXPOSE 8080

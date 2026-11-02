@@ -4,6 +4,7 @@ import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.WorkHoursModels;
 import com.wallace.whocool.vo.WorkHoursModels.*;
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
@@ -64,10 +65,40 @@ public class WorkHoursService {
 
     @Transactional(readOnly = true)
     public Detail get(long owner, String id) {
-        var rows = jdbc.query("SELECT " + COLUMNS + ",calculation_json FROM work_hours_records WHERE owner_id=? AND id=?",
-                (rs, n) -> new Detail(record(rs), json.readValue(rs.getString("calculation_json"), Calculation.class)), owner, id);
+        var rows = jdbc.query("SELECT " + COLUMNS + ",calculation_json,hourly_rates,hourly_rates_version,subsidy_standard FROM work_hours_records WHERE owner_id=? AND id=?",
+                (rs, n) -> new Detail(record(rs), json.readValue(rs.getString("calculation_json"), Calculation.class),
+                        Arrays.asList(json.readValue(rs.getString("hourly_rates"), HourlyRate[].class)), rs.getLong("hourly_rates_version"), rs.getBigDecimal("subsidy_standard").stripTrailingZeros().toPlainString()), owner, id);
         if (rows.isEmpty()) throw missing();
         return rows.getFirst();
+    }
+
+    @Transactional
+    public HourlyRates saveHourlyRates(long owner, String id, long version, List<HourlyRate> values, String subsidyStandard) {
+        if (version < 0 || values == null || values.size() > 10000) throw invalidRates();
+        var detail = get(owner, id);
+        String standard = subsidyStandard == null ? detail.subsidyStandard() : subsidyStandard;
+        if (!standard.matches("[0-9]{1,7}(\\.[0-9]{1,2})?") || new BigDecimal(standard).compareTo(new BigDecimal("1000000")) > 0)
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SUBSIDY_STANDARD", "补贴标准必须为0至1000000之间、最多两位小数");
+        var normalizedStandard = new BigDecimal(standard).stripTrailingZeros();
+        var employees = new HashSet<>(detail.calculation().employees().stream().map(EmployeeTotal::employee).toList());
+        var seen = new HashSet<Person>();
+        var rates = new ArrayList<HourlyRate>();
+        for (var value : values) {
+            if (value == null || value.employee() == null || !employees.contains(value.employee()) || !seen.add(value.employee())
+                    || value.rate() == null) throw invalidRates();
+            if (value.manager() && value.rate().isEmpty()) { rates.add(new HourlyRate(value.employee(), "", true)); continue; }
+            if (!value.rate().matches("[0-9]{1,7}(\\.[0-9]{1,2})?")) throw invalidRates();
+            var rate = new BigDecimal(value.rate());
+            if (rate.compareTo(new BigDecimal("1000000")) > 0) throw invalidRates();
+            rates.add(new HourlyRate(value.employee(), rate.stripTrailingZeros().toPlainString(), value.manager()));
+        }
+        int changed = jdbc.update("UPDATE work_hours_records SET hourly_rates=?::jsonb,subsidy_standard=?,hourly_rates_version=hourly_rates_version+1,updated_at=? WHERE owner_id=? AND id=? AND hourly_rates_version=?",
+                json.writeValueAsString(rates), normalizedStandard, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version);
+        if (changed == 0) conflictOrMissing(owner, id);
+        return new HourlyRates(List.copyOf(rates), version + 1, normalizedStandard.toPlainString());
+    }
+    private ApiException invalidRates() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WORK_HOURS_RATES", "时薪必须为0至1000000之间、最多两位小数，且员工属于当前工时记录且不重复");
     }
 
     @Transactional

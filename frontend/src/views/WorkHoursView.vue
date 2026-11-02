@@ -87,7 +87,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
       <ElButton id="hours-calculate-tab" role="tab" :aria-selected="tab === 'calculate'" aria-controls="hours-calculate" :type="tab === 'calculate' ? 'primary' : 'default'" @click="tab = 'calculate'">工时计算</ElButton>
     </div>
     <section v-show="tab === 'records'" id="hours-records" class="surface hours-panel" role="tabpanel" aria-labelledby="hours-records-tab" :aria-busy="loading">
-      <div class="section-toolbar"><h2>我的工时 <span class="count-label">共 {{ total }} 条</span></h2><ElButton :loading="loading" @click="loadRecords()">刷新</ElButton></div>
+      <div class="section-toolbar"><h2>我的工时 <span class="count-label">共 {{ total }} 条</span></h2></div>
       <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon class="page-alert" />
       <p v-if="loading && !records.length" class="description" role="status">正在读取工时记录…</p>
       <div v-else-if="!records.length && !listError" class="hours-empty"><h3>还没有工时记录</h3><p>上传考勤 Excel，计算结果会自动保存到这里。</p><ElButton type="primary" @click="tab = 'calculate'">开始计算</ElButton></div>
@@ -126,7 +126,6 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
       </div>
       <ElAlert v-if="uploadError" :title="uploadError" type="error" :closable="false" show-icon class="hours-upload-error" />
       <div class="hours-calculate-actions"><ElButton type="primary" :loading="calculating" :disabled="!file" @click="calculate">计算并保存工时</ElButton><span v-if="calculating" class="muted" role="status">正在上传、计算并保存，请保持页面打开…</span></div>
-      <details class="hours-rules"><summary>计算规则</summary><p>按姓名、UserId、部门和考勤日期分组，打卡时间排序后两两配对。每日工时向下取整到 0.5 小时；原始时长满 4 小时计高低温补贴 1 天，标准为 3 元/天。夜宵工时取有效配对在 00:00–06:00 内的时长。</p><p>跨夜仍归原考勤日期。重复打卡保留；奇数条打卡的最后一条不计入工时，列入异常打卡。必填字段错误会停止计算，不会跳过错误行保存部分结果。</p></details>
     </section>
   </AppShell>
 </template>
@@ -158,7 +157,5 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
 .hours-triple-controls .muted { line-height: 1.8; }
 .hours-calculate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
 .hours-upload-error { white-space: pre-line; }
-.hours-rules { margin-top: 30px; padding-top: 22px; border-top: 1px solid #e0e7df; color: #6b7d73; font-size: 13px; line-height: 1.9; }
-.hours-rules summary { cursor: pointer; color: #25675a; }
 @media (max-width: 600px) { .hours-upload-box { padding: 18px; } }
 </style>

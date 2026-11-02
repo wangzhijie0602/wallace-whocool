@@ -163,7 +163,7 @@ docker compose down
 
 镜像以产品版本为标签，OCI 元数据包含源码仓库地址及提交 SHA。工作流使用具有 `packages: write` 权限的内置 `GITHUB_TOKEN` 发布，无需把个人令牌写进项目，认证说明见 [GitHub Container registry 文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。首次发布的包默认是私有包，镜像可见性保持仓库管理员的配置。
 
-服务器可以保留 `.env.example` 的 `BACKEND_IMAGE`、`FRONTEND_IMAGE` 与 `IMAGE_TAG`，直接拉取镜像，不在服务器编译。私有镜像需先使用具有 `read:packages` 权限的凭据登录：
+服务器可保留 `.env.example` 的 `BACKEND_IMAGE` 与 `FRONTEND_IMAGE`，将 `IMAGE_TAG` 设置为根目录 `VERSION` 中的版本或所需历史版本，再直接拉取镜像，不在服务器编译。示例中的 `local` 仅用于本机构建。私有镜像需先使用具有 `read:packages` 权限的凭据登录：
 
 ```sh
 docker login ghcr.io --username wangzhijie0602
@@ -174,4 +174,4 @@ docker compose up -d --no-build --wait --wait-timeout 180
 
 分支、PR 和手动触发的检查只构建、验证，不发布镜像。镜像发布不会替你修改服务器部署或自动创建 GitHub Release。
 
-镜像构建使用文件白名单，仅复制源码、构建配置及运行脚本。实际 `.env`、`application-local.yml`、管理员凭据、日志、密钥和备份均不进入镜像或版本库。
+两个镜像统一以仓库根目录作为构建上下文，使用根目录 `.dockerignore` 文件白名单，仅复制源码、构建配置及运行脚本。实际 `.env`、`application-local.yml`、管理员凭据、日志、密钥和备份均不进入镜像或版本库。

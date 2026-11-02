@@ -10,7 +10,8 @@ services:
   backend:
     image: ${BACKEND_IMAGE:-wallace-whocool/backend}:${IMAGE_TAG:-local}
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
       args:
         APP_VERSION: ${IMAGE_TAG:-local}
         VCS_REF: ${VCS_REF:-unknown}
@@ -55,7 +56,8 @@ services:
   frontend:
     image: ${FRONTEND_IMAGE:-wallace-whocool/frontend}:${IMAGE_TAG:-local}
     build:
-      context: ./frontend
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
         APP_VERSION: ${IMAGE_TAG:-local}
         VCS_REF: ${VCS_REF:-unknown}

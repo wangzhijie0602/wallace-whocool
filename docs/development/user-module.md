@@ -54,7 +54,7 @@
 - 升级测试使用单独的 user_migration_it_ 随机 schema，并检查实际连接 schema；全部测试区已在结束时清理，测试服务已停止。
 - 完整回归证据保存在本地被忽略的 tmp/user-module-review/full-regression/，补充复核报告位于 backend/build/reports/tests/test/；共 30 个独立后端用例通过，定向重复执行不重复计数。
 
-本节记录 0.3.0-alpha.1 发布时的用户模块与组件组合；当前发布组合由 release.json 管理。
+本节记录 0.3.0-alpha.1 发布时的用户模块与组件组合；当前项目版本由根目录 VERSION 管理。
 
 ## 业务库与发布验证（2026-10-26）
 

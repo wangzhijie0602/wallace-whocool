@@ -42,7 +42,7 @@
 
 ## 项目状态
 
-当前项目版本为 `1.2.6`，精简盘点台账和工时详情页的顶部导航，保留品牌、门店选择和账号菜单；继续支持共享门店选择、员工排班和台账管理。
+项目版本统一见根目录 [VERSION](VERSION)，精简盘点台账和工时详情页的顶部导航，保留品牌、门店选择和账号菜单；继续支持共享门店选择、员工排班和台账管理。
 
 已实现 PostgreSQL 接入、登录和角色权限管理；公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
@@ -66,9 +66,9 @@
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 
-当前产品版本为 `1.2.6`，后端 `1.2.0`、前端 `1.2.6`，版本组合见 [release.json](release.json)，变更见 [更新记录](CHANGELOG.md)。
+前端、后端和整个项目共用根目录 [VERSION](VERSION)，变更见 [更新记录](CHANGELOG.md)。
 
-采用对外统一产品版本、前后端独立组件版本的管理方式，流程见 [版本与发布管理](docs/development/versioning.md)。
+升级时只修改根目录版本文件，前后端构建自动使用相同版本，流程见 [版本与发布管理](docs/development/versioning.md)。
 
 ## 服务器部署
 

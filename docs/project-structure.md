@@ -26,7 +26,6 @@ wallace-whocool/
 │   │   └── test/java/com/wallace/whocool/
 │   ├── build.gradle
 │   ├── settings.gradle
-│   ├── gradle.properties
 │   ├── start.bat / test.bat
 │   ├── gradlew / gradlew.bat
 │   ├── gradle/wrapper/
@@ -59,7 +58,8 @@ wallace-whocool/
 │   └── README.md
 ├── .github/workflows/ci.yml
 ├── scripts/check-versions.mjs
-├── release.json
+├── VERSION
+├── .dockerignore
 ├── CHANGELOG.md
 ├── .editorconfig
 ├── .gitattributes
@@ -74,7 +74,7 @@ wallace-whocool/
 - 使用本地 Git 仓库管理项目，初始分支为 `main`。
 - 后端已补充 Java 21、Spring Boot 4.1.2、Gradle Wrapper、启动类及健康检查集成测试，详见 [后端说明](../backend/README.md)。
 - 前端已初始化 Vue 3、TypeScript、Vite、路由、状态管理和后端连接检查页面。
-- 已接入 PostgreSQL、MyBatis-Plus、Flyway 和 Spring Session，并实现认证与权限接口；产品及组件版本见根目录 `release.json`。
+- 已接入 PostgreSQL、MyBatis-Plus、Flyway 和 Spring Session，并实现认证与权限接口；项目统一版本见根目录 `VERSION`。
 
 ## 后续初始化顺序
 
@@ -89,4 +89,4 @@ wallace-whocool/
 - 环境变量示例纳入版本管理，本地实际 `.env` 文件不纳入版本管理。
 - 依赖目录、构建产物、日志和编辑器个人配置已加入 `.gitignore`。
 - Gradle Wrapper 和前端 pnpm 依赖锁文件纳入版本管理。
-- 产品和组件版本、标签与构建校验见 [版本与发布管理](development/versioning.md)。
+- 项目版本、标签与构建校验见 [版本与发布管理](development/versioning.md)。

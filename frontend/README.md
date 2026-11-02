@@ -83,7 +83,7 @@ Vite 的开发代理不会写入生产构建。
 - `src/styles/`：公共样式。
 - `components/`、`composables/`、`layouts/`、`utils/`、`assets/`：为后续开发保留的目录。
 
-组件版本来自 `package.json`，产品组合见根目录 `release.json`。
+页面版本直接读取根目录 `VERSION`，与后端及整个项目统一；两个 `package.json` 不再重复声明应用版本。
 完整发布约定见 [版本管理](../docs/development/versioning.md)。
 
 ## 账号与权限页面

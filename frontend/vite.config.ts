@@ -4,7 +4,7 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
 
 const projectDirectory = fileURLToPath(new URL('.', import.meta.url))
-const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const projectVersion = readFileSync(new URL('../VERSION', import.meta.url), 'utf8').trim()
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, projectDirectory, '')
@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [vue()],
     define: {
-      __APP_VERSION__: JSON.stringify(packageJson.version),
+      __APP_VERSION__: JSON.stringify(projectVersion),
     },
     server: {
       port: 5173,

@@ -1658,6 +1658,44 @@ class WallaceWhocoolApplicationTests {
                 assertThat(stranger.request("PATCH", "/work-hours/" + id + "/name", Map.of("name", "别人的工时", "version", 0), true).status()).isEqualTo(404);
                 assertThat(stranger.request("DELETE", "/work-hours/" + id + "?version=0", null, true).status()).isEqualTo(404);
             }
+            var employee = reopened.body().path("calculation").path("employees").get(0).path("employee");
+            var rate = Map.of("employee", employee, "rate", "20.25");
+            var rateBody = Map.of("version", 0, "hourlyRates", List.of(rate));
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", rateBody, false).status()).isEqualTo(403);
+            for (var stranger : List.of(other, admin))
+                assertThat(stranger.request("PUT", "/work-hours/" + id + "/hourly-rates", rateBody, true).status()).isEqualTo(404);
+            var savedRates = owner.request("PUT", "/work-hours/" + id + "/hourly-rates", rateBody, true);
+            assertThat(savedRates.status()).isEqualTo(200);
+            assertThat(savedRates.body().path("hourlyRatesVersion").asLong()).isEqualTo(1);
+            assertThat(savedRates.body().path("hourlyRates").get(0).path("rate").asString()).isEqualTo("20.25");
+            assertThat(owner.request("GET", "/work-hours/" + id, null, false).body().path("hourlyRates")).isEqualTo(savedRates.body().path("hourlyRates"));
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", rateBody, true).status()).isEqualTo(409);
+            for (String invalidRate : List.of("-1", "1.001", "1000001", "NaN"))
+                assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 1, "hourlyRates", List.of(Map.of("employee", employee, "rate", invalidRate))), true).status()).isEqualTo(400);
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 1, "hourlyRates", List.of(rate, rate)), true).status()).isEqualTo(400);
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 1, "hourlyRates", List.of(Map.of("employee", Map.of("name", "其他人", "userId", "unknown", "department", ""), "rate", "20"))), true).status()).isEqualTo(400);
+            var zeroRate = owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 1, "hourlyRates", List.of(Map.of("employee", employee, "rate", "0"))), true);
+            assertThat(zeroRate.status()).isEqualTo(200);
+            assertThat(zeroRate.body().path("hourlyRates").get(0).path("rate").asString()).isEqualTo("0");
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 2, "hourlyRates", List.of()), true).status()).isEqualTo(200);
+            assertThat(owner.request("GET", "/work-hours/" + id, null, false).body().path("hourlyRates")).isEmpty();
+            var managerBody = Map.of("version", 3, "hourlyRates", List.of(Map.of("employee", employee, "rate", "", "manager", true)));
+            var managerRates = owner.request("PUT", "/work-hours/" + id + "/hourly-rates", managerBody, true);
+            assertThat(managerRates.status()).isEqualTo(200);
+            assertThat(managerRates.body().path("hourlyRates").get(0).path("manager").asBoolean()).isTrue();
+            assertThat(owner.request("GET", "/work-hours/" + id, null, false).body().path("hourlyRates").get(0).path("manager").asBoolean()).isTrue();
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", managerBody, true).status()).isEqualTo(409);
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 4, "hourlyRates", List.of(Map.of("employee", employee, "rate", "", "manager", false))), true).status()).isEqualTo(400);
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 4, "hourlyRates", List.of()), true).status()).isEqualTo(200);
+            assertThat(reopened.body().path("subsidyStandard").asString()).isEqualTo("3");
+            var subsidy = owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 5, "hourlyRates", List.of(), "subsidyStandard", "5.25"), true);
+            assertThat(subsidy.status()).isEqualTo(200);
+            assertThat(subsidy.body().path("subsidyStandard").asString()).isEqualTo("5.25");
+            assertThat(owner.request("GET", "/work-hours/" + id, null, false).body().path("subsidyStandard").asString()).isEqualTo("5.25");
+            for (String invalidStandard : List.of("-1", "", "1.001", "1000001", "NaN"))
+                assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 6, "hourlyRates", List.of(), "subsidyStandard", invalidStandard), true).status()).isEqualTo(400);
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 6, "hourlyRates", List.of()), true).body().path("subsidyStandard").asString()).isEqualTo("5.25");
+            assertThat(owner.request("PUT", "/work-hours/" + id + "/hourly-rates", Map.of("version", 7, "hourlyRates", List.of(), "subsidyStandard", "0"), true).status()).isEqualTo(200);
             var renamed = owner.request("PATCH", "/work-hours/" + id + "/name", Map.of("name", " 八月门店工时 ", "version", 0), true);
             assertThat(renamed.status()).isEqualTo(200);
             assertThat(renamed.body().path("name").asString()).isEqualTo("八月门店工时");

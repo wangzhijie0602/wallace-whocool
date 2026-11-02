@@ -23,6 +23,7 @@
     "src/utils/demand.ts",
     "src/utils/demand-price.ts",
     "src/utils/scrap.ts",
+    "src/utils/work-hours-pay.ts",
     "src/utils/schedule*.ts"
   ]
 }

@@ -5,20 +5,22 @@ import { ElAlert, ElButton } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import WorkHoursRecordName from '../components/WorkHoursRecordName.vue'
 import WorkHoursResults from '../components/WorkHoursResults.vue'
-import { workHoursApi, type WorkHoursDetail, type WorkHoursRecord } from '../api/work-hours'
+import { workHoursApi, type WorkHoursDetail, type WorkHoursRecord, type WorkHoursHourlyRates } from '../api/work-hours'
 import { errorMessage } from '../api/errors'
 
+const rateStatus = ref('已保存'), displayedTotalHours = ref<string | null>(null), displayedTotalSubsidy = ref<string | null | undefined>(undefined)
 const route = useRoute(), report = ref<WorkHoursDetail | null>(null), loading = ref(false), error = ref('')
 let alive = true, generation = 0, controller: AbortController | undefined
 async function load() {
   controller?.abort(); controller = new AbortController(); const token = ++generation
-  report.value = null; loading.value = true; error.value = ''
+  report.value = null; displayedTotalHours.value = null; displayedTotalSubsidy.value = undefined; loading.value = true; error.value = ''
   try {
     const { data } = await workHoursApi.get(String(route.params.recordId), controller.signal)
     if (alive && token === generation) { report.value = data; document.title = `${data.record.name} · 工时` }
   } catch (cause) { if (alive && token === generation) error.value = errorMessage(cause) }
   finally { if (alive && token === generation) loading.value = false }
 }
+function ratesSaved(value: WorkHoursHourlyRates) { if (report.value) report.value = { ...report.value, ...value } }
 function renamed(record: WorkHoursRecord) { if (report.value?.record.id === record.id) { report.value = { ...report.value, record }; document.title = `${record.name} · 工时` } }
 watch(() => route.params.recordId, load, { immediate: true })
 onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); document.title = '华莱士弧酷' })
@@ -26,7 +28,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); docume
 
 <template>
   <AppShell hide-navigation>
-    <div class="hours-back"><RouterLink class="text-link" to="/work-hours">← 我的工时</RouterLink><span v-if="report" class="hours-saved">已保存</span></div>
+    <div class="hours-back"><RouterLink class="text-link" to="/work-hours">← 我的工时</RouterLink><span v-if="report" class="hours-saved">{{ rateStatus }}</span></div>
     <section class="surface hours-detail" :aria-busy="loading">
       <p v-if="loading" class="description" role="status">正在读取工时结果…</p>
       <template v-else-if="error"><ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton class="hours-retry" @click="load">重试</ElButton></template>
@@ -35,13 +37,13 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); docume
         <p class="hours-source">{{ report.record.startDate }} 至 {{ report.record.endDate }} · 来源：{{ report.record.sourceFilename }}</p>
         <div class="hours-stats">
           <div><span>员工</span><strong>{{ report.record.employeeCount }}<small>人</small></strong></div>
-          <div><span>计薪工时</span><strong>{{ report.record.totalHours }}<small>小时</small></strong></div>
+          <div><span>计薪工时</span><strong>{{ displayedTotalHours ?? report.record.totalHours }}<small>小时</small></strong></div>
           <div><span>夜宵工时</span><strong>{{ report.record.nightHours }}<small>小时</small></strong></div>
           <div v-if="report.calculation.tripleDates.length"><span>三薪工时</span><strong>{{ report.record.tripleHours }}<small>小时</small></strong></div>
-          <div><span>高低温补贴</span><strong>{{ report.record.subsidyDays * 3 }}<small>元 / {{ report.record.subsidyDays }} 天</small></strong></div>
+          <div><span>高低温补贴</span><strong>{{ displayedTotalSubsidy === undefined ? report.record.subsidyDays * 3 : displayedTotalSubsidy ?? '—' }}<small>元</small></strong></div>
           <div><span>异常打卡</span><strong :class="{ 'hours-anomaly': report.record.anomalyCount }">{{ report.record.anomalyCount }}<small>条</small></strong></div>
         </div>
-        <WorkHoursResults :report="report" />
+        <WorkHoursResults :report="report" @rate-status="rateStatus = $event" @total-hours="displayedTotalHours = $event" @total-subsidy="displayedTotalSubsidy = $event" @rates-saved="ratesSaved" />
       </template>
     </section>
   </AppShell>

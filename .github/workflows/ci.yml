@@ -68,8 +68,10 @@ jobs:
             frontend/pnpm-lock.yaml
             frontend/server/pnpm-lock.yaml
 
-      - name: Check product and component versions
-        run: node scripts/check-versions.mjs
+      - name: Check project version
+        run: |
+          node scripts/check-versions.mjs
+          echo "IMAGE_TAG=$(cat VERSION)" >> "$GITHUB_ENV"
 
       - name: Install frontend dependencies
         run: pnpm --dir frontend install --frozen-lockfile
@@ -125,7 +127,7 @@ jobs:
         with:
           name: wallace-whocool-${{ github.sha }}
           path: |
-            release.json
+            VERSION
             frontend/dist/
             backend/build/libs/*.jar
             !backend/build/libs/*-plain.jar
@@ -137,7 +139,7 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version=$(node -p 'JSON.parse(require("node:fs").readFileSync("release.json", "utf8")).version')
+          version=$(cat VERSION)
           test "$GITHUB_REF_NAME" = "v$version"
           trap 'docker logout ghcr.io' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
