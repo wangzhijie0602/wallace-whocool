@@ -8,6 +8,10 @@ import type { DemandDelivery, DemandSummary } from '../../src/types/demand'
 import type { SalesReport } from '../../src/types/sales'
 import type { ScrapBill, ScrapSummary } from '../../src/types/scrap'
 
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-25T04:00:00Z'))
+})
+
 const ledgerId = '00000000-0000-4000-8000-000000001100'
 const path = `/inventory/accounts/11/ledgers/${ledgerId}`
 const now = '2026-11-01T10:00:00Z'
@@ -205,13 +209,24 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   expect(bounds!.width).toBeCloseTo(1440 * 0.8, 0)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  const issues = drawer.getByRole('table', { name: '无法导入的项目' })
+  await expect(issues).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '无法导入', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(drawer.locator('.import-context')).toHaveCount(0)
+  await expect(issues.getByRole('row')).toHaveCount(5)
+  for (const [code, reason] of [['DELIVERY-X', '配送编码未匹配'], ['M2', '单位无法换算'], ['M3', '汇总数量不完整'], ['999', '台账中没有此盘点编码']]) {
+    await expect(issues.getByRole('row').filter({ hasText: code })).toContainText(reason!)
+  }
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  await expect(drawer.getByRole('alert')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('purchase-issues-desktop.png'), fullPage: true })
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   expect(state.summaries).toEqual([['D0', 'D1']])
-  await expect(drawer.getByRole('row').filter({ hasText: '单位无法换算' })).toContainText('M2')
-  await expect(drawer.getByRole('row').filter({ hasText: '汇总数量不完整' })).toContainText('M3')
-  await expect(drawer.getByRole('row').filter({ hasText: '台账中没有此盘点编码' })).toContainText('999')
-  await drawer.getByText('查看未计入的来源', { exact: true }).click()
-  await expect(drawer.getByText('DELIVERY-X 未匹配货物：配送编码未匹配')).toBeVisible()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' }).getByRole('row').filter({ hasText: 'M2' })).toHaveCount(0)
+  await expect(drawer.getByRole('table', { name: '物料导入预览' }).getByRole('row').filter({ hasText: 'M3' })).toHaveCount(0)
+  await expect(drawer.getByRole('table', { name: '物料导入预览' }).getByRole('row').filter({ hasText: '999' })).toHaveCount(0)
+
   expect(state.saves).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('purchase-desktop.png'), fullPage: true })
   await drawer.getByRole('button', { name: '导入进货列', exact: true }).click()
@@ -226,7 +241,8 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   drawer = await openImport(page, 'purchase')
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
-  await expect(drawer.getByRole('heading', { name: /导入预览/ })).toContainText('0 行待更新 · 2 行已一致')
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
+  await expect(drawer.getByRole('heading', { name: /导入预览/ })).toHaveText('导入预览')
   await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   const saved = page.waitForResponse(response => response.url().endsWith(`/inventory/ledgers/${ledgerId}`) && response.request().method() === 'PUT')
@@ -265,6 +281,69 @@ test('销售按所选日期查询配方耗用，显示缺配方来源，导入�
   expect(state.saves).toEqual([])
 })
 
+for (const [date, pages] of [
+  ['2026-10-10T04:00:00Z', 1], ['2026-10-20T04:00:00Z', 2],
+  ['2026-10-21T04:00:00Z', 3], ['2026-10-10T16:30:00Z', 2],
+] as const) {
+  test(`进货导入按上海日期${date}首次加载${pages}页`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(date))
+    const state = await setup(page, { orderCount: 121 })
+    const drawer = await openImport(page, 'purchase')
+    await expect(drawer.getByRole('status')).toContainText(`已加载 ${pages * 30} / 121`)
+    await expect(drawer.getByRole('button', { name: '刷新货单', exact: true })).toHaveCount(0)
+    expect(state.queries).toEqual(Array.from({ length: pages }, (_, i) => i + 1))
+  })
+}
+
+test('进货导入到达底部及同次滚动惯性不加载，重新下滑只加载一页', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-01T04:00:00Z'))
+  const state = await setup(page, { orderCount: 121 })
+  const drawer = await openImport(page, 'purchase')
+  await expect(drawer.getByRole('status')).toContainText('已加载 30 / 121')
+  await expect(drawer.getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
+  const scroll = drawer.locator('.import-orders-scroll')
+  await scroll.evaluate(element => {
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: 10000 }))
+    element.scrollTop = element.scrollHeight
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+  })
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  expect(state.queries).toEqual([1])
+  await page.waitForTimeout(250)
+  await scroll.dispatchEvent('wheel', { deltaY: 100 })
+  await expect(drawer.getByRole('status')).toContainText('已加载 60 / 121')
+  expect(state.queries).toEqual([1, 2])
+  await drawer.getByRole('searchbox', { name: '搜索导入货单' }).fill('不存在')
+  await scroll.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await page.waitForTimeout(250)
+  await scroll.dispatchEvent('wheel', { deltaY: 100 })
+  expect(state.queries).toEqual([1, 2])
+})
+
+test('计算要货时加载状态替换选择列表，完成后预览替换原内容，返回保留勾选', async ({ page }) => {
+  const state = await setup(page, { delaySummary: true })
+  const drawer = await openImport(page, 'purchase')
+  await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect.poll(() => state.summaries.length).toBe(1)
+  await expect(drawer.locator('.import-content')).toHaveAttribute('aria-busy', 'true')
+  await expect(drawer.getByText('正在计算要货，请稍候…', { exact: true })).toBeVisible()
+  await expect(drawer.getByRole('table', { name: '导入要货单', exact: true })).toHaveCount(0)
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
+  state.release()
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  await expect(drawer.getByRole('table', { name: '导入要货单', exact: true })).toHaveCount(0)
+  await expect(drawer.locator('.import-content')).toHaveAttribute('aria-busy', 'false')
+  await drawer.getByRole('button', { name: '返回选择货单', exact: true }).click()
+  await expect(drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })).toBeChecked()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  expect(state.queries).toEqual([1])
+  expect(state.saves).toHaveLength(0)
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+})
+
 test('要货跨页合并、筛选保留选择，列表不完整时阻止计算', async ({ page }) => {
   const state = await setup(page, { orderCount: 95, badPage: 4 })
   const drawer = await openImport(page, 'purchase')
@@ -274,8 +353,10 @@ test('要货跨页合并、筛选保留选择，列表不完整时阻止计算',
   await drawer.getByRole('searchbox', { name: '搜索导入货单' }).fill('YH-089')
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-089 D89', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   expect(state.summaries[0]).toEqual(['D0', 'D1', 'D30', 'D89'])
+  await drawer.getByRole('button', { name: '返回选择货单', exact: true }).click()
   await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
   await expect(drawer.getByText('货单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
   await expect(drawer.getByRole('button', { name: '计算要货', exact: true })).toBeDisabled()
@@ -292,7 +373,9 @@ test('汇总失败可重试，变更选择立即使预览失效，取消保留�
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
   await expect(drawer.getByText('要货汇总失败，请重试', { exact: true })).toBeVisible()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  await drawer.getByRole('button', { name: '返回选择货单', exact: true }).click()
   await selection.uncheck()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
   await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
@@ -330,6 +413,7 @@ test('手机计算器和80%导入面板保持屏幕内，表格独立横向滚�
   const drawer = await openImport(page, 'purchase')
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   const bounds = await drawer.boundingBox()
   expect(bounds!.width).toBeCloseTo(312, 0)

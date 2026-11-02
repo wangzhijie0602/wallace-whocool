@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDatePicker, ElDrawer, ElTag } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
 import type { InventoryLedger } from '../types/inventory'
@@ -33,6 +33,10 @@ const loading = ref(false), listError = ref(''), needsRefresh = ref(false)
 const month = ref<string | null>(null), search = ref(''), selected = ref(new Set<string>())
 const calculating = ref(false), calculationError = ref(''), sources = ref<ImportSource[] | null>(null)
 const warnings = ref<string[]>([]), resultDescription = ref('')
+const purchaseTab = ref<'issues' | 'preview'>('issues')
+const purchaseSourceIssues = ref<{ code: string; name: string; unit: string; reason: string }[]>([])
+const content = ref<HTMLElement | null>(null)
+let lastWheelAt = -Infinity, lastTouchY = 0, touchStartedAtBottom = false
 const dates = ref<[string, string] | null>(defaultDates(props.ledger.period))
 let alive = true, listGeneration = 0, calculationGeneration = 0
 let listController = new AbortController(), calculationController = new AbortController()
@@ -61,6 +65,17 @@ const hasMore = computed(() => rows.value.length < total.value)
 const plan = computed(() => sources.value === null ? null : prepareInventoryImport(props.ledger, props.inputs, column.value, sources.value))
 const skippedCount = computed(() => plan.value?.entries.filter(entry => entry.status === 'blocked' || entry.status === 'unmatched').length || 0)
 
+const previewEntries = computed(() => purchase.value
+  ? plan.value?.entries.filter(entry => entry.status === 'ready' || entry.status === 'unchanged') || []
+  : plan.value?.entries || [])
+const purchaseIssues = computed(() => {
+  const entries = (plan.value?.entries || []).filter(entry => entry.status === 'blocked' || entry.status === 'unmatched')
+    .map(({ code, name, unit, reason }) => ({ code, name, unit, reason }))
+  const unique = new Map<string, { code: string; name: string; unit: string; reason: string }>()
+  for (const entry of [...purchaseSourceIssues.value, ...entries]) unique.set(JSON.stringify(entry), entry)
+  return [...unique.values()]
+})
+
 function defaultDates(period: string): [string, string] | null {
   const match = /^(\d{4})-(\d{2})$/.exec(period)
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return null
@@ -71,6 +86,7 @@ function invalidateCalculation() {
   calculationController.abort(); calculationGeneration++
   calculating.value = false; calculationError.value = ''; sources.value = null
   warnings.value = []; resultDescription.value = ''
+  purchaseSourceIssues.value = []; purchaseTab.value = 'issues'
 }
 watch(() => selectedIds.value.join('\n'), invalidateCalculation, { flush: 'sync' })
 watch(dates, invalidateCalculation, { deep: true, flush: 'sync' })
@@ -97,8 +113,10 @@ async function fetchPage(refresh = false) {
   }
   loading.value = true; listError.value = ''
   try {
-    // 沿用各自工作区的分页：要货初次三页、报废初次一页，后续按需追加。
-    const initialPages = purchase.value ? 3 : 1, pageSize = purchase.value ? 30 : 10
+    // 进货沿用要货页的上海日期分段规则，每页仍为30条。
+    const day = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', day: 'numeric' }).format(new Date()))
+    const initialPages = purchase.value ? (day <= 10 ? 1 : day <= 20 ? 2 : 3) : 1
+    const pageSize = purchase.value ? 30 : 10
     for (let index = 0; index < (refresh ? initialPages : 1); index++) {
       const page = loadedPage.value + 1
       pendingPage.value = page
@@ -123,9 +141,44 @@ async function fetchPage(refresh = false) {
   }
 }
 function loadAtBottom(event: Event) {
+  if (purchase.value) return
   const target = event.target as HTMLElement
   if (!month.value && !search.value.trim() && !listError.value && target.scrollTop > 0
     && target.scrollHeight - target.scrollTop - target.clientHeight < 40) void fetchPage()
+}
+function isOrdersBottom(target: HTMLElement) {
+  return target.scrollTop + target.clientHeight >= target.scrollHeight - 2
+}
+function loadPurchaseAtBottom(target: HTMLElement) {
+  if (purchase.value && !month.value && !search.value.trim() && !listError.value
+    && !plan.value && document.visibilityState === 'visible' && isOrdersBottom(target)) void fetchPage()
+}
+function onOrdersWheel(event: WheelEvent) {
+  const now = performance.now(), newGesture = now - lastWheelAt > 200
+  lastWheelAt = now
+  if (newGesture && event.deltaY > 0) loadPurchaseAtBottom(event.currentTarget as HTMLElement)
+}
+function onOrdersTouchStart(event: TouchEvent) {
+  lastTouchY = event.touches[0]?.clientY ?? 0
+  touchStartedAtBottom = isOrdersBottom(event.currentTarget as HTMLElement)
+}
+function onOrdersTouchMove(event: TouchEvent) {
+  const position = event.touches[0]?.clientY ?? lastTouchY
+  if (position < lastTouchY && touchStartedAtBottom) {
+    touchStartedAtBottom = false
+    loadPurchaseAtBottom(event.currentTarget as HTMLElement)
+  }
+  lastTouchY = position
+}
+function scrollContentToTop() {
+  void nextTick(() => {
+    const body = content.value?.closest('.el-drawer__body')
+    if (body) body.scrollTop = 0
+  })
+}
+function backToOrders() {
+  invalidateCalculation()
+  scrollContentToTop()
 }
 async function calculate() {
   if (!current() || calculating.value || loading.value) return
@@ -134,14 +187,18 @@ async function calculate() {
   invalidateCalculation(); calculationController = new AbortController()
   const token = ++calculationGeneration, signal = calculationController.signal
   calculating.value = true
+  if (purchase.value) scrollContentToTop()
   try {
     if (purchase.value) {
       const ids = [...selectedIds.value]
       const { data } = await demandApi.summary(context[0], ids, signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
       sources.value = data.stock
-      warnings.value = data.goods.filter(row => !row.mapping.materialCode || row.mapping.quantity === null || row.missingQuantityLines > 0)
-        .map(row => `${row.code} ${row.name}：${row.mapping.status || '数量或盘点编码未完善'}`)
+      purchaseSourceIssues.value = data.goods
+        .filter(row => !row.mapping.materialCode || row.mapping.quantity === null || row.missingQuantityLines > 0)
+        .map(row => ({ code: row.code, name: row.name, unit: row.unit,
+          reason: [!row.mapping.materialCode || row.mapping.quantity === null ? row.mapping.status || '数量或盘点编码未完善' : '',
+            row.missingQuantityLines > 0 ? '来源数量不完整' : ''].filter(Boolean).join('；') }))
       resultDescription.value = `已汇总 ${data.orderCount} 张货单、${data.deliveryCount} 张配送单，使用换算后的盘点物料数量。`
     } else if (scrap.value) {
       const { data } = await scrapApi.summary(context[0], [...selectedIds.value], signal)
@@ -177,14 +234,20 @@ onBeforeUnmount(stop)
 
 <template>
   <ElDrawer class="inventory-import-drawer" :model-value="true" :title="title" size="80%" direction="rtl" append-to-body :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
-    <p class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
-    <ElAlert title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
-    <section v-if="listing" class="import-source-section" :aria-label="purchase ? '选择要货单' : '选择报废单'">
+    <div ref="content" class="import-content" :aria-busy="purchase && calculating">
+    <p v-if="!purchase" class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
+    <ElAlert v-if="!purchase" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
+    <section v-if="purchase && calculating" class="import-calculating" role="status">
+      <span class="import-spinner" aria-hidden="true"></span>
+      <p>正在计算要货，请稍候…</p>
+      <small>可关闭面板取消。</small>
+    </section>
+    <section v-if="listing && (!purchase || (!calculating && !plan))" class="import-source-section" :aria-label="purchase ? '选择要货单' : '选择报废单'">
       <div class="import-filters">
         <label>{{ purchase ? '配送月份' : '报废月份' }}<ElDatePicker v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="全部月份" :aria-label="purchase ? '导入配送月份' : '导入报废月份'" clearable /></label>
         <label class="import-search">搜索<input v-model="search" type="search" :placeholder="purchase ? '单号、门店或供应商' : '单号、门店、状态或原因'" :aria-label="purchase ? '搜索导入货单' : '搜索导入报废单'" /></label>
         <ElButton @click="month = null; search = ''">重置筛选</ElButton>
-        <ElButton :disabled="loading || calculating" @click="fetchPage(true)">{{ purchase ? '刷新货单' : '刷新报废单' }}</ElButton>
+        <ElButton v-if="!purchase" :disabled="loading || calculating" @click="fetchPage(true)">刷新报废单</ElButton>
       </div>
       <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
       <div class="import-selection" aria-live="polite">
@@ -194,7 +257,7 @@ onBeforeUnmount(stop)
         <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>
         <ElButton type="primary" :loading="calculating" :disabled="!selectedIds.length || loading || needsRefresh" @click="calculate">{{ purchase ? '计算要货' : '计算报废' }}</ElButton>
       </div>
-      <div class="import-orders-scroll" @scroll.passive="loadAtBottom">
+      <div class="import-orders-scroll" @scroll.passive="loadAtBottom" @wheel.passive="onOrdersWheel" @touchstart.passive="onOrdersTouchStart" @touchmove.passive="onOrdersTouchMove">
         <table v-if="purchase" class="import-table import-orders" aria-label="导入要货单">
           <thead><tr><th>选择</th><th>要货单号 / 配送单号</th><th>配送日期</th><th>门店</th><th>供应商</th><th>单据类型</th><th>配送单</th></tr></thead>
           <tbody><tr v-for="group in visible" :key="group.key" :class="{ selected: selected.has(group.key) }">
@@ -215,7 +278,9 @@ onBeforeUnmount(stop)
       </div>
       <div class="import-pagination" role="status">
         <span>{{ loading ? `正在获取第 ${pendingPage} 页…` : purchase ? `已加载 ${rows.length} / ${total} 张配送单，归类为 ${groups.length} 张货单` : `已加载 ${rows.length} / ${total} 张报废单` }}</span>
+        <span v-if="purchase && hasMore && !loading && !listError && !needsRefresh && !month && !search.trim()">向下滚动加载下一页</span>
         <ElButton v-if="!needsRefresh && (hasMore || (listError && !loadedPage))" :loading="loading" :disabled="calculating" @click="fetchPage(!loadedPage)">{{ listError ? '重试加载' : '加载下一页' }}</ElButton>
+        <ElButton v-if="purchase && needsRefresh" :disabled="loading || calculating" @click="fetchPage(true)">重新获取货单</ElButton>
       </div>
     </section>
     <section v-else-if="sales" class="import-source-section" aria-label="选择销售日期">
@@ -226,24 +291,38 @@ onBeforeUnmount(stop)
       </div>
     </section>
     <ElAlert v-if="calculationError" :title="calculationError" type="error" :closable="false" show-icon />
-    <p v-if="calculating" role="status" class="import-help">{{ listing ? `正在汇总所选${purchase ? '要货' : '报废'}单…` : '正在获取销售并计算原料耗用…' }} 可关闭面板取消。</p>
-    <section v-if="plan" class="import-preview" aria-label="导入预览">
-      <h3>导入预览 <span>{{ plan.changes.length }} 行待更新 · {{ plan.matchedCount - plan.changes.length }} 行已一致 · {{ skippedCount }} 项跳过</span></h3>
-      <p class="import-help">{{ resultDescription }}</p>
-      <ElAlert v-if="warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
-      <details v-if="warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
-      <div class="import-preview-scroll">
-        <table class="import-table" aria-label="物料导入预览">
-          <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th>原{{ targetLabel }}数量</th><th>导入数量</th><th>状态</th></tr></thead>
-          <tbody><tr v-for="entry in plan.entries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
-            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td>{{ entry.reason }}</td>
+    <p v-if="calculating && !purchase" role="status" class="import-help">{{ listing ? `正在汇总所选${purchase ? '要货' : '报废'}单…` : '正在获取销售并计算原料耗用…' }} 可关闭面板取消。</p>
+    <section v-if="plan && (!purchase || !calculating)" class="import-preview" aria-label="导入预览">
+      <div v-if="purchase" class="import-result-switch" aria-label="进货计算结果">
+        <ElButton type="warning" :plain="purchaseTab !== 'issues'" :aria-pressed="purchaseTab === 'issues'" @click="purchaseTab = 'issues'">无法导入</ElButton>
+        <ElButton type="primary" :plain="purchaseTab !== 'preview'" :aria-pressed="purchaseTab === 'preview'" @click="purchaseTab = 'preview'">导入预览</ElButton>
+      </div>
+      <div v-if="purchase && purchaseTab === 'issues'" class="import-preview-scroll">
+        <table class="import-table" aria-label="无法导入的项目">
+          <thead><tr><th>编码</th><th>物料</th><th>单位</th><th>错误原因</th></tr></thead>
+          <tbody><tr v-for="(entry, index) in purchaseIssues" :key="index">
+            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td>{{ entry.reason }}</td>
           </tr></tbody>
         </table>
-        <p v-if="!plan.entries.length" class="import-empty">没有可导入的盘点物料，原有数量将保留。</p>
+        <p v-if="!purchaseIssues.length" class="import-empty">没有无法导入的项目。</p>
+      </div>
+      <h3 v-if="!purchase || purchaseTab === 'preview'">导入预览 <span v-if="!purchase">{{ plan.changes.length }} 行待更新 · {{ plan.matchedCount - plan.changes.length }} 行已一致 · {{ skippedCount }} 项跳过</span></h3>
+      <p v-if="!purchase" class="import-help">{{ resultDescription }}</p>
+      <ElAlert v-if="!purchase && warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
+      <details v-if="!purchase && warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
+      <div v-if="!purchase || purchaseTab === 'preview'" class="import-preview-scroll">
+        <table class="import-table" :class="{ 'import-purchase-preview': purchase }" aria-label="物料导入预览">
+          <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th v-if="!purchase">原{{ targetLabel }}数量</th><th>{{ purchase ? '数量' : '导入数量' }}</th><th v-if="!purchase">状态</th></tr></thead>
+          <tbody><tr v-for="entry in previewEntries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
+            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td v-if="!purchase" class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td v-if="!purchase">{{ entry.reason }}</td>
+          </tr></tbody>
+        </table>
+        <p v-if="!previewEntries.length" class="import-empty">没有可导入的盘点物料，原有数量将保留。</p>
       </div>
     </section>
+    </div>
     <template #footer>
-      <div class="import-footer"><span>{{ plan ? `将覆盖${targetLabel}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span><ElButton @click="emit('close')">取消</ElButton><ElButton type="primary" :disabled="!plan?.changes.length || calculating || loading || needsRefresh" @click="apply">导入{{ targetLabel }}列</ElButton></div>
+      <div class="import-footer"><span v-if="!purchase">{{ plan ? `将覆盖${targetLabel}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span><ElButton v-if="purchase && plan && !calculating" @click="backToOrders">返回选择货单</ElButton><ElButton @click="emit('close')">取消</ElButton><ElButton type="primary" :disabled="!plan?.changes.length || calculating || loading || needsRefresh" @click="apply">导入{{ targetLabel }}列</ElButton></div>
     </template>
   </ElDrawer>
 </template>
@@ -260,6 +339,11 @@ onBeforeUnmount(stop)
 }
 </style>
 <style scoped>
+.import-calculating { min-height:45vh; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#617a69; }
+.import-calculating small { color:#788e7e; }
+.import-spinner { width:32px; height:32px; border:3px solid #e4ece6; border-top-color:#2f7357; border-radius:50%; animation:import-spin .8s linear infinite; }
+@keyframes import-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .import-spinner { animation:none; } }
 .import-context { color:#677e6e; margin:0 0 16px; font-size:13px; overflow-wrap:anywhere; }
 .import-source-section { margin:22px 0; }
 .import-filters { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; }
@@ -274,6 +358,7 @@ onBeforeUnmount(stop)
 .import-orders-scroll { max-height:38vh; }
 .import-preview-scroll { max-height:40vh; }
 .import-table { width:100%; min-width:730px; border-collapse:collapse; font-size:13px; color:#3e5c49; }
+.import-table.import-purchase-preview { min-width:420px; }
 .import-table th { position:sticky; top:0; z-index:1; background:#f1f6f2; font-weight:500; white-space:nowrap; }
 .import-table th,.import-table td { padding:12px 14px; border-bottom:1px solid #e6ede8; text-align:left; }
 .import-table .numeric { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -282,6 +367,8 @@ onBeforeUnmount(stop)
 .import-table tr.skipped { color:#9a7350; }
 .import-table details ul { margin:8px 0 0; padding-left:16px; }
 .import-table summary,.import-warnings summary { cursor:pointer; }
+.import-result-switch { display:flex; gap:10px; margin:18px 0; }
+.import-result-switch .el-button + .el-button { margin-left:0; }
 .import-preview h3 { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:#2c5a40; font-size:16px; }
 .import-preview h3 span { font-size:12px; font-weight:400; color:#718878; }
 .import-help { font-size:13px; color:#75897c; line-height:1.7; }
