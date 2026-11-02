@@ -70,9 +70,11 @@ const scrapSummary: ScrapSummary = {
 function scrapBill(index: number): ScrapBill {
   return { id: String(900 + index), storeId: '11', storeName: '门店A', billNo: 'BF-' + String(index).padStart(3, '0'), billDate: '2026-10-02', status: index === 0 ? 'approving' : 'approved', reason: '原料损耗', amount: null }
 }
-async function setup(page: Page, options: { orderCount?: number; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
+async function setup(page: Page, options: { historyCount?: number; failHistoryOnce?: boolean; failHistoryDetailOnce?: boolean; delayHistoryDetail?: boolean; orderCount?: number; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
   let ledger = ledgerFixture(), failSummary = options.failSummaryOnce
   let failScrap = options.failScrapOnce
+  let failHistory = options.failHistoryOnce, failHistoryDetail = options.failHistoryDetailOnce
+  const historyQueries: number[] = [], historyReads: string[] = []
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   const queries: number[] = [], summaries: string[][] = [], sales: { startDate: string; endDate: string }[] = []
@@ -107,6 +109,21 @@ async function setup(page: Page, options: { orderCount?: number; badPage?: numbe
       if (failSummary) { failSummary = false; return route.fulfill({ status: 422, json: { message: '要货汇总失败，请重试' } }) }
       return route.fulfill({ json: summary }).catch(() => {})
     }
+    if (endpoint === '/manyibao-accounts/11/sales') {
+      const pageNumber = Number(url.searchParams.get('page'))
+      historyQueries.push(pageNumber)
+      if (failHistory) { failHistory = false; return route.fulfill({ status: 503, json: { message: '销售历史暂不可用' } }) }
+      const all = Array.from({ length: options.historyCount ?? 2 }, (_, i) => ({ ...report.record,
+        id: `saved-${i}`, name: `已保存销售${i}`, startDate: '2026-09-01', endDate: '2026-09-30' }))
+      return route.fulfill({ json: { items: all.slice((pageNumber - 1) * 10, pageNumber * 10), total: all.length, page: pageNumber, size: 10 } })
+    }
+    if (endpoint.startsWith('/manyibao-accounts/11/sales/') && request.method() === 'GET') {
+      const id = endpoint.split('/').at(-1)!
+      historyReads.push(id)
+      if (options.delayHistoryDetail) await gate
+      if (failHistoryDetail) { failHistoryDetail = false; return route.fulfill({ status: 503, json: { message: '销售记录读取失败' } }) }
+      return route.fulfill({ json: { ...report, record: { ...report.record, id, startDate: '2026-09-01', endDate: '2026-09-30' } } }).catch(() => {})
+    }
     if (endpoint === '/manyibao-accounts/11/sales/query') {
       sales.push(request.postDataJSON())
       if (options.delaySales) await gate
@@ -130,7 +147,7 @@ async function setup(page: Page, options: { orderCount?: number; badPage?: numbe
   })
   await page.goto(path)
   await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toBeVisible()
-  return { queries, summaries, sales, saves, release, scrapQueries, scrapSelections, ledger: () => ledger }
+  return { queries, summaries, sales, saves, release, scrapQueries, scrapSelections, historyQueries, historyReads, ledger: () => ledger }
 }
 const cell = (page: Page, index: number, column: string) => page.locator(`input[data-row="${index}"][data-column="${column}"]`)
 async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap') {
@@ -256,6 +273,73 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   await expect(cell(page, 2, 'C')).toHaveValue('0')
 })
 
+test('销售导入展示我的销售，翻页选择已保存记录后以预览替换列表并可返回', async ({ page }) => {
+  const state = await setup(page, { historyCount: 12 })
+  const drawer = await openImport(page, 'sales')
+  const history = drawer.getByRole('table', { name: '我的销售', exact: true })
+  await expect(history.getByRole('row')).toHaveCount(11)
+  await drawer.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(history.getByRole('row')).toHaveCount(3)
+  await drawer.getByRole('button', { name: '选择销售 saved-10', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  await expect(history).toHaveCount(0)
+  await expect(drawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('2.12345679')
+  await expect(drawer.getByPlaceholder('开始日期')).toHaveValue('2026-09-01')
+  await expect(drawer.getByPlaceholder('结束日期')).toHaveValue('2026-09-30')
+  expect(state.historyReads).toEqual(['saved-10'])
+  expect(state.sales).toEqual([])
+  expect(state.saves).toEqual([])
+  await drawer.getByRole('button', { name: '返回我的销售', exact: true }).click()
+  await expect(drawer.getByRole('button', { name: '选择销售 saved-10', exact: true })).toBeVisible()
+  expect(state.historyQueries).toEqual([1, 2])
+  await drawer.getByRole('button', { name: '选择销售 saved-11', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  await drawer.getByRole('button', { name: '导入销售列', exact: true }).click()
+  await expect(cell(page, 0, 'E')).toHaveValue('2.12345679')
+  await expect(cell(page, 1, 'E')).toHaveValue('0')
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+  expect(state.sales).toEqual([])
+  expect(state.saves).toEqual([])
+})
+
+test('我的销售支持列表失败和记录读取失败后重试', async ({ page }) => {
+  const state = await setup(page, { failHistoryOnce: true, failHistoryDetailOnce: true })
+  const drawer = await openImport(page, 'sales')
+  await expect(drawer.getByText('销售历史暂不可用', { exact: true })).toBeVisible()
+  await drawer.getByRole('button', { name: '重试加载我的销售', exact: true }).click()
+  await drawer.getByRole('button', { name: '选择销售 saved-0', exact: true }).click()
+  await expect(drawer.getByText('销售记录读取失败', { exact: true })).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '导入销售列', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '选择销售 saved-0', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.historyReads).toEqual(['saved-0', 'saved-0'])
+  expect(state.sales).toEqual([])
+})
+
+test('关闭销售导入取消历史记录读取，迟到结果不污染重新打开的列表', async ({ page }) => {
+  const state = await setup(page, { delayHistoryDetail: true })
+  const drawer = await openImport(page, 'sales')
+  await drawer.getByRole('button', { name: '选择销售 saved-0', exact: true }).click()
+  await expect.poll(() => state.historyReads.length).toBe(1)
+  await expect(drawer.locator('.import-content')).toHaveAttribute('aria-busy', 'true')
+  await expect(drawer.getByRole('table', { name: '我的销售', exact: true })).toHaveCount(0)
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  const reopened = await openImport(page, 'sales')
+  state.release()
+  await expect(reopened.getByRole('table', { name: '我的销售', exact: true })).toBeVisible()
+  await expect(reopened.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
+  await expect(reopened.getByRole('button', { name: '导入销售列', exact: true })).toBeDisabled()
+  await expect(cell(page, 0, 'E')).toHaveValue('8')
+})
+
+test('没有历史销售时显示空状态并保留按日期计算入口', async ({ page }) => {
+  const state = await setup(page, { historyCount: 0 })
+  const drawer = await openImport(page, 'sales')
+  await expect(drawer.getByText('暂无销售记录，可选择日期计算销售。', { exact: true })).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '计算销售', exact: true })).toBeEnabled()
+  expect(state.sales).toEqual([])
+})
+
 test('销售按所选日期查询配方耗用，显示缺配方来源，导入销售列且保留其他行', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const state = await setup(page)
@@ -267,11 +351,17 @@ test('销售按所选日期查询配方耗用，显示缺配方来源，导入�
   await end.fill('2026-10-10'); await end.press('Tab')
   await drawer.getByRole('heading', { name: '导入销售信息', exact: true }).click()
   await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  const issues = drawer.getByRole('table', { name: '无法导入的项目' })
+  await expect(issues).toBeVisible()
+  await expect(issues.getByRole('row').filter({ hasText: 'P2' })).toContainText('未维护配方')
+  await expect(drawer.getByRole('button', { name: '无法导入', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(drawer.getByRole('alert')).toHaveCount(0)
+  await expect(drawer.locator('.import-footer > span')).toHaveCount(0)
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   expect(state.sales).toEqual([{ startDate: '2026-10-05', endDate: '2026-10-10' }])
   await expect(drawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('2.12345679')
-  await drawer.getByText('查看未计入的来源', { exact: true }).click()
-  await expect(drawer.getByText('P2 缺配方商品：未维护配方')).toBeVisible()
+
   await page.screenshot({ path: testInfo.outputPath('sales-desktop.png'), fullPage: true })
   await drawer.getByRole('button', { name: '导入销售列', exact: true }).click()
   await expect(cell(page, 0, 'E')).toHaveValue('2.12345679')
@@ -394,6 +484,7 @@ test('关闭面板后的迟到汇总不会修改台账或污染新销售面板',
   const salesDrawer = await openImport(page, 'sales')
   state.release()
   await salesDrawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  await salesDrawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(salesDrawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('2.12345679')
   await salesDrawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'C')).toHaveValue('9')
@@ -448,9 +539,10 @@ test('修改销售日期会取消旧计算，迟到响应不恢复旧预览', as
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
   await expect(drawer.getByRole('button', { name: '导入销售列', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   expect(state.sales[1]).toEqual({ startDate: '2026-10-01', endDate: '2026-10-20' })
-  await expect(drawer.getByText(/2026-10-01 至 2026-10-20/)).toBeVisible()
+  await expect(drawer.getByRole('heading', { name: '导入预览', exact: true })).toBeVisible()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'E')).toHaveValue('8')
 })

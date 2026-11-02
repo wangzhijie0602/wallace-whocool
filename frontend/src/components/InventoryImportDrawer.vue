@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElAlert, ElButton, ElDatePicker, ElDrawer, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDatePicker, ElDrawer, ElPagination, ElTag } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
 import type { InventoryLedger } from '../types/inventory'
 import type { DemandDelivery } from '../types/demand'
 import type { ScrapBill } from '../types/scrap'
 import { demandApi } from '../api/demand'
-import { salesApi } from '../api/sales'
+import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
 import { scrapApi } from '../api/scrap'
 import { errorMessage } from '../api/errors'
 import { groupDemand } from '../utils/demand'
@@ -23,6 +23,7 @@ const emit = defineEmits<{ close: []; apply: [value: InventoryImportPayload] }>(
 const purchase = computed(() => props.kind === 'purchase')
 const scrap = computed(() => props.kind === 'scrap')
 const sales = computed(() => props.kind === 'sales')
+const reviewResults = computed(() => purchase.value || sales.value)
 const listing = computed(() => purchase.value || scrap.value)
 const targetLabel = computed(() => ({ purchase: '进货', sales: '销售', scrap: '报废' })[props.kind])
 const column = computed(() => ({ purchase: 'C', sales: 'E', scrap: 'I' } as const)[props.kind])
@@ -33,9 +34,11 @@ const loading = ref(false), listError = ref(''), needsRefresh = ref(false)
 const month = ref<string | null>(null), search = ref(''), selected = ref(new Set<string>())
 const calculating = ref(false), calculationError = ref(''), sources = ref<ImportSource[] | null>(null)
 const warnings = ref<string[]>([]), resultDescription = ref('')
-const purchaseTab = ref<'issues' | 'preview'>('issues')
-const purchaseSourceIssues = ref<{ code: string; name: string; unit: string; reason: string }[]>([])
+const resultTab = ref<'issues' | 'preview'>('issues')
+const sourceIssues = ref<{ code: string; name: string; unit: string; reason: string }[]>([])
 const content = ref<HTMLElement | null>(null)
+const salesRecords = ref<SalesRecord[]>([]), salesRecordTotal = ref(0), salesRecordPage = ref(1)
+const salesRecordsLoading = ref(false), salesRecordsError = ref('')
 let lastWheelAt = -Infinity, lastTouchY = 0, touchStartedAtBottom = false
 const dates = ref<[string, string] | null>(defaultDates(props.ledger.period))
 let alive = true, listGeneration = 0, calculationGeneration = 0
@@ -65,14 +68,14 @@ const hasMore = computed(() => rows.value.length < total.value)
 const plan = computed(() => sources.value === null ? null : prepareInventoryImport(props.ledger, props.inputs, column.value, sources.value))
 const skippedCount = computed(() => plan.value?.entries.filter(entry => entry.status === 'blocked' || entry.status === 'unmatched').length || 0)
 
-const previewEntries = computed(() => purchase.value
+const previewEntries = computed(() => reviewResults.value
   ? plan.value?.entries.filter(entry => entry.status === 'ready' || entry.status === 'unchanged') || []
   : plan.value?.entries || [])
-const purchaseIssues = computed(() => {
+const importIssues = computed(() => {
   const entries = (plan.value?.entries || []).filter(entry => entry.status === 'blocked' || entry.status === 'unmatched')
     .map(({ code, name, unit, reason }) => ({ code, name, unit, reason }))
   const unique = new Map<string, { code: string; name: string; unit: string; reason: string }>()
-  for (const entry of [...purchaseSourceIssues.value, ...entries]) unique.set(JSON.stringify(entry), entry)
+  for (const entry of [...sourceIssues.value, ...entries]) unique.set(JSON.stringify(entry), entry)
   return [...unique.values()]
 })
 
@@ -86,7 +89,7 @@ function invalidateCalculation() {
   calculationController.abort(); calculationGeneration++
   calculating.value = false; calculationError.value = ''; sources.value = null
   warnings.value = []; resultDescription.value = ''
-  purchaseSourceIssues.value = []; purchaseTab.value = 'issues'
+  sourceIssues.value = []; resultTab.value = 'issues'
 }
 watch(() => selectedIds.value.join('\n'), invalidateCalculation, { flush: 'sync' })
 watch(dates, invalidateCalculation, { deep: true, flush: 'sync' })
@@ -180,6 +183,48 @@ function backToOrders() {
   invalidateCalculation()
   scrollContentToTop()
 }
+async function loadSalesRecords(page = salesRecordPage.value) {
+  if (!current() || !sales.value) return
+  listController.abort(); listController = new AbortController()
+  const token = ++listGeneration, signal = listController.signal
+  salesRecordsLoading.value = true; salesRecordsError.value = ''
+  try {
+    const { data } = await salesApi.list(context[0], page, signal)
+    if (!current() || token !== listGeneration || signal.aborted) return
+    if (page > 1 && !data.items.length) {
+      await loadSalesRecords(Math.max(1, Math.ceil(data.total / 10))); return
+    }
+    salesRecords.value = data.items; salesRecordTotal.value = data.total; salesRecordPage.value = page
+  } catch (cause) {
+    if (current() && token === listGeneration) salesRecordsError.value = errorMessage(cause)
+  } finally {
+    if (current() && token === listGeneration) salesRecordsLoading.value = false
+  }
+}
+function useSalesReport(data: SalesReport) {
+  sources.value = data.usage.materials
+  sourceIssues.value = data.usage.issues.map(row => ({ code: row.code, name: row.name, unit: '', reason: row.reason }))
+}
+async function selectSalesRecord(record: SalesRecord) {
+  if (!current() || calculating.value || salesRecordsLoading.value) return
+  dates.value = [record.startDate, record.endDate]
+  invalidateCalculation(); calculationController = new AbortController()
+  const token = ++calculationGeneration, signal = calculationController.signal
+  calculating.value = true; scrollContentToTop()
+  try {
+    const { data } = await salesApi.get(context[0], record.id, signal)
+    if (!current() || token !== calculationGeneration || signal.aborted) return
+    useSalesReport(data)
+    resultTab.value = 'preview'
+  } catch (cause) {
+    if (current() && token === calculationGeneration) calculationError.value = errorMessage(cause)
+  } finally {
+    if (current() && token === calculationGeneration) calculating.value = false
+  }
+}
+function salesFetchedTime(value: string) {
+  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value))
+}
 async function calculate() {
   if (!current() || calculating.value || loading.value) return
   if (!listing.value && !sales.value) return
@@ -194,7 +239,7 @@ async function calculate() {
       const { data } = await demandApi.summary(context[0], ids, signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
       sources.value = data.stock
-      purchaseSourceIssues.value = data.goods
+      sourceIssues.value = data.goods
         .filter(row => !row.mapping.materialCode || row.mapping.quantity === null || row.missingQuantityLines > 0)
         .map(row => ({ code: row.code, name: row.name, unit: row.unit,
           reason: [!row.mapping.materialCode || row.mapping.quantity === null ? row.mapping.status || '数量或盘点编码未完善' : '',
@@ -209,10 +254,8 @@ async function calculate() {
       const [start, end] = dates.value!
       const { data } = await salesApi.query(context[0], start, end, signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
-      sources.value = data.usage.materials
-      warnings.value = data.usage.issues.map(row => `${row.code} ${row.name}：${row.reason}`)
-      const excluded = data.usage.categories.reduce((count, category) => count + category.rows.length, 0)
-      resultDescription.value = `${start} 至 ${end}，按销售配方计算原料耗用。${excluded ? `分类排除 ${excluded} 项商品。` : ''}`
+      useSalesReport(data)
+      void loadSalesRecords(1)
     }
   } catch (cause) {
     if (current() && token === calculationGeneration) calculationError.value = errorMessage(cause)
@@ -228,15 +271,18 @@ function stop() {
   alive = false; listGeneration++; calculationGeneration++
   listController.abort(); calculationController.abort()
 }
-onMounted(() => { if (listing.value) void fetchPage(true) })
+onMounted(() => {
+  if (listing.value) void fetchPage(true)
+  else if (sales.value) void loadSalesRecords(1)
+})
 onBeforeUnmount(stop)
 </script>
 
 <template>
   <ElDrawer class="inventory-import-drawer" :model-value="true" :title="title" size="80%" direction="rtl" append-to-body :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
-    <div ref="content" class="import-content" :aria-busy="purchase && calculating">
-    <p v-if="!purchase" class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
-    <ElAlert v-if="!purchase" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
+    <div ref="content" class="import-content" :aria-busy="reviewResults && calculating">
+    <p v-if="scrap" class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
+    <ElAlert v-if="scrap" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
     <section v-if="purchase && calculating" class="import-calculating" role="status">
       <span class="import-spinner" aria-hidden="true"></span>
       <p>正在计算要货，请稍候…</p>
@@ -284,37 +330,56 @@ onBeforeUnmount(stop)
       </div>
     </section>
     <section v-else-if="sales" class="import-source-section" aria-label="选择销售日期">
-      <p class="import-help">选择销售日期范围，按配方换算为盘点物料的耗用数量。</p>
       <div class="import-sales-filters">
         <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" aria-label="销售日期范围" popper-class="inventory-import-date-popper" />
         <ElButton type="primary" :loading="calculating" :disabled="!dates?.[0] || !dates?.[1]" @click="calculate">计算销售</ElButton>
       </div>
     </section>
+    <section v-if="sales && !plan && !calculating" class="import-sales-records" aria-label="我的销售">
+      <h3>我的销售</h3>
+      <ElAlert v-if="salesRecordsError" :title="salesRecordsError" type="error" :closable="false" show-icon />
+      <p v-if="salesRecordsLoading" class="import-help" role="status">正在加载我的销售…</p>
+      <div v-if="salesRecords.length" class="import-preview-scroll" :aria-busy="salesRecordsLoading">
+        <table class="import-table" aria-label="我的销售">
+          <thead><tr><th>销售名称</th><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="record in salesRecords" :key="record.id">
+            <td>{{ record.name || `${record.startDate} 至 ${record.endDate}` }}</td>
+            <td>{{ record.startDate }} 至 {{ record.endDate }}</td><td>{{ salesFetchedTime(record.fetchedAt) }}</td><td>{{ record.lineCount }} 条</td>
+            <td><ElButton text type="primary" :aria-label="`选择销售 ${record.id}`" :disabled="salesRecordsLoading" @click="selectSalesRecord(record)">选择</ElButton></td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-else-if="!salesRecordsLoading && !salesRecordsError" class="import-empty">暂无销售记录，可选择日期计算销售。</p>
+      <div class="import-pagination">
+        <ElButton v-if="salesRecordsError" @click="loadSalesRecords()">重试加载我的销售</ElButton>
+        <ElPagination v-if="salesRecordTotal > 10" :current-page="salesRecordPage" :total="salesRecordTotal" :page-size="10" :disabled="salesRecordsLoading" layout="prev, pager, next" aria-label="销售记录分页" @current-change="loadSalesRecords" />
+      </div>
+    </section>
     <ElAlert v-if="calculationError" :title="calculationError" type="error" :closable="false" show-icon />
     <p v-if="calculating && !purchase" role="status" class="import-help">{{ listing ? `正在汇总所选${purchase ? '要货' : '报废'}单…` : '正在获取销售并计算原料耗用…' }} 可关闭面板取消。</p>
     <section v-if="plan && (!purchase || !calculating)" class="import-preview" aria-label="导入预览">
-      <div v-if="purchase" class="import-result-switch" aria-label="进货计算结果">
-        <ElButton type="warning" :plain="purchaseTab !== 'issues'" :aria-pressed="purchaseTab === 'issues'" @click="purchaseTab = 'issues'">无法导入</ElButton>
-        <ElButton type="primary" :plain="purchaseTab !== 'preview'" :aria-pressed="purchaseTab === 'preview'" @click="purchaseTab = 'preview'">导入预览</ElButton>
+      <div v-if="reviewResults" class="import-result-switch" :aria-label="`${targetLabel}计算结果`">
+        <ElButton type="warning" :plain="resultTab !== 'issues'" :aria-pressed="resultTab === 'issues'" @click="resultTab = 'issues'">无法导入</ElButton>
+        <ElButton type="primary" :plain="resultTab !== 'preview'" :aria-pressed="resultTab === 'preview'" @click="resultTab = 'preview'">导入预览</ElButton>
       </div>
-      <div v-if="purchase && purchaseTab === 'issues'" class="import-preview-scroll">
+      <div v-if="reviewResults && resultTab === 'issues'" class="import-preview-scroll">
         <table class="import-table" aria-label="无法导入的项目">
           <thead><tr><th>编码</th><th>物料</th><th>单位</th><th>错误原因</th></tr></thead>
-          <tbody><tr v-for="(entry, index) in purchaseIssues" :key="index">
+          <tbody><tr v-for="(entry, index) in importIssues" :key="index">
             <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td>{{ entry.reason }}</td>
           </tr></tbody>
         </table>
-        <p v-if="!purchaseIssues.length" class="import-empty">没有无法导入的项目。</p>
+        <p v-if="!importIssues.length" class="import-empty">没有无法导入的项目。</p>
       </div>
-      <h3 v-if="!purchase || purchaseTab === 'preview'">导入预览 <span v-if="!purchase">{{ plan.changes.length }} 行待更新 · {{ plan.matchedCount - plan.changes.length }} 行已一致 · {{ skippedCount }} 项跳过</span></h3>
-      <p v-if="!purchase" class="import-help">{{ resultDescription }}</p>
-      <ElAlert v-if="!purchase && warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
-      <details v-if="!purchase && warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
-      <div v-if="!purchase || purchaseTab === 'preview'" class="import-preview-scroll">
+      <h3 v-if="!reviewResults || resultTab === 'preview'">导入预览 <span v-if="scrap">{{ plan.changes.length }} 行待更新 · {{ plan.matchedCount - plan.changes.length }} 行已一致 · {{ skippedCount }} 项跳过</span></h3>
+      <p v-if="scrap" class="import-help">{{ resultDescription }}</p>
+      <ElAlert v-if="!reviewResults && warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
+      <details v-if="!reviewResults && warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
+      <div v-if="!reviewResults || resultTab === 'preview'" class="import-preview-scroll">
         <table class="import-table" :class="{ 'import-purchase-preview': purchase }" aria-label="物料导入预览">
-          <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th v-if="!purchase">原{{ targetLabel }}数量</th><th>{{ purchase ? '数量' : '导入数量' }}</th><th v-if="!purchase">状态</th></tr></thead>
+          <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th v-if="scrap" class="numeric">原{{ targetLabel }}数量</th><th class="numeric">{{ purchase ? '数量' : '导入数量' }}</th><th v-if="scrap">状态</th></tr></thead>
           <tbody><tr v-for="entry in previewEntries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
-            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td v-if="!purchase" class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td v-if="!purchase">{{ entry.reason }}</td>
+            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td v-if="scrap" class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td v-if="scrap">{{ entry.reason }}</td>
           </tr></tbody>
         </table>
         <p v-if="!previewEntries.length" class="import-empty">没有可导入的盘点物料，原有数量将保留。</p>
@@ -322,7 +387,7 @@ onBeforeUnmount(stop)
     </section>
     </div>
     <template #footer>
-      <div class="import-footer"><span v-if="!purchase">{{ plan ? `将覆盖${targetLabel}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span><ElButton v-if="purchase && plan && !calculating" @click="backToOrders">返回选择货单</ElButton><ElButton @click="emit('close')">取消</ElButton><ElButton type="primary" :disabled="!plan?.changes.length || calculating || loading || needsRefresh" @click="apply">导入{{ targetLabel }}列</ElButton></div>
+      <div class="import-footer"><span v-if="scrap">{{ plan ? `将覆盖${targetLabel}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span><ElButton v-if="purchase && plan && !calculating" @click="backToOrders">返回选择货单</ElButton><ElButton v-if="sales && plan && !calculating" @click="backToOrders">返回我的销售</ElButton><ElButton @click="emit('close')">取消</ElButton><ElButton type="primary" :disabled="!plan?.changes.length || calculating || loading || needsRefresh" @click="apply">导入{{ targetLabel }}列</ElButton></div>
     </template>
   </ElDrawer>
 </template>
