@@ -6,6 +6,10 @@ import type { DemandDelivery } from '../../src/types/demand'
 import ExcelJS from 'exceljs'
 import { readFile } from 'node:fs/promises'
 
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-25T04:00:00Z'))
+})
+
 const accounts = [11, 22].map(id => ({ id, username: 'store-' + id, remark: '门店' + id, createdAt: '', updatedAt: '' }))
 test('unit prices adapt precision for small values without floating point loss', () => {
   for (const [value, expected] of [['7.885','7.89'],['1.005','1.01'],['2.5','2.50'],['9.999','10.00'],['0.004','0.004000'],['0.01376083','0.01376'],['0.23654','0.2365'],['0.23655','0.2366'],['0.99999','1.00'],['0.099999','0.1000'],['0.00999999','0.01000'],['0.00000001','0.00000001'],['0','0.00'],['-1.005','-1.01'],['1234567890123456789.995','1234567890123456790.00']]) {
@@ -112,6 +116,22 @@ test('grouping preserves dates suppliers types stores and independent single bil
   expect(groups.filter(group => group.format === 'single')).toHaveLength(2)
 })
 
+for (const [date, pages] of [
+  ['2026-10-01T04:00:00Z', 1], ['2026-10-10T04:00:00Z', 1],
+  ['2026-10-11T04:00:00Z', 2], ['2026-10-20T04:00:00Z', 2],
+  ['2026-10-21T04:00:00Z', 3], ['2026-10-31T04:00:00Z', 3],
+  ['2026-10-10T16:30:00Z', 2],
+] as const) {
+  test(`initial loading on ${date} fetches ${pages} pages using Shanghai date`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(date))
+    const { calls } = await setup(page, { total: 121 })
+    await page.goto('/demand')
+    await expect(page.getByText(`已获取 ${pages * 30} / 121`, { exact: false })).toBeVisible()
+    await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+    expect(calls.map(call => call.page)).toEqual(Array.from({ length: pages }, (_, index) => index + 1))
+  })
+}
+
 test('initial prefetch stops at last page and retains filters multiselect cross-page grouping and refresh', async ({ page }, testInfo) => {
   const { calls } = await setup(page)
   await page.goto('/demand')
@@ -155,14 +175,23 @@ test('initial prefetch stops at last page and retains filters multiselect cross-
   expect(calls.slice(-2)).toEqual([{ account: 11, page: 1 }, { account: 11, page: 2 }])
 })
 
-test('scroll bottom loads one next page without duplicates and stops at last page', async ({ page }) => {
+test('a new downward gesture at bottom loads one next page without duplicates and stops at last page', async ({ page }) => {
   const { calls, release } = await setup(page, { total: 121, delayedPage: 4 })
   await page.goto('/demand')
   await expect(page.getByText('已获取 90 / 121', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
   await settledFrames(page)
   expect(calls.map(call => call.page)).toEqual([1, 2, 3])
-  await page.getByTestId('demand-load-state').scrollIntoViewIfNeeded()
+  // 第一次滚动只到达底部，同一手势的后续事件也不能加载。
+  await page.evaluate(() => {
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100000 }))
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+  })
+  await settledFrames(page)
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
+  await page.waitForTimeout(250)
+  await page.mouse.wheel(0, 100)
   await expect.poll(() => calls.map(call => call.page)).toEqual([1, 2, 3, 4])
   // 等待下一页远端响应时，本地明细/汇总入口仍可使用。
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
@@ -174,11 +203,46 @@ test('scroll bottom loads one next page without duplicates and stops at last pag
   release()
   await expect(page.getByText('已获取 120 / 121', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
-  await page.getByTestId('demand-load-state').scrollIntoViewIfNeeded()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await settledFrames(page)
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  await page.waitForTimeout(250)
+  await page.mouse.wheel(0, 100)
   await expect(page.getByText('已获取 121 / 121', { exact: false })).toBeVisible()
   await expect(page.getByTestId('demand-load-state')).toHaveText('已加载全部货单。')
   await page.mouse.wheel(0, 5000)
   await settledFrames(page)
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+})
+
+test('touch scrolling must start a new swipe at the bottom for each page', async ({ page }) => {
+  const { calls } = await setup(page, { total: 121 })
+  await page.goto('/demand')
+  await expect(page.getByText('已获取 90 / 121', { exact: false })).toBeVisible()
+  const touch = async (type: 'touchstart' | 'touchmove', y: number) => {
+    await page.evaluate(({ type, y }) => {
+      window.dispatchEvent(new TouchEvent(type, {
+        touches: [new Touch({ identifier: 1, target: document.body, clientX: 100, clientY: y })],
+      }))
+    }, { type, y })
+  }
+  await touch('touchstart', 500)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await settledFrames(page)
+  await touch('touchmove', 400)
+  await settledFrames(page)
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
+  await touch('touchstart', 500)
+  await touch('touchmove', 400)
+  await expect(page.getByText('已获取 120 / 121', { exact: false })).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await settledFrames(page)
+  await touch('touchmove', 300)
+  await settledFrames(page)
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  await touch('touchstart', 500)
+  await touch('touchmove', 400)
+  await expect(page.getByText('已获取 121 / 121', { exact: false })).toBeVisible()
   expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
 })
 
@@ -209,7 +273,9 @@ test('filters require manual next page and clearing restores automatic scrolling
   await settledFrames(page)
   expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
   await page.getByRole('button', { name: '重置筛选' }).click()
-  await page.getByTestId('demand-load-state').scrollIntoViewIfNeeded()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await settledFrames(page)
+  await page.waitForTimeout(250)
   await page.mouse.wheel(0, 5000)
   await expect(page.getByText('已获取 121 / 121', { exact: false })).toBeVisible()
   expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])

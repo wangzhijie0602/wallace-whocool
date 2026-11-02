@@ -18,10 +18,10 @@ const { accounts, selectedId: accountId, loading: accountLoading, error: account
 const loading = ref(false), error = ref('')
 const rows = ref<ScrapBill[]>([]), total = ref(0), loadedPage = ref(0)
 const needsRefresh = ref(false)
-const loadTrigger = ref<HTMLElement | null>(null), pendingPage = ref(0)
+const pendingPage = ref(0)
 const initialReady = ref(false)
-const initialPages = 1
-let lastScrollY = 0, lastTouchY = 0
+const monthStart = ref('')
+let lastTouchY = 0, touchStartedAtBottom = false, lastWheelAt = -Infinity
 const month = ref<string | null>(null), search = ref('')
 const selected = ref(new Set<string>())
 const summaryVisible = ref(false), summaryLoading = ref(false), summaryError = ref(''), summaryTitle = ref('报废汇总')
@@ -92,11 +92,15 @@ async function fetchPage(refresh = false) {
     rows.value = []; total.value = 0; loadedPage.value = 0
     selected.value = new Set(); needsRefresh.value = false
     initialReady.value = false
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
+    }).formatToParts(new Date())
+    monthStart.value = `${parts.find(part => part.type === 'year')!.value}-${parts.find(part => part.type === 'month')!.value}-01`
   }
   loading.value = true; error.value = ''
   try {
-    // 初次及刷新只取一页；后续由触底或手动操作逐页加载。
-    for (let index = 0; index < (refresh ? initialPages : 1); index++) {
+    // 初次最多连续加载5页，跨月或末页提前停止；后续由用户逐页加载。
+    do {
       if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
       const page = loadedPage.value + 1
       pendingPage.value = page
@@ -113,7 +117,7 @@ async function fetchPage(refresh = false) {
       rows.value = [...rows.value, ...data.items]
       total.value = data.total; loadedPage.value = page
       if (!hasMore.value) break
-    }
+    } while (refresh && loadedPage.value < 5 && !rows.value.some(row => row.billDate.slice(0, 10) < monthStart.value))
   } catch (cause) {
     if (alive && token === generation) error.value = needsRefresh.value
       ? '报废单列表发生变化或分页不完整，请刷新后重新选择。' : errorMessage(cause)
@@ -121,31 +125,35 @@ async function fetchPage(refresh = false) {
     if (alive && token === generation) {
       await nextTick()
       if (alive && token === generation) {
-        lastScrollY = window.scrollY
         pendingPage.value = 0; initialReady.value = true; loading.value = false
       }
     }
   }
 }
+function isAtBottom() {
+  return window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
+}
 function loadAtBottom() {
   if (accountManagerOpen.value || hasFilters.value || summaryVisible.value || !initialReady.value || loading.value || error.value || needsRefresh.value || !hasMore.value
     || document.visibilityState !== 'visible') return
-  const target = loadTrigger.value
-  if (target && target.getBoundingClientRect().top <= window.innerHeight + 24) void fetchPage()
-}
-function onScroll() {
-  const position = window.scrollY
-  if (position > lastScrollY) loadAtBottom()
-  lastScrollY = position
+  if (isAtBottom()) void fetchPage()
 }
 function onWheel(event: WheelEvent) {
-  // 已到最底部时继续滚轮也能触发；不会因筛选或表格重排自动遍历全部页。
-  if (event.deltaY > 0) loadAtBottom()
+  const now = performance.now(), newGesture = now - lastWheelAt > 200
+  lastWheelAt = now
+  // 一次滚动及其惯性只算一个手势；必须在底部开始新的向下滚动。
+  if (newGesture && event.deltaY > 0) loadAtBottom()
 }
-function onTouchStart(event: TouchEvent) { lastTouchY = event.touches[0]?.clientY ?? 0 }
+function onTouchStart(event: TouchEvent) {
+  lastTouchY = event.touches[0]?.clientY ?? 0
+  touchStartedAtBottom = isAtBottom()
+}
 function onTouchMove(event: TouchEvent) {
   const position = event.touches[0]?.clientY ?? lastTouchY
-  if (position < lastTouchY) loadAtBottom()
+  if (position < lastTouchY && touchStartedAtBottom) {
+    touchStartedAtBottom = false
+    loadAtBottom()
+  }
   lastTouchY = position
 }
 function changeAccount(id?: number) {
@@ -162,8 +170,6 @@ function changeAccount(id?: number) {
 }
 watch(accountId, changeAccount, { immediate: true })
 onMounted(() => {
-  lastScrollY = window.scrollY
-  window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('wheel', onWheel, { passive: true })
   window.addEventListener('touchstart', onTouchStart, { passive: true })
   window.addEventListener('touchmove', onTouchMove, { passive: true })
@@ -177,7 +183,6 @@ onBeforeRouteLeave(() => {
 onBeforeUnmount(() => {
   closeSummary()
   alive = false; generation++; controller.abort()
-  window.removeEventListener('scroll', onScroll)
   window.removeEventListener('wheel', onWheel)
   window.removeEventListener('touchstart', onTouchStart)
   window.removeEventListener('touchmove', onTouchMove)
@@ -223,11 +228,12 @@ onBeforeUnmount(() => {
         </table>
       </div>
       <p v-if="!visible.length" class="demand-empty">{{ loading ? '正在获取最新报废单…' : error && !loadedPage ? '获取失败，请重试。' : bills.length ? '没有符合筛选条件的报废单。可重置筛选或继续加载。' : '当前账号暂无报废单。' }}</p>
-      <div ref="loadTrigger" :class="{ 'demand-load-active': loading || error || needsRefresh || (loadedPage && (!hasMore || hasFilters)) }" class="demand-load-state" data-testid="scrap-load-state" role="status" aria-live="polite">
+      <div :class="{ 'demand-load-active': loading || error || needsRefresh || loadedPage }" class="demand-load-state" data-testid="scrap-load-state" role="status" aria-live="polite">
         <template v-if="loading">正在获取第 {{ pendingPage || 1 }} 页报废单…</template>
         <template v-else-if="needsRefresh">报废单列表发生变化，请重新获取后继续。</template>
         <template v-else-if="error">加载已暂停，请重试。</template>
         <template v-else-if="loadedPage && !hasMore">已加载全部报废单。</template>
+          <template v-else-if="loadedPage && !hasFilters">向下滚动加载下一页</template>
         <ElButton v-if="hasFilters && loadedPage && hasMore && !error && !needsRefresh" :disabled="loading || summaryVisible" @click="fetchPage()">加载下一页</ElButton>
         <ElButton v-if="!loading && (error || needsRefresh) && (!loadedPage || needsRefresh)" @click="fetchPage(true)">重新获取报废单</ElButton>
         <ElButton v-if="error && loadedPage && hasMore && !needsRefresh" :loading="loading" @click="fetchPage()">重试加载</ElButton>

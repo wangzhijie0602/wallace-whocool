@@ -4,6 +4,10 @@ import type { ScrapBill, ScrapLine } from '../../src/types/scrap'
 import { scrapPricedTotal } from '../../src/utils/scrap'
 import { formatAmount } from '../../src/utils/demand-price'
 
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-25T04:00:00Z'))
+})
+
 const accounts = [11, 22].map(id => ({ id, username: 'store-' + id, remark: '门店' + id, createdAt: '', updatedAt: '' }))
 const pricedLine = (values: Partial<ScrapLine> = {}): ScrapLine => ({ id: '1', materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: '1', price: '1', amount: null, ...values })
 
@@ -26,7 +30,7 @@ function bill(index: number, account = 11): ScrapBill {
   return { id: String(9000 + index), storeId: String(account), storeName: '门店' + account, billNo: 'BF' + index,
     billDate: index === 0 ? '2026-10-29' : '2026-09-28', status: 'approved', reason: '过期', amount: '1.005' }
 }
-async function setup(page: Page, options: { total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[] } = {}) {
+async function setup(page: Page, options: { dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[] } = {}) {
   const calls: { account: number; page: number }[] = [], summaries: { account: number; ids: string[] }[] = []
   let release = () => {}, failed = false, summaryFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -43,7 +47,7 @@ async function setup(page: Page, options: { total?: number; failPage?: number; d
       calls.push({ account, page: current })
       if (account === 11 && current === options.delayPage) await gate
       if (current === options.failPage && !failed) { failed = true; return route.fulfill({ status: 429, json: { message: '满意堡要求暂停请求，请稍后重试' } }) }
-      const all = Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => ({ ...bill(index, account),
+      const all = Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => ({ ...bill(index, account), ...(options.dates?.[index] ? { billDate: options.dates[index]! } : {}),
         ...(options.pending ? { status: 'approving', amount: '0.0000' } : options.zero ? { amount: '0.0000' } : {}) }))
       const items = all.slice((current - 1) * 10, current * 10)
       if (options.duplicate && current === 2) items[0] = bill(0, account)
@@ -65,7 +69,7 @@ async function setup(page: Page, options: { total?: number; failPage?: number; d
   return { calls, summaries, release }
 }
 
-test('首次和刷新只取一页，筛选后手动续页，月份和搜索只筛选已获取记录', async ({ page }) => {
+test('首批跨月后停止，筛选后手动续页，月份和搜索只筛选已获取记录', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/scrap?accountId=11')
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
@@ -84,6 +88,54 @@ test('首次和刷新只取一页，筛选后手动续页，月份和搜索只�
   await page.reload()
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
   expect(state.calls.map(call => call.page)).toEqual([1, 2, 1])
+})
+
+for (const [label, now, dates, total, count] of [
+  ['月内超过三页继续加载直到跨月', '2026-10-01T04:00:00Z', Array.from({ length: 51 }, (_, i) => i === 35 ? '2026-09-30' : '2026-10-01'), 51, 40],
+  ['本月记录到末页就停止', '2026-10-21T04:00:00Z', Array.from({ length: 21 }, () => '2026-10-01'), 21, 21],
+  ['没有本月记录只取一页', '2026-10-15T04:00:00Z', Array.from({ length: 31 }, () => '2026-09-30'), 31, 10],
+  ['上海时区跨年', '2026-12-31T16:30:00Z', Array.from({ length: 31 }, (_, i) => i < 10 ? '2027-01-01' : '2026-12-31'), 31, 20],
+  ['空列表停止', '2026-10-15T04:00:00Z', [], 0, 0],
+] as const) {
+  test(`首次按月加载：${label}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(now))
+    const { calls } = await setup(page, { dates: [...dates], total })
+    await page.goto('/scrap?accountId=11')
+    await expect(page.getByText(`已获取 ${count} / ${total} 张报废单；当前显示 ${count} 张。`)).toBeVisible()
+    await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+    expect(calls.map(call => call.page)).toEqual(Array.from({ length: Math.max(1, Math.ceil(count / 10)) }, (_, i) => i + 1))
+  })
+}
+
+test('本月未加载完也最多自动加载五页，之后需在底部重新下滑', async ({ page }) => {
+  const { calls } = await setup(page, { total: 81, dates: Array.from({ length: 81 }, () => '2026-10-01') })
+  await page.goto('/scrap?accountId=11')
+  await expect(page.getByText('已获取 50 / 81 张报废单；当前显示 50 张。')).toBeVisible()
+  await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+  await page.mouse.wheel(0, 100)
+  await expect(page.getByText('已获取 60 / 81 张报废单；当前显示 60 张。')).toBeVisible()
+  await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5, 6])
+  await page.reload()
+  await expect(page.getByText('已获取 50 / 81 张报废单；当前显示 50 张。')).toBeVisible()
+  await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+  expect(calls.slice(-5).map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+  expect(calls).toHaveLength(11)
+})
+
+test('月内连续加载时切换账号会停止旧账号后续请求', async ({ page }) => {
+  const { calls, release } = await setup(page, { total: 51, dates: Array.from({ length: 51 }, () => '2026-10-01'), delayPage: 2 })
+  await page.goto('/scrap?accountId=11')
+  await expect.poll(() => calls.length).toBe(2)
+  await selectStore(page, '22')
+  await expect(page.getByText('已获取 1 / 1 张报废单；当前显示 1 张。')).toBeVisible()
+  release()
+  await expect(page.getByRole('table', { name: '报废单据' })).not.toContainText('门店11')
+  expect(calls).toEqual([{ account: 11, page: 1 }, { account: 11, page: 2 }, { account: 22, page: 1 }])
 })
 
 test('跨筛选保留所选单据，明细支持重试并明确显示缺失金额', async ({ page }) => {
@@ -111,6 +163,8 @@ test('切换门店丢弃迟到分页，新账号只获取一页', async ({ page 
   const state = await setup(page, { delayPage: 2 })
   await page.goto('/scrap?accountId=11')
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.waitForTimeout(250)
   await page.mouse.wheel(0, 10000)
   await expect.poll(() => state.calls.length).toBe(2)
   await selectStore(page, '22')
@@ -124,9 +178,13 @@ test('分页限流保留列表，手动重试后继续', async ({ page }) => {
   const state = await setup(page, { failPage: 2 })
   await page.goto('/scrap?accountId=11')
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.waitForTimeout(250)
   await page.mouse.wheel(0, 10000)
   await expect(page.getByText('满意堡要求暂停请求，请稍后重试')).toBeVisible()
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.waitForTimeout(250)
   await page.mouse.wheel(0, 10000)
   expect(state.calls).toHaveLength(2)
   await page.getByRole('button', { name: '重试加载' }).click()
@@ -137,6 +195,8 @@ test('重复分页不追加，提供重新获取入口', async ({ page }) => {
   await setup(page, { duplicate: true })
   await page.goto('/scrap?accountId=11')
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.waitForTimeout(250)
   await page.mouse.wheel(0, 10000)
   await expect(page.getByText('报废单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
@@ -152,10 +212,14 @@ test('未授权账号不会发送查询，可重新选择自己的账号', async
   await expect(page.getByText('已获取 1 / 1 张报废单；当前显示 1 张。')).toBeVisible()
 })
 
-test('无筛选时触底继续获取', async ({ page }) => {
+test('无筛选时到底后重新下滑才继续获取', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/scrap?accountId=11')
   await expect(page.getByText('已获取 10 / 31 张报废单；当前显示 10 张。')).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  expect(state.calls.map(call => call.page)).toEqual([1])
+  await page.waitForTimeout(250)
   await page.mouse.wheel(0, 10000)
   await expect(page.getByText('已获取 20 / 31 张报废单；当前显示 20 张。')).toBeVisible()
   expect(state.calls.map(call => call.page)).toEqual([1, 2])

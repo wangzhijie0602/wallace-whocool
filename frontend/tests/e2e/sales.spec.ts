@@ -100,10 +100,10 @@ test('获取后保存记录并自动弹出耗用，保留原始销售且刷新�
 test('重复获取同一范围保留两份记录，更改日期不删除记录且允许同日查询', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '获取销售' }).click()
-  await expect(page.getByRole('dialog')).toBeVisible(); await close(page)
+  await expect(page.getByRole('dialog', { name: '销售与原材料耗用', exact: true })).toBeVisible(); await close(page)
   await setRange(page, '2026年10月19日', '2026年10月19日')
   await expect(page.getByRole('button', { name: '查看销售 11-new-1', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '获取销售' }).click(); await expect(page.getByRole('dialog')).toBeVisible(); await close(page)
+  await page.getByRole('button', { name: '获取销售' }).click(); await expect(page.getByRole('dialog', { name: '销售与原材料耗用', exact: true })).toBeVisible(); await close(page)
   await expect(page.getByRole('table', { name: '我的销售', exact: true }).getByRole('row')).toHaveCount(3)
   expect(state.calls[1]).toEqual({ accountId: '11', startDate: '2026-10-19', endDate: '2026-10-19' })
 })

@@ -16,10 +16,9 @@ const { accounts, selectedId: accountId, loading: accountLoading, error: account
 const loading = ref(false), error = ref('')
 const rows = ref<DemandDelivery[]>([]), total = ref(0), loadedPage = ref(0)
 const fetchedAt = ref(''), needsRefresh = ref(false)
-const loadTrigger = ref<HTMLElement | null>(null), pendingPage = ref(0)
+const pendingPage = ref(0)
 const initialReady = ref(false)
-const initialPages = 3
-let lastScrollY = 0, lastTouchY = 0
+let lastTouchY = 0, touchStartedAtBottom = false, lastWheelAt = -Infinity
 const month = ref<string | null>(null), search = ref('')
 const selected = ref(new Set<string>())
 const summaryVisible = ref(false), summaryLoading = ref(false), summaryError = ref(''), summaryTitle = ref('货物汇总')
@@ -95,7 +94,9 @@ async function fetchPage(refresh = false) {
   }
   loading.value = true; error.value = ''
   try {
-    // 初次及刷新最多取三页；分页请求严格串行，由后端统一随机间隔后发往满意堡。
+    // 按上海日期分段预取；分页请求严格串行。
+    const day = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', day: 'numeric' }).format(new Date()))
+    const initialPages = day <= 10 ? 1 : day <= 20 ? 2 : 3
     for (let index = 0; index < (refresh ? initialPages : 1); index++) {
       if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
       const page = loadedPage.value + 1
@@ -124,31 +125,35 @@ async function fetchPage(refresh = false) {
     if (alive && token === generation) {
       await nextTick()
       if (alive && token === generation) {
-        lastScrollY = window.scrollY
         pendingPage.value = 0; initialReady.value = true; loading.value = false
       }
     }
   }
 }
+function isAtBottom() {
+  return window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
+}
 function loadAtBottom() {
   if (accountManagerOpen.value || hasFilters.value || summaryVisible.value || !initialReady.value || loading.value || error.value || needsRefresh.value || !hasMore.value
     || document.visibilityState !== 'visible') return
-  const target = loadTrigger.value
-  if (target && target.getBoundingClientRect().top <= window.innerHeight + 24) void fetchPage()
-}
-function onScroll() {
-  const position = window.scrollY
-  if (position > lastScrollY) loadAtBottom()
-  lastScrollY = position
+  if (isAtBottom()) void fetchPage()
 }
 function onWheel(event: WheelEvent) {
-  // 已到最底部时继续滚轮也能触发；不会因筛选或表格重排自动遍历全部页。
-  if (event.deltaY > 0) loadAtBottom()
+  const now = performance.now(), newGesture = now - lastWheelAt > 200
+  lastWheelAt = now
+  // 一次滚动及其惯性只算一个手势；必须在底部开始新的向下滚动。
+  if (newGesture && event.deltaY > 0) loadAtBottom()
 }
-function onTouchStart(event: TouchEvent) { lastTouchY = event.touches[0]?.clientY ?? 0 }
+function onTouchStart(event: TouchEvent) {
+  lastTouchY = event.touches[0]?.clientY ?? 0
+  touchStartedAtBottom = isAtBottom()
+}
 function onTouchMove(event: TouchEvent) {
   const position = event.touches[0]?.clientY ?? lastTouchY
-  if (position < lastTouchY) loadAtBottom()
+  if (position < lastTouchY && touchStartedAtBottom) {
+    touchStartedAtBottom = false
+    loadAtBottom()
+  }
   lastTouchY = position
 }
 function changeAccount(id?: number) {
@@ -165,8 +170,6 @@ function changeAccount(id?: number) {
 }
 watch(accountId, changeAccount, { immediate: true })
 onMounted(() => {
-  lastScrollY = window.scrollY
-  window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('wheel', onWheel, { passive: true })
   window.addEventListener('touchstart', onTouchStart, { passive: true })
   window.addEventListener('touchmove', onTouchMove, { passive: true })
@@ -180,7 +183,6 @@ onBeforeRouteLeave(() => {
 onBeforeUnmount(() => {
   closeSummary()
   alive = false; generation++; controller.abort()
-  window.removeEventListener('scroll', onScroll)
   window.removeEventListener('wheel', onWheel)
   window.removeEventListener('touchstart', onTouchStart)
   window.removeEventListener('touchmove', onTouchMove)
@@ -228,12 +230,13 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <p v-if="!visible.length" class="demand-empty">{{ loading ? '正在获取最新货单…' : error && !loadedPage ? '获取失败，请刷新页面重试。' : groups.length ? '没有符合筛选条件的货单。可重置筛选或继续加载。' : '当前账号暂无货单。' }}</p>
-        <div ref="loadTrigger" :class="{ 'demand-load-active': loading || error || needsRefresh || (loadedPage && (!hasMore || hasFilters)) }" class="demand-load-state" data-testid="demand-load-state" role="status" aria-live="polite">
+        <div :class="{ 'demand-load-active': loading || error || needsRefresh || loadedPage }" class="demand-load-state" data-testid="demand-load-state" role="status" aria-live="polite">
           <template v-if="loading">正在获取第 {{ pendingPage || 1 }} 页货单…</template>
           <template v-else-if="needsRefresh">货单列表发生变化，请刷新后继续。</template>
           <template v-else-if="error">加载已暂停，请重试或刷新。</template>
 
           <template v-else-if="loadedPage && !hasMore">已加载全部货单。</template>
+          <template v-else-if="loadedPage && !hasFilters">向下滚动加载下一页</template>
           <ElButton v-if="hasFilters && loadedPage && hasMore && !error && !needsRefresh" :disabled="loading || summaryVisible" :loading="loading" @click="fetchPage()">加载下一页</ElButton>
           <ElButton v-if="error && loadedPage && hasMore && !needsRefresh" :loading="loading" @click="fetchPage()">重试加载</ElButton>
         </div>
