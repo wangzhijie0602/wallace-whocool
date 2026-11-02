@@ -91,6 +91,8 @@ test('概览和主导航可进入工时，上传计算后自动保存并可刷�
   await page.screenshot({ path: '../tmp/work-hours-upload.png', fullPage: true, animations: 'disabled' })
   await page.getByRole('button', { name: '计算并保存工时', exact: true }).click()
   await expect(page).toHaveURL(`/work-hours/${firstId}`)
+  await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '账号菜单' })).toBeVisible()
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toContainText(employee.userId)
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toContainText('4.5')
@@ -102,6 +104,7 @@ test('概览和主导航可进入工时，上传计算后自动保存并可刷�
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toContainText('员工甲')
   await page.getByRole('link', { name: '← 我的工时' }).click()
   await expect(page.getByRole('table', { name: '我的工时', exact: true })).toContainText('八月考勤 工时')
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
   await expect(page.getByRole('link', { name: '打开工时 八月考勤 工时' })).toHaveAttribute('target', '_blank')
 })
 

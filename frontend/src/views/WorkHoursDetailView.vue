@@ -25,7 +25,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); docume
 </script>
 
 <template>
-  <AppShell>
+  <AppShell hide-navigation>
     <div class="hours-back"><RouterLink class="text-link" to="/work-hours">← 我的工时</RouterLink><span v-if="report" class="hours-saved">已保存</span></div>
     <section class="surface hours-detail" :aria-busy="loading">
       <p v-if="loading" class="description" role="status">正在读取工时结果…</p>

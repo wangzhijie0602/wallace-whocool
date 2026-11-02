@@ -887,6 +887,9 @@ test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会
 test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄屏内部滚动', async ({ page }, testInfo) => {
   await setup(page, { exportRows: 24 })
   await page.goto(ledgerPage)
+  await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+  await expect(page.locator('.header-account')).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号菜单' })).toBeVisible()
   await expect(page.locator('.inventory-ledger-heading')).toHaveCount(0)
   await expect(page.locator('.inventory-workbook > p.description, .inventory-workbook > p.muted')).toHaveCount(0)
   await expect(page.getByRole('link', { name: '返回我的台账' })).toHaveCount(0)

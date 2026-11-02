@@ -11,7 +11,7 @@ import { errorMessage } from '../api/errors'
 
 const auth = useAuthStore()
 const stores = useManyibaoStore()
-const props = defineProps<{ beforeStoreChange?: () => Promise<boolean> }>()
+const props = defineProps<{ beforeStoreChange?: () => Promise<boolean>; hideNavigation?: boolean }>()
 const router = useRouter()
 const route = useRoute()
 const leaving = ref(false)
@@ -70,7 +70,7 @@ async function accountAction(command: string) {
           <small>Wallace WhoCool</small>
         </span>
       </RouterLink>
-      <nav class="main-nav" aria-label="主导航">
+      <nav v-if="!props.hideNavigation" class="main-nav" aria-label="主导航">
         <RouterLink to="/" exact-active-class="active">概览</RouterLink>
         <RouterLink to="/inventory" :class="{ active: route.path.startsWith('/inventory') }" active-class="active">盘点</RouterLink>
         <RouterLink to="/demand" active-class="active">要货</RouterLink>

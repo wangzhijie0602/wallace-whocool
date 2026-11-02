@@ -28,7 +28,7 @@ onBeforeUnmount(() => { disposed = true; document.title = originalTitle })
 </script>
 
 <template>
-  <AppShell>
+  <AppShell hide-navigation>
     <p v-if="loading" role="status">正在加载台账…</p>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" class="page-alert" />
     <ElButton v-if="error" @click="load">重新加载</ElButton>
