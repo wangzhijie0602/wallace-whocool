@@ -218,7 +218,7 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
             <ElTooltip :visible="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" placement="top" popper-class="hours-validation-bubble" content="请输入0至1000000之间、最多两位小数的金额。">
             <input v-model="hourlyRates[String(row.employeeKey)]" class="hours-rate-input" :aria-label="`${row.name}${managers[String(row.employeeKey)] ? '日薪' : '时薪'}`" :title="managers[String(row.employeeKey)] ? `店长计薪天数：${managerPay.get(String(row.employeeKey))?.days || 0}天，按日薪计算` : '按时薪计算'" inputmode="decimal" maxlength="12" :placeholder="managers[String(row.employeeKey)] ? '填写日薪' : '填写时薪'" :aria-invalid="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" @blur="saveRates" @keydown.enter.prevent="saveRates" />
             </ElTooltip>
-            <label class="hours-manager-toggle"><input v-model="managers[String(row.employeeKey)]" type="checkbox" :aria-label="`${row.name}店长`" @change="managerChanged(String(row.employeeKey))" />店长</label>
+            <label class="hours-manager-toggle"><input v-model="managers[String(row.employeeKey)]" type="checkbox" tabindex="-1" :aria-label="`${row.name}店长`" @change="managerChanged(String(row.employeeKey))" />店长</label>
           </div>
           <template v-else-if="tab === 'summary' && column.key === 'wage'">{{ rowWage(row) ?? '—' }}</template>
           <ElTooltip v-else-if="tab === 'subsidy' && column.key === 'subsidyDays'" placement="top" effect="light">
