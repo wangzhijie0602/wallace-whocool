@@ -35,7 +35,7 @@ async function setup(page: Page, user: typeof owner | null = owner) {
       if (endpoint.endsWith('/statuses')) {await route.fulfill({json:['_已下架','_料包','_无需记录','_包材','_礼品']});return}
       if(endpoint.includes('/choices/')) {
         const query=url.searchParams.get('query') || ''
-        const choices=endpoint.endsWith('/products') ? products.map(p=>({code:p.code,name:p.name,unit:null})) : query ? [...materialChoices,{code:'M999',name:'后续物料',unit:'包'}].filter(item=>item.name.includes(query)||item.code.includes(query)) : materialChoices
+        const choices=endpoint.endsWith('/products') ? products.filter(p=>p.name.includes(query)||p.code.includes(query)).map(p=>({code:p.code,name:p.name,unit:null})) : query ? [...materialChoices,{code:'M999',name:'后续物料',unit:'包'}].filter(item=>item.name.includes(query)||item.code.includes(query)) : materialChoices
         await route.fulfill({json:choices});return
       }
       if(endpoint.includes('/recipes/')) {
@@ -264,6 +264,103 @@ test('配方按商品关联展示，编辑消耗后汇总更新，清空后自�
   await expect(product).toContainText('未记录')
   await expect(page.getByLabel('2 条配方明细')).toHaveCount(0)
 })
+test('新增配方的商品可按名称和编码搜索，候选仅展示本次匹配结果', async ({ page }) => {
+  await setup(page)
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '配方', exact: true }).click()
+  await page.getByRole('button', { name: '新增配方', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑商品配方' })
+  const input = dialog.getByRole('combobox', { name: '商品', exact: true })
+  await input.fill('测试商品 21')
+  await expect(page.getByRole('option', { name: '测试商品 21（010100021）', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: '香辣鸡腿堡（010100001）', exact: true })).toHaveCount(0)
+  await input.fill('没有这个商品')
+  await expect(page.getByRole('option')).toHaveCount(0)
+  await input.fill('010100021')
+  await page.getByRole('option', { name: '测试商品 21（010100021）', exact: true }).click()
+  await expect(dialog.locator('.el-select').first()).toContainText('测试商品 21（010100021）')
+  await expect(dialog.getByRole('button', { name: '添加物料', exact: true })).toBeEnabled()
+})
+
+test('商品搜索迟到响应不覆盖新关键词结果，关闭后不污染重新打开的候选', async ({ page }) => {
+  await setup(page)
+  let release = () => {}, requested = false
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/admin/catalog/choices/products?**', async route => {
+    const query = new URL(route.request().url()).searchParams.get('query')
+    if (query !== '旧商品') return route.fallback()
+    requested = true
+    await gate
+    await route.fulfill({ json: [{ code: 'OLD', name: '旧商品', unit: null }] }).catch(() => {})
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '配方', exact: true }).click()
+  await page.getByRole('button', { name: '新增配方', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑商品配方' })
+  const input = dialog.getByRole('combobox', { name: '商品', exact: true })
+  await input.fill('旧商品')
+  await expect.poll(() => requested).toBe(true)
+  await input.fill('测试商品 21')
+  await expect(page.getByRole('option', { name: '测试商品 21（010100021）', exact: true })).toBeVisible()
+  release()
+  await expect(page.getByRole('option', { name: '旧商品（OLD）', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('option', { name: '香辣鸡腿堡（010100001）', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '新增配方', exact: true }).click()
+  await dialog.getByRole('combobox', { name: '商品', exact: true }).click()
+  await expect(page.getByRole('option', { name: '香辣鸡腿堡（010100001）', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: '旧商品（OLD）', exact: true })).toHaveCount(0)
+})
+
+test('打开配方物料时优先展示商品同名和近似物料，手动搜索只展示关键词结果', async ({ page }) => {
+  await setup(page)
+  await page.route('**/api/admin/catalog/choices/materials?**', async route => {
+    const query = new URL(route.request().url()).searchParams.get('query') || ''
+    if (query === '香辣鸡腿堡') return route.fulfill({ json: [{ code: 'EXACT', name: '香辣鸡腿堡', unit: '份' }] })
+    if (!query) return route.fulfill({ json: [{ code: '000', name: '普通物料', unit: '克' }, { code: 'SIM', name: '香辣鸡腿', unit: '片' }] })
+    return route.fallback()
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '配方', exact: true }).click()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑商品配方' })
+  await expect(dialog.getByRole('textbox', { name: '用量 1', exact: true })).toBeEnabled()
+  const material = dialog.getByRole('combobox', { name: '物料 1', exact: true })
+  await material.click()
+  const options = page.getByRole('listbox').getByRole('option')
+  await expect(options).toHaveText(['香辣鸡腿堡（EXACT）', '香辣鸡腿（SIM）', '普通物料（000）'])
+  await material.fill('21004')
+  await expect(options).toHaveText(['沙拉酱（21004）'])
+  await options.first().click()
+  await expect(dialog.locator('.recipe-input-row').first().locator('.recipe-unit')).toHaveText('克')
+})
+
+test('推荐物料的迟到响应不会覆盖用户后来输入的搜索结果', async ({ page }) => {
+  await setup(page)
+  let release = () => {}, requested = false, returned = false
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/admin/catalog/choices/materials?**', async route => {
+    if (new URL(route.request().url()).searchParams.get('query') !== '香辣鸡腿堡') return route.fallback()
+    requested = true
+    await gate
+    await route.fulfill({ json: [{ code: 'EXACT', name: '香辣鸡腿堡', unit: '份' }] })
+    returned = true
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '配方', exact: true }).click()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑商品配方' })
+  await expect(dialog.getByRole('textbox', { name: '用量 1', exact: true })).toBeEnabled()
+  const material = dialog.getByRole('combobox', { name: '物料 1', exact: true })
+  await material.click()
+  await expect.poll(() => requested).toBe(true)
+  await material.fill('21004')
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['沙拉酱（21004）'])
+  release()
+  await expect.poll(() => returned).toBe(true)
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['沙拉酱（21004）'])
+})
+
 test('配方物料支持名称编码搜索且不混入旧结果',async ({page})=>{
   await setup(page);await page.goto('/catalog')
   await page.getByRole('button',{name:'配方',exact:true}).click()

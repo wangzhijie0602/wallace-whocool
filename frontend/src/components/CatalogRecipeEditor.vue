@@ -7,32 +7,70 @@ const props = defineProps<{ modelValue: boolean; productCode: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [] }>()
 const code = ref(''), version = ref(''), lines = ref<RecipeInput[]>([])
 const products = ref<CatalogChoice[]>([]), materials = ref<CatalogChoice[]>([])
+const productResults = ref<CatalogChoice[]>([]), productsLoading = ref(false)
 const loading = ref(false), busy = ref(false), error = ref('')
 let generation = 0, productQuery = 0, materialQuery = 0
-const materialSearch = ref(new Map<RecipeInput, { token: number; results: CatalogChoice[]; loading: boolean }>())
+const materialSearch = ref(new Map<RecipeInput, { token: number; query: string; results: CatalogChoice[]; loading: boolean; failed?: boolean }>())
 let materialSearchToken = 0
+function materialNameScore(name: string, productName: string) {
+  const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '')
+  const a = normalize(name), b = normalize(productName)
+  if (!a || !b) return 0
+  if (a === b) return 3
+  if (a.includes(b) || b.includes(a)) return 2 + Math.min(a.length, b.length) / Math.max(a.length, b.length)
+  const pairs = (value: string) => new Set(Array.from({ length: Math.max(0, value.length - 1) }, (_, i) => value.slice(i, i + 2)))
+  const left = pairs(a), right = pairs(b)
+  const common = [...left].filter(pair => right.has(pair)).length
+  if (common) return 2 * common / (left.size + right.size)
+  return [...new Set(a)].filter(character => b.includes(character)).length / Math.max(a.length, b.length) / 4
+}
+function openMaterials(line: RecipeInput, opened: boolean) {
+  const state = materialSearch.value.get(line)
+  if (opened && (!state || state.failed)) void searchMaterials(line, state?.query || '')
+}
 async function searchMaterials(line: RecipeInput, query: string) {
+  const previous = materialSearch.value.get(line)
+  if (previous?.query === query && !previous.failed) return
   const token = ++materialSearchToken, currentGeneration = generation
-  materialSearch.value.set(line, { token, results: [], loading: true })
+  materialSearch.value.set(line, { token, query, results: [], loading: true })
   const current = () => props.modelValue && currentGeneration === generation && materialSearch.value.get(line)?.token === token && lines.value.includes(line)
   try {
-    const result = (await catalogApi.choices('materials', query)).data
+    const productName = products.value.find(item => item.code === code.value)?.name || ''
+    let result: CatalogChoice[]
+    if (query.trim() || !productName) result = (await catalogApi.choices('materials', query)).data
+    else {
+      // 同名候选单独查询，避免被普通候选的返回数量限制截断。
+      const [base, similar] = await Promise.all([
+        catalogApi.choices('materials'),
+        catalogApi.choices('materials', productName).catch(() => ({ data: [] as CatalogChoice[] })),
+      ])
+      result = [...new Map([...base.data, ...similar.data].map(item => [item.code, item])).values()]
+        .map(item => ({ item, score: materialNameScore(item.name, productName) }))
+        .sort((a, b) => b.score - a.score || a.item.code.localeCompare(b.item.code))
+        .map(({ item }) => item)
+    }
     if (!current()) return
-    materialSearch.value.set(line, { token, results: result, loading: false })
+    materialSearch.value.set(line, { token, query, results: result, loading: false })
     // 回显及单位使用独立缓存，搜索列表仅展示本次结果。
     materials.value = [...new Map([...materials.value, ...result].map(item => [item.code, item])).values()]
   } catch (cause) {
-    if (current()) { materialSearch.value.set(line, { token, results: [], loading: false }); error.value = errorMessage(cause) }
+    if (current()) { materialSearch.value.set(line, { token, query, results: [], loading: false, failed: true }); error.value = errorMessage(cause) }
   }
 }
 async function choices(kind: 'products' | 'materials', query = '') {
   const token = kind === 'products' ? ++productQuery : ++materialQuery
+  if (kind === 'products') { productResults.value = []; productsLoading.value = true; error.value = '' }
   try {
     const result = (await catalogApi.choices(kind, query)).data
-    if (kind === 'products' && token === productQuery) products.value = [...new Map([...products.value, ...result].map(row => [row.code, row])).values()]
+    if (kind === 'products' && token === productQuery && props.modelValue) {
+      productResults.value = result
+      products.value = [...new Map([...products.value, ...result].map(row => [row.code, row])).values()]
+    }
     if (kind === 'materials' && token === materialQuery) materials.value = [...new Map([...materials.value, ...result].map(row => [row.code, row])).values()]
   } catch (cause) {
     if (props.modelValue && token === (kind === 'products' ? productQuery : materialQuery)) error.value = errorMessage(cause)
+  } finally {
+    if (kind === 'products' && token === productQuery) productsLoading.value = false
   }
 }
 async function selectProduct(value: string) {
@@ -43,7 +81,9 @@ async function selectProduct(value: string) {
     if (token !== generation || !props.modelValue) return
     version.value = result.version
     lines.value = result.lines.map(row => ({ id: row.id, materialCode: row.materialCode, quantity: row.quantity }))
-    products.value = [...new Map([...products.value, { code: result.productCode, name: result.productName, unit: null }].map(row => [row.code, row])).values()]
+    const selectedProduct = { code: result.productCode, name: result.productName, unit: null }
+    products.value = [...new Map([...products.value, selectedProduct].map(row => [row.code, row])).values()]
+    productResults.value = [...new Map([...productResults.value, selectedProduct].map(row => [row.code, row])).values()]
     materials.value = [...new Map([...materials.value, ...result.lines.map(row => ({ code: row.materialCode, name: row.materialName, unit: row.unit }))].map(row => [row.code, row])).values()]
   } catch (cause) { if (token === generation) error.value = errorMessage(cause) }
   finally { if (token === generation) loading.value = false }
@@ -51,6 +91,7 @@ async function selectProduct(value: string) {
 watch(() => props.modelValue, opened => {
   generation++
   productQuery++; materialQuery++; materialSearch.value.clear()
+  productResults.value = []; productsLoading.value = false
   if (!opened) return
   error.value = ''; code.value = ''; version.value = ''; lines.value = []; products.value = []; materials.value = []
   void choices('materials')
@@ -73,13 +114,13 @@ async function save() {
     <ElAlert v-if="error" :title="error" type="error" :closable="false" class="page-alert" />
     <ElForm label-position="top" @submit.prevent="save">
       <ElFormItem label="商品" required>
-        <ElSelect :model-value="code" aria-label="商品" filterable remote :remote-method="query => choices('products', query)" :disabled="!!productCode || busy || loading" placeholder="输入商品名称或编码搜索" style="width:100%" @update:model-value="selectProduct">
-          <ElOption v-for="item in products" :key="item.code" :label="`${item.name}（${item.code}）`" :value="item.code" />
+        <ElSelect :model-value="code" aria-label="商品" filterable remote :loading="productsLoading" :remote-method="query => choices('products', query)" :disabled="!!productCode || busy || loading" placeholder="输入商品名称或编码搜索" style="width:100%" @update:model-value="selectProduct">
+          <ElOption v-for="item in productResults" :key="item.code" :label="`${item.name}（${item.code}）`" :value="item.code" />
         </ElSelect>
       </ElFormItem>
       <div v-for="(line, index) in lines" :key="line.id ?? `new-${index}`" class="recipe-input-row">
         <ElFormItem :label="`物料 ${index + 1}`" required>
-          <ElSelect v-model="line.materialCode" :aria-label="`物料 ${index + 1}`" filterable remote :remote-method="query => searchMaterials(line, query)" :loading="materialSearch.get(line)?.loading" :disabled="busy || loading" placeholder="搜索物料名称或编码">
+          <ElSelect v-model="line.materialCode" :aria-label="`物料 ${index + 1}`" filterable remote :remote-method="query => searchMaterials(line, query)" @visible-change="opened => openMaterials(line, opened)" :loading="materialSearch.get(line)?.loading" :disabled="busy || loading" placeholder="搜索物料名称或编码">
             <ElOption v-for="item in materialSearch.get(line)?.results ?? materials" :key="item.code" :label="`${item.name}（${item.code}）`" :value="item.code" />
           </ElSelect>
         </ElFormItem>
