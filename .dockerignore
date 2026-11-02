@@ -1,5 +1,7 @@
 *
 !VERSION
+!shared/
+!shared/*.json
 !backend/
 !backend/Dockerfile
 !backend/gradlew

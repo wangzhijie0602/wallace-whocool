@@ -7,6 +7,7 @@ RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
     && pnpm install --frozen-lockfile
 
 COPY VERSION /workspace/VERSION
+COPY shared /workspace/shared
 COPY frontend/index.html frontend/vite.config.ts frontend/tsconfig*.json ./
 COPY frontend/public ./public
 COPY frontend/src ./src

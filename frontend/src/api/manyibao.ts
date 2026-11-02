@@ -4,6 +4,8 @@ export interface ManyibaoAccount {
   id: number
   username: string
   remark: string
+  provinceCode?: string | null
+  cityCode?: string | null
   createdAt: string
   updatedAt: string
   storeName?: string | null
@@ -13,6 +15,8 @@ export interface ManyibaoAccountInput {
   username: string
   password: string
   remark: string
+  provinceCode: string
+  cityCode?: string | null
 }
 
 export const manyibaoApi = {

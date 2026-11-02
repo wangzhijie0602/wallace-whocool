@@ -67,7 +67,7 @@ class ManyibaoProxyProviderTests {
             assertThatThrownBy(()->new ManyibaoProxyProvider(URI.create(base.replace("https:","http:")+"order-one&signature=private"),http))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("private");
         }
-        assertThatThrownBy(()->new ManyibaoProxyProvider("").fetch()).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->new ManyibaoProxyProvider("").fetch("河北省")).isInstanceOf(ApiException.class);
     }
 
     @Test void fetchIsAnIndependentJsonGetWithoutBusinessCredentials() throws Exception {
@@ -83,8 +83,8 @@ class ManyibaoProxyProviderTests {
         });
         server.start();
         try {
-            assertThat(provider(server).fetch()).isEqualTo(new ManyibaoProxyAddress("8.8.8.8",8080,"proxy-user","proxy-pass"));
-            assertThat(query.get()).contains("num=1","format=json","f_auth=1","f_loc=1","area=%E6%B2%B3%E5%8C%97");
+            assertThat(provider(server).fetch("河北省")).isEqualTo(new ManyibaoProxyAddress("8.8.8.8",8080,"proxy-user","proxy-pass"));
+            assertThat(query.get()).contains("num=1","format=json","f_auth=1","f_loc=1","area=%E6%B2%B3%E5%8C%97%E7%9C%81");
             assertThat(captured.get().getFirst("Accept")).isEqualTo("application/json");
             for(String header:List.of("Cookie","Authorization","Proxy-Authorization","x-token","x-token-mini","Referer"))
                 assertThat(captured.get().getFirst(header)).as(header).isNull();
@@ -103,9 +103,24 @@ class ManyibaoProxyProviderTests {
             server.createContext("/redirected",exchange->{followed.incrementAndGet();exchange.sendResponseHeaders(200,-1);exchange.close();});
             server.start();
             try {
-                assertThatThrownBy(()->provider(server).fetch()).isInstanceOf(ApiException.class);
+                assertThatThrownBy(()->provider(server).fetch("河北省")).isInstanceOf(ApiException.class);
                 assertThat(followed).hasValue(0);
             } finally {server.stop(0);}
+        }
+    }
+
+    @Test void accountAreaReplacesOrAppendsOnlyAreaWhilePreservingEveryOtherRawParameter() {
+        String parameters="secret_id=fixture-order&signature=a%2Fb%3D%26c&num=1&format=json&f_auth=1&f_loc=1&sep=1";
+        try(var http=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build()) {
+            for(String suffix:List.of("", "&area=old", "&area=", "&%61rea=%E6%B2%B3%E5%8C%97")) {
+                var provider=new ManyibaoProxyProvider(URI.create("https://dps.kdlapi.com/api/getdps/?"+parameters+suffix),http);
+                assertThat(provider.apiForArea("河北省").getRawQuery()).isEqualTo(parameters+"&area=%E6%B2%B3%E5%8C%97%E7%9C%81");
+                assertThat(provider.apiForArea("沧州市").getRawQuery()).isEqualTo(parameters+"&area=%E6%B2%A7%E5%B7%9E%E5%B8%82");
+                assertThat(provider.apiForArea("name&num=2").getRawQuery()).isEqualTo(parameters+"&area=name%26num%3D2");
+            }
+            var middle=new ManyibaoProxyProvider(URI.create("https://dps.kdlapi.com/api/getdps/?area=old&"+parameters),http);
+            assertThat(middle.apiForArea("河北省").getRawQuery()).isEqualTo("area=%E6%B2%B3%E5%8C%97%E7%9C%81&"+parameters);
+            assertThatThrownBy(()->middle.apiForArea("")).isInstanceOf(ApiException.class);
         }
     }
 

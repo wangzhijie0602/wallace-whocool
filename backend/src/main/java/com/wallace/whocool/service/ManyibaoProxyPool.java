@@ -35,7 +35,8 @@ public class ManyibaoProxyPool {
     public static final String FAILED = "MANYIBAO_PROXY_FAILED";
     private static final JsonMapper JSON=JsonMapper.builder().build();
     private final ManyibaoProxyMapper bindings;
-    private final Supplier<ManyibaoProxyAddress> provider;
+    private final Function<String,ManyibaoProxyAddress> provider;
+    private final Function<Long,String> accountAreas;
     private final Function<ManyibaoProxyAddress, HttpClient> clients;
     private final Predicate<ManyibaoProxyAddress> validAddress;
     private final ManyibaoPasswordCipher cipher;
@@ -46,8 +47,12 @@ public class ManyibaoProxyPool {
     }
 
     @Autowired
-    public ManyibaoProxyPool(ManyibaoProxyMapper bindings, ManyibaoProxyProvider provider,ManyibaoPasswordCipher cipher) {
-        this(bindings,provider::fetch,clientFactory(ManyibaoTls.publicRoots()),ManyibaoProxyProvider::isPublic,cipher,provider.providerKey());
+    public ManyibaoProxyPool(ManyibaoProxyMapper bindings, ManyibaoProxyProvider provider,ManyibaoPasswordCipher cipher,ChinaRegions regions) {
+        this(bindings,provider::fetch,clientFactory(ManyibaoTls.publicRoots()),ManyibaoProxyProvider::isPublic,cipher,provider.providerKey(),accountId -> {
+            var region = bindings.region(accountId);
+            if (region == null) throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_ACCOUNT_REGION","请先选择满意堡账号地区");
+            return regions.name(region.provinceCode(), region.cityCode());
+        });
     }
 
     private static Function<ManyibaoProxyAddress,HttpClient> clientFactory(SSLContext tls) {return address->client(address,tls);}
@@ -56,12 +61,19 @@ public class ManyibaoProxyPool {
     ManyibaoProxyPool(ManyibaoProxyMapper bindings, Supplier<ManyibaoProxyAddress> provider,
             Function<ManyibaoProxyAddress, HttpClient> clients, Predicate<ManyibaoProxyAddress> validAddress,
             ManyibaoPasswordCipher cipher,String providerKey) {
+        this(bindings,ignored -> provider.get(),clients,validAddress,cipher,providerKey,ignored -> "");
+    }
+
+    ManyibaoProxyPool(ManyibaoProxyMapper bindings, Function<String,ManyibaoProxyAddress> provider,
+            Function<ManyibaoProxyAddress,HttpClient> clients, Predicate<ManyibaoProxyAddress> validAddress,
+            ManyibaoPasswordCipher cipher,String providerKey,Function<Long,String> accountAreas) {
         this.bindings = bindings;
         this.provider = provider;
         this.clients = clients;
         this.validAddress = validAddress;
         this.cipher=cipher;
         this.providerKey=providerKey;
+        this.accountAreas=accountAreas;
     }
 
     static HttpClient client(ManyibaoProxyAddress address, SSLContext tls) {
@@ -98,21 +110,23 @@ public class ManyibaoProxyPool {
 
     private Connection connection(long accountId) {
         if(providerKey.isBlank()) throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_PROXY_ACQUIRE_FAILED","请先配置快代理提取接口");
+        String area = accountAreas.apply(accountId);
+        String bindingKey = bindingKey(area);
         ManyibaoProxyBinding binding=bindings.find(accountId);
-        if(binding!=null && !providerKey.equals(binding.providerKey())) {
+        if(binding!=null && !bindingKey.equals(binding.providerKey())) {
             bindings.removeFailed(accountId,binding);
             discard(accountId);
             binding=bindings.find(accountId);
         }
         if (binding == null) {
-            var candidate = provider.get();
+            var candidate = provider.apply(area);
             if (!validAddress.test(candidate)) throw new IllegalStateException("Invalid proxy endpoint");
             String encrypted=candidate.authenticated()?cipher.encrypt(accountId,context(candidate.host(),candidate.port()),
                     JSON.writeValueAsString(List.of(candidate.username(),candidate.password()))):"";
-            bindings.bindIfAbsent(accountId,new ManyibaoProxyBinding(candidate.host(),candidate.port(),encrypted,providerKey));
+            bindings.bindIfAbsent(accountId,new ManyibaoProxyBinding(candidate.host(),candidate.port(),encrypted,bindingKey));
             binding=bindings.find(accountId);
         }
-        if(binding==null || !providerKey.equals(binding.providerKey()))
+        if(binding==null || !bindingKey.equals(binding.providerKey()))
             throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_PROXY_ACQUIRE_FAILED","账号代理来源已更改，请重试");
         ManyibaoProxyAddress address=address(accountId,binding);
         if (!validAddress.test(address))
@@ -129,6 +143,14 @@ public class ManyibaoProxyPool {
     }
 
     private String context(String host,int port) {return "proxy:"+providerKey+":"+host+":"+port;}
+
+    private String bindingKey(String area) {
+        if (area.isEmpty()) return providerKey; // 旧的测试注入不依赖账号地区。
+        try {
+            return "kdl:" + java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((providerKey + ":area:" + area).getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+    }
 
     private ManyibaoProxyAddress address(long accountId,ManyibaoProxyBinding binding) {
         if(binding.authCiphertext().isEmpty()) return new ManyibaoProxyAddress(binding.host(),binding.port());

@@ -31,7 +31,7 @@ class ManyibaoProxyMigrationTests {
             try {
                 jdbc.update("INSERT INTO app_users(id,username,display_name,password_hash) VALUES(901,'proxy-test','测试用户','unchanged')");
                 jdbc.update("INSERT INTO manyibao_accounts(id,owner_id,username,password_ciphertext) VALUES(801,901,'store-one','unchanged'),(802,901,'store-two','unchanged')");
-                var before=jdbc.queryForList("SELECT * FROM manyibao_accounts ORDER BY id");
+                var before=jdbc.queryForList("SELECT id,owner_id,username,password_ciphertext,remark,created_at,updated_at FROM manyibao_accounts ORDER BY id");
                 Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("34").load().migrate();
                 jdbc.update("INSERT INTO manyibao_account_proxies(account_id,proxy_host,proxy_port) VALUES(801,'8.8.8.8',8080)");
                 var proxyUpgrade=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("35").load();
@@ -47,6 +47,9 @@ class ManyibaoProxyMigrationTests {
                 var second=new ManyibaoProxyBinding("1.1.1.1",3128,"encrypted-other","fixture-provider");
                 try(var session=factory.openSession(true)) {
                     var mapper=session.getMapper(ManyibaoProxyMapper.class);
+                    assertThat(mapper.region(801)).isEqualTo(new ManyibaoProxyMapper.Region("13","130900"));
+                    assertThat(mapper.region(802)).isEqualTo(new ManyibaoProxyMapper.Region("13","130900"));
+                    assertThat(mapper.region(999)).isNull();
                     var legacy=mapper.find(801);
                     assertThat(legacy).isEqualTo(new ManyibaoProxyBinding("8.8.8.8",8080,"",""));
                     assertThat(mapper.removeFailed(801,legacy)).isEqualTo(1);
@@ -65,7 +68,7 @@ class ManyibaoProxyMigrationTests {
                     assertThat(mapper.find(801)).isNull();
                     assertThat(mapper.bindIfAbsent(801,second)).isEqualTo(1);
                 }
-                assertThat(jdbc.queryForList("SELECT * FROM manyibao_accounts ORDER BY id")).isEqualTo(before);
+                assertThat(jdbc.queryForList("SELECT id,owner_id,username,password_ciphertext,remark,created_at,updated_at FROM manyibao_accounts ORDER BY id")).isEqualTo(before);
                 jdbc.update("DELETE FROM manyibao_accounts WHERE id=801");
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM manyibao_account_proxies WHERE account_id=801",Integer.class)).isZero();
                 jdbc.update("DELETE FROM app_users WHERE id=901");

@@ -3,6 +3,7 @@ FROM eclipse-temurin:21-jdk-jammy AS build
 WORKDIR /workspace/backend
 
 COPY VERSION /workspace/VERSION
+COPY shared /workspace/shared
 COPY backend/gradlew backend/build.gradle backend/settings.gradle ./
 COPY backend/gradle ./gradle
 COPY backend/src/main ./src/main

@@ -9,6 +9,8 @@ version = file('../VERSION').text.trim()
 group = 'com.wallace'
 description = 'Wallace WhoCool backend'
 
+sourceSets.main.resources.srcDir('../shared')
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)

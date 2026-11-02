@@ -50,6 +50,7 @@ wallace-whocool/
 │   ├── .env.development.example
 │   ├── .env.production.example
 │   └── README.md
+├── shared/china-regions.json
 ├── docs/
 │   ├── api/
 │   ├── architecture/

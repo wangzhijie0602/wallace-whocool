@@ -27,6 +27,54 @@ class ManyibaoProxyPoolTests {
     final ManyibaoProxyAddress first=new ManyibaoProxyAddress("8.8.8.8",8080),second=new ManyibaoProxyAddress("1.1.1.1",3128);
     final HttpRequest request=HttpRequest.newBuilder(URI.create("https://mobile.whocool.cn/test")).timeout(Duration.ofSeconds(5)).build();
 
+    @Test void productionWiringReadsTheStoredRegionAndSendsItsFullNameToTheProvider() throws Exception {
+        var mapper=store(new HashMap<>());
+        var provider=mock(ManyibaoProxyProvider.class);
+        when(provider.providerKey()).thenReturn(PROVIDER_KEY);
+        when(provider.fetch(anyString())).thenThrow(new ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY,"fixture","fixture"));
+        var regions=new ChinaRegions(tools.jackson.databind.json.JsonMapper.builder().build());
+        var pool=new ManyibaoProxyPool(mapper,provider,CIPHER,regions);
+        when(mapper.region(11)).thenReturn(new ManyibaoProxyMapper.Region("13",null));
+        assertThatThrownBy(()->pool.send(11,request,HttpResponse.BodyHandlers.ofByteArray())).isInstanceOf(ApiException.class);
+        verify(provider).fetch("河北省");
+        when(mapper.region(11)).thenReturn(new ManyibaoProxyMapper.Region("13","130900"));
+        assertThatThrownBy(()->pool.send(11,request,HttpResponse.BodyHandlers.ofByteArray())).isInstanceOf(ApiException.class);
+        verify(provider).fetch("沧州市");
+        when(mapper.region(11)).thenReturn(null);
+        assertThatThrownBy(()->pool.send(11,request,HttpResponse.BodyHandlers.ofByteArray()))
+                .isInstanceOfSatisfying(ApiException.class,error->assertThat(error.code()).isEqualTo("INVALID_ACCOUNT_REGION"));
+        verify(provider,times(2)).fetch(anyString());
+        pool.shutdown();
+    }
+
+    @Test void accountAreasDriveAcquisitionAndRegionChangesReplaceOnlyThatAccountsBinding() throws Exception {
+        var db=new HashMap<Long,ManyibaoProxyBinding>();
+        db.put(11L,binding(first)); // 地区规则启用前的绑定不可继续复用。
+        var areas=new HashMap<>(Map.of(11L,"河北省",22L,"沧州市"));
+        var captured=new java.util.ArrayList<String>();
+        java.util.function.Function<String,ManyibaoProxyAddress> provider=area->{captured.add(area);return second;};
+        var pool=new ManyibaoProxyPool(store(db),provider,address->working(200,HttpClient.Version.HTTP_2),
+                ManyibaoProxyProvider::isPublic,CIPHER,PROVIDER_KEY,areas::get);
+        pool.send(11,request,HttpResponse.BodyHandlers.ofByteArray());
+        var previous=db.get(11L);
+        pool.send(11,request,HttpResponse.BodyHandlers.ofByteArray());
+        pool.send(22,request,HttpResponse.BodyHandlers.ofByteArray());
+        var other=db.get(22L);
+        assertThat(captured).containsExactly("河北省","沧州市");
+        assertThat(previous.providerKey()).matches("kdl:[a-f0-9]{64}").isNotEqualTo(other.providerKey());
+        pool.shutdown();
+        var restarted=new ManyibaoProxyPool(store(db),provider,address->working(200,HttpClient.Version.HTTP_2),
+                ManyibaoProxyProvider::isPublic,CIPHER,PROVIDER_KEY,areas::get);
+        restarted.send(11,request,HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(captured).hasSize(2);
+        areas.put(11L,"北京市");
+        restarted.send(11,request,HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(captured).containsExactly("河北省","沧州市","北京市");
+        assertThat(db.get(11L).providerKey()).isNotEqualTo(previous.providerKey());
+        assertThat(db.get(22L)).isEqualTo(other);
+        restarted.shutdown();
+    }
+
     @Test void accountsAcquireIndependentlyAndKeepBindingsAcrossSessionAndProcessRestarts() throws Exception {
         var db=new HashMap<Long,ManyibaoProxyBinding>();
         var mapper=store(db);

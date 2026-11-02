@@ -17,6 +17,8 @@ type Entry = {
   username: string
   password: string
   remark: string
+  provinceCode?: string
+  cityCode?: string
   createdAt: string
   updatedAt: string
 }
@@ -31,6 +33,7 @@ async function setup(
     username: `门店-${i + 1}`,
     password: 'Store-password-42!',
     remark: `第${i + 1}家门店`,
+    provinceCode: '13', cityCode: '130900',
     createdAt: stamp,
     updatedAt: stamp,
   }))
@@ -87,6 +90,8 @@ async function setup(
       username: string
       password: string
       remark: string
+      provinceCode?: string
+      cityCode?: string
     }
     if (
       entries.some(
@@ -110,6 +115,8 @@ async function setup(
     if (entry) {
       entry.username = body.username
       entry.remark = body.remark
+      entry.provinceCode = body.provinceCode
+      entry.cityCode = body.cityCode
       if (body.password) entry.password = body.password
       return route.fulfill({ json: publicEntry(entry) })
     }
@@ -138,6 +145,8 @@ test('普通用户可从首页进入，添加多个账号、保留或更新密�
     await dialog.getByLabel('满意堡账号', { exact: true }).fill(name)
     await dialog.getByLabel('密码', { exact: true }).fill('Original-secret!')
     await dialog.getByLabel('备注', { exact: true }).fill('门店备注')
+    await dialog.getByRole('combobox', { name: '地区', exact: true }).fill('沧州')
+    await page.getByRole('option', { name: '沧州市', exact: true }).click()
     await dialog.getByRole('button', { name: '保存账号' }).click()
     await expect(dialog).not.toBeVisible()
   }
@@ -188,6 +197,8 @@ test('重复账号保留表单并显示错误，取消后清空密码', async ({
   const dialog = page.getByRole('dialog', { name: '添加满意堡账号' })
   await dialog.getByLabel('满意堡账号', { exact: true }).fill('门店-1')
   await dialog.getByLabel('密码', { exact: true }).fill('duplicate-secret')
+  await dialog.getByRole('combobox', { name: '地区', exact: true }).fill('沧州')
+  await page.getByRole('option', { name: '沧州市', exact: true }).click()
   await dialog.getByRole('button', { name: '保存账号' }).click()
   await expect(dialog).toContainText('你已添加过这个满意堡账号')
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
@@ -282,4 +293,52 @@ test('桌面及手机列表与编辑表单无页面横向溢出', async ({ page 
     fullPage: true,
     animations: 'disabled',
   })
+})
+
+
+test('地区必填且平铺搜索，城市保存回显并支持省份和直辖市', async ({ page }) => {
+  await setup(page)
+  await page.goto('/manyibao-accounts')
+  await page.getByRole('button', { name: '添加满意堡账号', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加满意堡账号' })
+  await dialog.getByRole('button', { name: '保存账号' }).click()
+  const accountBubble = page.getByRole('tooltip').filter({ hasText: '请填写满意堡账号' })
+  await expect(accountBubble).toBeVisible()
+  await expect(accountBubble).toHaveCSS('background-color', 'rgb(181, 77, 64)')
+  await expect(dialog.getByLabel('满意堡账号', { exact: true })).toBeFocused()
+  await dialog.getByLabel('满意堡账号', { exact: true }).fill('地区门店')
+  await expect(accountBubble).not.toBeVisible()
+  await dialog.getByRole('button', { name: '保存账号' }).click()
+  const passwordBubble = page.getByRole('tooltip').filter({ hasText: '请填写密码' })
+  await expect(passwordBubble).toBeVisible()
+  await dialog.getByLabel('密码', { exact: true }).fill('test-region-secret')
+  await dialog.getByRole('button', { name: '保存账号' }).click()
+  await expect(passwordBubble).not.toBeVisible()
+  const regionBubble = page.getByRole('tooltip').filter({ hasText: '请选择地区' })
+  await expect(regionBubble).toBeVisible()
+  await expect(regionBubble).toHaveCSS('background-color', 'rgb(181, 77, 64)')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  let region = dialog.getByRole('combobox', { name: '地区', exact: true })
+  await region.fill('沧州')
+  await page.getByRole('option', { name: '沧州市', exact: true }).click()
+  await expect(regionBubble).not.toBeVisible()
+  await dialog.getByRole('button', { name: '保存账号' }).click()
+  await expect(dialog).not.toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: '地区门店' })
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '编辑满意堡账号' })
+  await expect(editor).toContainText('沧州市')
+  region = editor.getByRole('combobox', { name: '地区', exact: true })
+  await region.fill('北京')
+  await page.getByRole('option', { name: '北京市', exact: true }).click()
+  await editor.getByRole('button', { name: '保存账号' }).click()
+  await expect(editor).not.toBeVisible()
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(editor).toContainText('北京市')
+  await region.fill('河北省')
+  await page.getByRole('option', { name: '河北省', exact: true }).click()
+  await editor.getByRole('button', { name: '保存账号' }).click()
+  await expect(editor).not.toBeVisible()
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(editor).toContainText('河北省')
 })

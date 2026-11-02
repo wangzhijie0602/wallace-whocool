@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
   ElAlert,
   ElButton,
+  ElSelect,
+  ElOption,
   ElDialog,
   ElInput,
   ElMessage,
   ElMessageBox,
   ElPagination,
+  ElTooltip,
 } from 'element-plus'
 import { manyibaoApi, type ManyibaoAccount } from '../api/manyibao'
+import chinaRegions from '../../../shared/china-regions.json'
 import { errorMessage } from '../api/errors'
 import { useManyibaoStore } from '../stores/manyibao'
 
@@ -29,7 +33,18 @@ const error = ref('')
 const formError = ref('')
 const editing = ref(false)
 const editId = ref<number | null>(null)
-const form = reactive({ username: '', password: '', remark: '' })
+const form = reactive({ username: '', password: '', remark: '', region: '' })
+const validationField = ref<'username' | 'password' | 'region' | ''>('')
+const accountInput = ref<HTMLInputElement>()
+const passwordInput = ref<HTMLInputElement>()
+const regionSelect = ref<InstanceType<typeof ElSelect>>()
+const usernameInvalid = computed(() => validationField.value === 'username' && !form.username.trim())
+const passwordInvalid = computed(() => validationField.value === 'password' && editId.value === null && !form.password)
+const regionInvalid = computed(() => validationField.value === 'region' && !form.region)
+const regionOptions = chinaRegions.flatMap(province => [
+  ...(province.children.some(city => city.name === province.name) ? [] : [{ value: province.code, label: province.name }]),
+  ...province.children.map(city => ({ value: `${province.code}/${city.code}`, label: city.name })),
+])
 const showInputPassword = ref(false)
 const secretDialog = ref(false)
 const secretName = ref('')
@@ -66,28 +81,40 @@ function search() {
 }
 
 function openEditor(account?: ManyibaoAccount) {
+  validationField.value = ''
   editId.value = account?.id ?? null
   form.username = account?.username ?? ''
   form.password = ''
   form.remark = account?.remark ?? ''
+  form.region = account?.provinceCode ? [account.provinceCode, account.cityCode].filter(Boolean).join('/') : ''
   formError.value = ''
   showInputPassword.value = false
   editing.value = true
 }
 
 function clearForm() {
+  validationField.value = ''
   form.username = ''
   form.password = ''
   form.remark = ''
+  form.region = ''
   showInputPassword.value = false
 }
 
 async function save() {
   if (busy.value) return
-  busy.value = true
   formError.value = ''
+  validationField.value = !form.username.trim() ? 'username' : editId.value === null && !form.password ? 'password' : !form.region ? 'region' : ''
+  if (validationField.value) {
+    if (validationField.value === 'username') accountInput.value?.focus()
+    else if (validationField.value === 'password') passwordInput.value?.focus()
+    else regionSelect.value?.focus()
+    return
+  }
+  busy.value = true
   try {
-    const body = { ...form, username: form.username.trim() }
+    const [provinceCode, cityCode = ''] = form.region.split('/')
+    const body = { username: form.username.trim(), password: form.password, remark: form.remark, provinceCode: provinceCode!, cityCode }
     if (editId.value === null) await manyibaoApi.create(body)
     else await manyibaoApi.update(editId.value, body)
     editing.value = false
@@ -310,26 +337,33 @@ onBeforeUnmount(() => {
       <form
         class="account-form manyibao-form"
         aria-label="满意堡账号资料"
+        novalidate
         @submit.prevent="save"
       >
         <label
-          >满意堡账号<input
+          ><span><span class="account-required-mark" aria-hidden="true">*</span>满意堡账号</span><ElTooltip :visible="usernameInvalid" content="请填写满意堡账号" placement="bottom" popper-class="account-validation-bubble"><input
+            ref="accountInput"
+            aria-label="满意堡账号"
             v-model="form.username"
             required
             maxlength="256"
             autocomplete="off"
             :disabled="busy"
-        /></label>
+            :aria-invalid="usernameInvalid"
+        /></ElTooltip></label>
         <label
-          >{{ editId === null ? '密码' : '新密码（留空保留原密码）'
-          }}<input
+          ><span><span v-if="editId === null" class="account-required-mark" aria-hidden="true">*</span>{{ editId === null ? '密码' : '新密码（留空保留原密码）'
+          }}</span><ElTooltip :visible="passwordInvalid" content="请填写密码" placement="bottom" popper-class="account-validation-bubble"><input
+            ref="passwordInput"
+            :aria-label="editId === null ? '密码' : '新密码（留空保留原密码）'"
             v-model="form.password"
             :type="showInputPassword ? 'text' : 'password'"
             :required="editId === null"
             maxlength="4096"
             autocomplete="new-password"
             :disabled="busy"
-        /></label>
+            :aria-invalid="passwordInvalid"
+        /></ElTooltip></label>
         <label class="checkbox-option"
           ><input
             v-model="showInputPassword"
@@ -337,6 +371,13 @@ onBeforeUnmount(() => {
             :disabled="busy"
           />显示输入的密码</label
         >
+        <label><span><span class="account-required-mark" aria-hidden="true">*</span>地区</span>
+          <ElTooltip :visible="regionInvalid" content="请选择地区" placement="bottom" popper-class="account-validation-bubble">
+          <ElSelect ref="regionSelect" v-model="form.region" filterable clearable :disabled="busy" placeholder="搜索省份或城市" aria-label="地区" aria-required="true" :aria-invalid="regionInvalid" style="width:100%">
+            <ElOption v-for="option in regionOptions" :key="option.value" :value="option.value" :label="option.label" />
+          </ElSelect>
+          </ElTooltip>
+        </label>
         <label
           >备注<textarea
             v-model="form.remark"

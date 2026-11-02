@@ -10,7 +10,7 @@ public interface ManyibaoAccountMapper {
     boolean hasScrap(@Param("owner") long owner,@Param("id") long id);
     @Select("SELECT EXISTS(SELECT 1 FROM sales_records WHERE owner_id=#{owner} AND account_id=#{id})")
     boolean hasSales(@Param("owner") long owner,@Param("id") long id);
-    String COLUMNS = "id, owner_id, username, password_ciphertext, remark, created_at, updated_at";
+    String COLUMNS = "id, owner_id, username, password_ciphertext, remark, created_at, updated_at, province_code, city_code";
 
     @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id = #{owner} AND id = #{id}")
     ManyibaoAccount find(@Param("owner") long owner, @Param("id") long id);
@@ -31,13 +31,17 @@ public interface ManyibaoAccountMapper {
     @Select("SELECT count(*) FROM manyibao_accounts WHERE owner_id = #{owner} AND (username ILIKE #{search} OR remark ILIKE #{search})")
     long count(@Param("owner") long owner, @Param("search") String search);
 
-    @Select(value = "INSERT INTO manyibao_accounts (owner_id, username, password_ciphertext, remark) VALUES (#{owner}, #{username}, #{ciphertext}, #{remark}) RETURNING " + COLUMNS, affectData = true)
+    @Select(value = "INSERT INTO manyibao_accounts (owner_id, username, password_ciphertext, remark, province_code, city_code) VALUES (#{owner}, #{username}, #{ciphertext}, #{remark}, #{province}, #{city}) RETURNING " + COLUMNS, affectData = true)
     ManyibaoAccount create(@Param("owner") long owner, @Param("username") String username,
-                           @Param("ciphertext") String ciphertext, @Param("remark") String remark);
+                           @Param("ciphertext") String ciphertext, @Param("remark") String remark, @Param("province") String province, @Param("city") String city);
 
-    @Select(value = "UPDATE manyibao_accounts SET username = #{username}, password_ciphertext = #{ciphertext}, remark = #{remark}, updated_at = CURRENT_TIMESTAMP WHERE owner_id = #{owner} AND id = #{id} RETURNING " + COLUMNS, affectData = true)
+    default ManyibaoAccount create(long owner, String username, String ciphertext, String remark) {
+        return create(owner, username, ciphertext, remark, "13", "130900");
+    }
+
+    @Select(value = "UPDATE manyibao_accounts SET username = #{username}, password_ciphertext = #{ciphertext}, remark = #{remark}, province_code = #{province}, city_code = #{city}, updated_at = CURRENT_TIMESTAMP WHERE owner_id = #{owner} AND id = #{id} RETURNING " + COLUMNS, affectData = true)
     ManyibaoAccount update(@Param("owner") long owner, @Param("id") long id, @Param("username") String username,
-                           @Param("ciphertext") String ciphertext, @Param("remark") String remark);
+                           @Param("ciphertext") String ciphertext, @Param("remark") String remark, @Param("province") String province, @Param("city") String city);
 
     @Delete("DELETE FROM manyibao_accounts WHERE owner_id = #{owner} AND id = #{id}")
     int delete(@Param("owner") long owner, @Param("id") long id);

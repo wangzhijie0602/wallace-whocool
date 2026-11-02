@@ -10,7 +10,9 @@ public record SaveManyibaoAccountRequest(
         @Pattern(regexp = "[^\\r\\n\\x00]+") String username,
         @Size(max = ValidationLimits.MANYIBAO_PASSWORD_MAX_LENGTH)
         @Pattern(regexp = "[^\\r\\n\\x00]*") String password,
-        @Size(max = ValidationLimits.MANYIBAO_REMARK_MAX_LENGTH) @Pattern(regexp = "[^\\x00]*") String remark) {
+        @Size(max = ValidationLimits.MANYIBAO_REMARK_MAX_LENGTH) @Pattern(regexp = "[^\\x00]*") String remark,
+        @NotBlank @Pattern(regexp = "[0-9]{2}") String provinceCode,
+        @Pattern(regexp = "(?:[0-9]{6})?") String cityCode) {
     public SaveManyibaoAccountRequest {
         username = username == null ? null : username.strip();
         remark = remark == null ? "" : remark.strip();

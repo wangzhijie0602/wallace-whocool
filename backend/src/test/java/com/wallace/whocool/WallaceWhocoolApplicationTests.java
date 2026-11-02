@@ -447,11 +447,19 @@ class WallaceWhocoolApplicationTests {
         try (Browser browser = new Browser()) {
             browser.login("stores@example.com");
             String path = "/manyibao-accounts";
-            var first = browser.request("POST", path, Map.of("username", " shop_1 ", "password", " legacy-secret ", "remark", "第一家门店"), true);
+            var first = browser.request("POST", path, Map.of("username", " shop_1 ", "password", " legacy-secret ", "remark", "第一家门店", "provinceCode", "13", "cityCode", "130900"), true);
             assertThat(first.status()).isEqualTo(201);
             assertThat(first.raw()).doesNotContain("password", "ciphertext", "legacy-secret", "ownerId");
             long id = first.body().path("id").asLong();
             assertThat(first.body().path("username").asString()).isEqualTo("shop_1");
+            assertThat(first.body().path("provinceCode").asString()).isEqualTo("13");
+            assertThat(first.body().path("cityCode").asString()).isEqualTo("130900");
+            assertThat(browser.request("GET", path + "/" + id, null, false).body().path("cityCode").asString()).isEqualTo("130900");
+            for (var region : List.of(Map.of("provinceCode", "11", "cityCode", "130900"), Map.of("provinceCode", "99", "cityCode", ""), Map.of("provinceCode", "", "cityCode", "130900"))) {
+                var invalid = new java.util.HashMap<String, Object>(region);
+                invalid.put("username", "shop_1"); invalid.put("password", "");
+                assertThat(browser.request("PUT", path + "/" + id, invalid, true).status()).isEqualTo(400);
+            }
             String encrypted = jdbc.queryForObject("SELECT password_ciphertext FROM manyibao_accounts WHERE id = ?", String.class, id);
             assertThat(encrypted).startsWith("v1:").doesNotContain("legacy-secret");
             assertThat(jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id = ?", Long.class, id)).isEqualTo(owner);
@@ -465,6 +473,12 @@ class WallaceWhocoolApplicationTests {
             assertThat(browser.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo(" legacy-secret ");
             assertThat(browser.request("PUT", path + "/" + id, Map.of("username", "renamed", "password", "", "remark", "更新备注"), true).status()).isEqualTo(200);
             assertThat(browser.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo(" legacy-secret ");
+            assertThat(browser.request("GET", path + "/" + id, null, false).body().path("cityCode").asString()).isEqualTo("130900");
+            var provinceOnly = browser.request("PUT", path + "/" + id, Map.of("username", "renamed", "password", "", "provinceCode", "11", "cityCode", ""), true);
+            assertThat(provinceOnly.status()).isEqualTo(200);
+            assertThat(provinceOnly.body().path("provinceCode").asString()).isEqualTo("11");
+            assertThat(provinceOnly.body().path("cityCode").isNull()).isTrue();
+            assertThat(browser.request("PUT", path + "/" + id, Map.of("username", "renamed", "password", "", "provinceCode", "", "cityCode", ""), true).status()).isEqualTo(400);
             browser.request("PUT", path + "/" + id, Map.of("username", "renamed", "password", "new-secret", "remark", ""), true);
             assertThat(browser.request("POST", path + "/" + id + "/password", null, true).body().path("password").asString()).isEqualTo("new-secret");
             assertThat(browser.request("POST", path, Map.of("username", "renamed", "password", "x"), true).status()).isEqualTo(409);
@@ -613,7 +627,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(jdbc.queryForObject("SELECT raw_detail_json IS NULL FROM inventory_documents WHERE id=?",Boolean.class,document)).isTrue();
             var newAccount=businessAccounts.create(owner,"new-store",businessCipher.encrypt(owner,"new-store","before"),"");
             doAnswer(call -> {
-                businessAccounts.update(owner,newAccount.id(),"new-store",businessCipher.encrypt(owner,"new-store","changed"),"");
+                businessAccounts.update(owner,newAccount.id(),"new-store",businessCipher.encrypt(owner,"new-store","changed"),"",null,null);
                 return List.of(inventorySummary("store-a"));
             }).when(inventoryGateway).recent(argThat(item -> item != null && item.id()==newAccount.id()),anyString());
             assertThat(browser.request("POST","/manyibao-accounts/"+newAccount.id()+"/inventory/sync",null,true).status()).isEqualTo(409);
@@ -1914,6 +1928,13 @@ class WallaceWhocoolApplicationTests {
         }
 
         Response request(String method, String path, Object body, boolean csrf) throws Exception {
+            // 既有业务用例使用有效的必填地区；地区校验用例显式传入无效值。
+            if ((method.equals("POST") || method.equals("PUT")) && path.matches("/manyibao-accounts(?:/[0-9]+)?")
+                    && body instanceof Map<?, ?> values && !values.containsKey("provinceCode")) {
+                var withRegion = new java.util.HashMap<Object, Object>(values);
+                withRegion.put("provinceCode", "13"); withRegion.put("cityCode", "130900");
+                body = withRegion;
+            }
             var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                     .timeout(Duration.ofSeconds(30)).header("Accept", "application/json");
             if (csrf) {

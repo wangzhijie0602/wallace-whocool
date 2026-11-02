@@ -4,6 +4,7 @@ import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoProxyAddress;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
@@ -73,10 +74,30 @@ public class ManyibaoProxyProvider {
     @PreDestroy
     public void shutdown() {http.shutdown();}
 
-    public ManyibaoProxyAddress fetch() {
+    URI apiForArea(String area) {
+        if (area == null || area.isBlank())
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_ACCOUNT_REGION","请先选择满意堡账号地区");
+        // 保留其余参数的原始编码和顺序，只替换area；没有则追加，避免重新编码签名。
+        var query = new java.util.ArrayList<String>();
+        boolean replaced = false;
+        if (api.getRawQuery() != null && !api.getRawQuery().isEmpty()) {
+            for (String pair : api.getRawQuery().split("&", -1)) {
+                String name = URLDecoder.decode(pair.split("=", 2)[0], StandardCharsets.UTF_8);
+                if (name.equals("area")) {
+                    if (!replaced) query.add("area=" + URLEncoder.encode(area, StandardCharsets.UTF_8));
+                    replaced = true;
+                } else query.add(pair);
+            }
+        }
+        if (!replaced) query.add("area=" + URLEncoder.encode(area, StandardCharsets.UTF_8));
+        String base = api.toString().split("\\?", 2)[0];
+        return URI.create(base + "?" + String.join("&", query));
+    }
+
+    public ManyibaoProxyAddress fetch(String area) {
         if(api==null) throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_PROXY_ACQUIRE_FAILED","请先配置快代理提取接口");
         try {
-            var request=HttpRequest.newBuilder(api).timeout(Duration.ofSeconds(8)).header("Accept","application/json").GET().build();
+            var request=HttpRequest.newBuilder(apiForArea(area)).timeout(Duration.ofSeconds(8)).header("Accept","application/json").GET().build();
             var response=ManyibaoHttpExchange.send(http,request,ignored->new LimitedHttpBody(MAX_BODY));
             if(response.statusCode()!=200) throw unavailable();
             return parse(new String(response.body(),StandardCharsets.UTF_8));

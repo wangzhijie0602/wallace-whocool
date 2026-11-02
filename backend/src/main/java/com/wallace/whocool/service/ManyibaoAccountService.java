@@ -19,11 +19,13 @@ public class ManyibaoAccountService {
     private final ManyibaoAccountMapper accounts;
     private final ManyibaoPasswordCipher cipher;
     private final InventoryMapper inventory;
+    private final ChinaRegions regions;
 
-    public ManyibaoAccountService(ManyibaoAccountMapper accounts, ManyibaoPasswordCipher cipher, InventoryMapper inventory) {
+    public ManyibaoAccountService(ManyibaoAccountMapper accounts, ManyibaoPasswordCipher cipher, InventoryMapper inventory, ChinaRegions regions) {
         this.accounts = accounts;
         this.cipher = cipher;
         this.inventory = inventory;
+        this.regions = regions;
     }
 
     @Transactional(readOnly = true)
@@ -33,7 +35,7 @@ public class ManyibaoAccountService {
         var pageAccounts = accounts.list(owner, search, size, (long) (page - 1) * size);
         var stores = pageAccounts.isEmpty() ? java.util.Map.<Long,String>of() : inventory.stores(owner, pageAccounts.stream().map(ManyibaoAccount::id).toList()).stream()
                 .collect(Collectors.toMap(com.wallace.whocool.vo.InventoryModels.AccountStore::accountId,com.wallace.whocool.vo.InventoryModels.AccountStore::storeName));
-        return new PageView<>(pageAccounts.stream().map(item -> new ManyibaoAccountView(item.id(),item.username(),item.remark(),item.createdAt(),item.updatedAt(),stores.get(item.id()))).toList(), accounts.count(owner, search), page, size);
+        return new PageView<>(pageAccounts.stream().map(item -> new ManyibaoAccountView(item.id(),item.username(),item.remark(),item.createdAt(),item.updatedAt(),stores.get(item.id()),item.provinceCode(),item.cityCode())).toList(), accounts.count(owner, search), page, size);
     }
 
     @Transactional
@@ -48,6 +50,10 @@ public class ManyibaoAccountService {
             throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_SCRAP","此账号已有报废数据，请另添加满意堡账号，不能修改登录账号");
         if (previous != null && !previous.username().equals(body.username()) && accounts.hasSales(owner,id))
             throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_SALES","此账号已有销售记录，请另添加满意堡账号，不能修改登录账号");
+        String province = body.provinceCode(), city = body.cityCode();
+        province = province == null || province.isEmpty() ? null : province;
+        city = city == null || city.isEmpty() ? null : city;
+        regions.validate(province, city);
         String password = body.password();
         if (password == null || password.isEmpty()) {
             if (previous == null) throw new ApiException(HttpStatus.BAD_REQUEST, "PASSWORD_REQUIRED", "添加账号时请填写密码");
@@ -55,8 +61,8 @@ public class ManyibaoAccountService {
         }
         String encrypted = cipher.encrypt(owner, body.username(), password);
         try {
-            var saved = id == null ? accounts.create(owner, body.username(), encrypted, body.remark())
-                    : accounts.update(owner, id, body.username(), encrypted, body.remark());
+            var saved = id == null ? accounts.create(owner, body.username(), encrypted, body.remark(), province, city)
+                    : accounts.update(owner, id, body.username(), encrypted, body.remark(), province, city);
             if (saved == null) throw missing();
             return ManyibaoAccountView.from(saved);
         } catch (DuplicateKeyException error) {
@@ -72,7 +78,7 @@ public class ManyibaoAccountService {
     public ManyibaoAccountView get(long owner, long id) {
         var account = require(owner,id);
         var stores = inventory.stores(owner,List.of(id));
-        return new ManyibaoAccountView(account.id(),account.username(),account.remark(),account.createdAt(),account.updatedAt(),stores.isEmpty()?null:stores.getFirst().storeName());
+        return new ManyibaoAccountView(account.id(),account.username(),account.remark(),account.createdAt(),account.updatedAt(),stores.isEmpty()?null:stores.getFirst().storeName(),account.provinceCode(),account.cityCode());
     }
 
     @Transactional
