@@ -29,6 +29,7 @@ export function summarize(value: ScheduleDetail) {
   return value
 }
 export async function setup(page: Page, seed = true) {
+  await page.clock.setFixedTime(new Date('2026-11-02T10:00:00Z'))
   const plans = new Map<string, ScheduleDetail>(), writes: unknown[] = []
   if (seed) plans.set(planId, plan())
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
