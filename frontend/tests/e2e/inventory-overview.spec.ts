@@ -886,7 +886,7 @@ test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会
   await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
 })
 
-test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄屏内部滚动', async ({ page }, testInfo) => {
+test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸且表格内部滚动', async ({ page }, testInfo) => {
   await setup(page, { exportRows: 24 })
   await page.goto(ledgerPage)
   await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
@@ -901,14 +901,14 @@ test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄�
   const cell = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
   await cell.fill('99999.99')
   const cellWidths: Record<number, number> = {}
-  for (const width of [2560, 1920, 1440, 1280, 1230, 1024, 390]) {
+  for (const width of [2560, 1920, 1440, 1280, 1230, 1024]) {
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(() => page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const wrapper = page.locator('.inventory-grid-scroll')
     await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1448)
     const card = (await page.locator('.inventory-workbook').boundingBox())!
     const viewport = await page.evaluate(() => window.document.documentElement.clientWidth)
-    const gutter = width <= 760 ? 20 : 24
+    const gutter = 24
     expect(card.x).toBeCloseTo(gutter, 0)
     expect(card.width).toBeCloseTo(viewport - gutter * 2, 0)
     const measurements = await wrapper.evaluate((element) => ({ width: element.getBoundingClientRect().width, available: element.parentElement!.clientWidth - parseFloat(getComputedStyle(element.parentElement!).paddingLeft) - parseFloat(getComputedStyle(element.parentElement!).paddingRight) }))
@@ -936,15 +936,58 @@ test('独立台账铺满页面，工具栏与表格对齐，宽屏拉伸且窄�
     }))
     expect(styles.align).toBe('center')
     expect(styles.name).toBeGreaterThan(styles.detail)
-    if ([2560, 1230, 390].includes(width)) await page.screenshot({ path: testInfo.outputPath(`ledger-fit-${width}.png`), fullPage: true })
+    if ([2560, 1230].includes(width)) await page.screenshot({ path: testInfo.outputPath(`ledger-fit-${width}.png`), fullPage: true })
   }
   expect(cellWidths[2560]!).toBeGreaterThan(cellWidths[1920]!)
   expect(cellWidths[1920]!).toBeGreaterThan(cellWidths[1280]!)
   expect(cellWidths[1024]!).toBeCloseTo(cellWidths[1280]!, 0)
-  expect(cellWidths[390]!).toBeCloseTo(cellWidths[1280]!, 0)
-  await page.getByRole('button', { name: '盘点原始数据', exact: true }).click()
+  await tabs.nth(1).click()
   await expect(page.getByRole('table', { name: '盘点原始数据', exact: true })).toBeVisible()
-  await expect.poll(() => page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('手机按物料显示可编辑台账与原始数据卡片，切换桌面保留编辑', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  await setup(page, { exportRows: 4 })
+  await page.goto(ledgerPage)
+  const cards = page.getByRole('region', { name: '盘点台账物料' })
+  await expect(cards.getByRole('article')).toHaveCount(4)
+  await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toHaveCount(0)
+  const first = cards.getByRole('article').first()
+  await expect(first.getByRole('heading')).toHaveText('鸡肉A')
+  await expect(first.getByText('M1 · 千克')).toBeVisible()
+  await expect(first.locator('dt')).toHaveCount(16)
+  const purchase = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
+  await purchase.fill('12.5')
+  await expect(first.locator('[data-result="0-D"]')).toHaveText('112.5')
+  const actionBounds = await page.locator('.inventory-actions').getByRole('button').evaluateAll((buttons) =>
+    buttons.map((button) => ({ top: button.getBoundingClientRect().top, height: button.getBoundingClientRect().height })))
+  expect(actionBounds).toHaveLength(3)
+  for (const bounds of actionBounds) {
+    expect(bounds.top).toBe(actionBounds[0]!.top)
+    expect(bounds.height).toBeGreaterThanOrEqual(44)
+  }
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => window.document.documentElement.scrollWidth)).toBe(width)
+    await expect(purchase).toHaveValue('12.5')
+    await first.screenshot({ path: testInfo.outputPath(`ledger-card-${width}.png`) })
+  }
+  const search = page.getByRole('textbox', { name: '搜索物料' })
+  await search.fill('鸡肉A')
+  await expect(cards.getByRole('article')).toHaveCount(1)
+  await page.getByRole('button', { name: '盘点原始数据', exact: true }).click()
+  const raw = page.getByRole('region', { name: '盘点原始数据物料' })
+  await expect(raw.getByRole('article')).toHaveCount(1)
+  await expect(raw.getByRole('heading')).toHaveText('鸡肉A')
+  await expect(raw.locator('dt')).toHaveText(['实盘数量', '理论数量', '调整数量', '累计数量'])
+  await expect(page.getByRole('table', { name: '盘点原始数据', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /^网页台账/ }).click()
+  await expect(purchase).toHaveValue('12.5')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toBeVisible()
+  await expect(cards).toHaveCount(0)
+  await expect(purchase).toHaveValue('12.5')
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
 })
 
 test('无效单元格阻止导出并保留输入，修正后可以继续编辑', async ({ page }) => {

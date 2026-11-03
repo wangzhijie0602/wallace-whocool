@@ -2,7 +2,7 @@
 import { nextTick, ref } from 'vue'
 import { evaluateLedgerExpression } from '../utils/ledger-calculator'
 
-defineProps<{ suspended?: boolean }>()
+defineProps<{ suspended?: boolean; inlineOnMobile?: boolean }>()
 const open = ref(false), expression = ref(''), result = ref(''), error = ref('')
 const field = ref<HTMLInputElement | null>(null)
 const keys = ['(', ')', '⌫', 'AC', '7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '0', '.', '=', '+']
@@ -24,8 +24,8 @@ function press(key: string) {
 </script>
 
 <template>
-  <Teleport to="body">
-    <aside v-show="!suspended" class="ledger-calculator" :class="{ expanded: open }" aria-label="台账计算器">
+  <Teleport to="body" :disabled="inlineOnMobile">
+    <aside v-show="!suspended" class="ledger-calculator" :class="{ expanded: open, 'calculator-inline-mobile': inlineOnMobile }" aria-label="台账计算器">
       <button class="calculator-toggle" :aria-label="open ? '收起计算器' : '展开计算器'" :aria-expanded="open" @click="toggle">
         <span aria-hidden="true">{{ open ? '›' : '‹' }}</span><span class="calculator-tab-label">计算器</span>
       </button>
@@ -59,4 +59,27 @@ output { display:block; text-align:right; margin:12px 0; min-height:30px; overfl
 .calculator-keys .equals { background:#2f7357; color:#fff; border-color:#2f7357; }
 small { display:block; margin-top:13px; font-size:11px; line-height:1.6; color:#798b7f; }
 @media(max-height:650px) { .ledger-calculator { top:10vh; } .calculator-panel { max-height:85vh; overflow:auto; } }
+@media (max-width: 760px) {
+  .calculator-inline-mobile { position: static; filter: none; }
+  .calculator-inline-mobile .calculator-toggle {
+    flex-direction: row-reverse;
+    justify-content: center;
+    width: auto;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid #cad9cf;
+    border-radius: 8px;
+  }
+  .calculator-inline-mobile .calculator-toggle > span:first-child { transform: rotate(-90deg); }
+  .calculator-inline-mobile .calculator-tab-label { writing-mode: horizontal-tb; letter-spacing: normal; font-size: 13px; }
+  .calculator-inline-mobile .calculator-panel {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: min(300px, 100%);
+    border-radius: 10px;
+    box-shadow: 0 5px 15px #18372822;
+  }
+  .calculator-inline-mobile input { font-size: 16px; }
+}
 </style>

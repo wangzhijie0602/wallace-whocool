@@ -24,11 +24,13 @@ import {
   calculateInventoryRow,
   formatQuantity,
   inputColumns,
+  invalidQuantity,
   ledgerColumns,
   parseQuantity,
 } from '../utils/inventory-calculator'
 import { errorMessage } from '../api/errors'
 import InventoryLedgerName from './InventoryLedgerName.vue'
+import InventoryLedgerCell from './InventoryLedgerCell.vue'
 import { notifyLedgerChanged } from '../utils/inventory-events'
 import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf, rawHeaders } from '../utils/inventory-export'
 import InventoryCalculator from './InventoryCalculator.vue'
@@ -54,7 +56,10 @@ const dirty = ref(false),
   error = ref(''),
   busy = ref<'detail' | 'create' | 'save' | 'open' | null>(null)
 const materialQuery = ref(''),
-  grid = ref<HTMLTableElement | null>(null)
+  grid = ref<HTMLDivElement | null>(null)
+const mobileQuery = window.matchMedia('(max-width: 760px)')
+const mobileCards = ref(!!props.ledgerId && mobileQuery.matches)
+const updateMobileCards = () => { mobileCards.value = mobileQuery.matches }
 const exporting = ref(false)
 const importKind = ref<InventoryImportKind | null>(null)
 let generation = 0
@@ -272,14 +277,6 @@ async function exportFile(format: 'excel' | 'pdf') {
   } finally { exporting.value = false }
 }
 
-function invalid(value: string) {
-  try {
-    parseQuantity(value)
-    return false
-  } catch {
-    return true
-  }
-}
 function edit(index: number, column: string, event: Event) {
   inputs[index]![column] = (event.target as HTMLInputElement).value
   dirty.value = true
@@ -355,7 +352,7 @@ function paste(event: ClipboardEvent, index: number, column: string) {
     rowStart + lines.length > visibleRows.value.length ||
     lines.some(
       (line) =>
-        colStart + line.length > inputColumns.length || line.some(invalid),
+        colStart + line.length > inputColumns.length || line.some(invalidQuantity),
     )
   ) {
     error.value = '粘贴范围超出可填写区域或包含无效数字，未修改单元格。'
@@ -381,6 +378,7 @@ onBeforeRouteLeave(discard)
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
   if (props.ledgerId) {
+    mobileQuery.addEventListener('change', updateMobileCards)
     await openLedger({ id: props.ledgerId })
     if (ledger.value && !selectedDocument.value)
       selectedDocument.value = {
@@ -400,6 +398,7 @@ onBeforeUnmount(() => {
   generation++
   controller.abort()
   window.removeEventListener('beforeunload', beforeUnload)
+  mobileQuery.removeEventListener('change', updateMobileCards)
 })
 defineExpose({ confirmClose: discard })
 </script>
@@ -419,13 +418,13 @@ defineExpose({ confirmClose: discard })
   >
     正在加载所选单据…
   </p>
-  <section v-if="snapshot" class="surface inventory-section inventory-workbook">
+  <section v-if="snapshot" class="surface inventory-section inventory-workbook" :class="{ 'inventory-workbook-detail': ledgerId }">
     <div class="section-toolbar">
       <div>
         <h2><InventoryLedgerName v-if="ledger" :ledger="ledger" :disabled="!!busy" @renamed="renamed" /><template v-else>盘点原始数据</template></h2>
         <p class="muted">
           账号：{{ account.username }} · {{ snapshot.info.storeName }} ·
-          {{ snapshot.info.billNo }} · 来源日期 {{ snapshot.info.busiDate }}
+          {{ snapshot.info.billNo }} · <span class="inventory-source-date">来源日期 {{ snapshot.info.busiDate }}</span>
         </p>
       </div>
       <div class="inventory-actions">
@@ -464,9 +463,41 @@ defineExpose({ confirmClose: discard })
         clearable
       />
     </div>
+    <div class="inventory-grid-tools">
+      <InventoryCalculator v-if="ledger && activeTab === 'ledger'" :key="ledger.id" :suspended="!!importKind" :inline-on-mobile="mobileCards" />
+    </div>
     <template v-if="activeTab === 'ledger' && ledger">
-      <div class="inventory-grid-scroll">
-        <table ref="grid" class="inventory-grid" aria-label="盘点台账">
+      <div v-if="mobileCards" ref="grid" class="inventory-material-cards" role="region" aria-label="盘点台账物料">
+        <article v-for="row in visibleRows" :key="row.source.index" class="inventory-material-card">
+          <header>
+            <h3>{{ row.source.name }}</h3>
+            <p>{{ row.source.code }} · {{ row.source.unit }}</p>
+          </header>
+          <dl class="inventory-card-fields">
+            <div v-for="[column, label] in ledgerColumns" :key="column">
+              <dt>{{ label }}</dt>
+              <dd>
+                <InventoryLedgerCell
+                  :index="row.source.index"
+                  :material="row.source.name"
+                  :column="column"
+                  :label="label"
+                  :value="inputs[row.source.index]?.[column]"
+                  :result="calculated.get(row.source.index)?.[column]"
+                  :reference-price="row.referencePrice"
+                  :disabled="!!busy"
+                  @edit="edit(row.source.index, column, $event)"
+                  @keydown="keydown($event, row.source.index, column)"
+                  @paste="paste($event, row.source.index, column)"
+                />
+              </dd>
+            </div>
+          </dl>
+        </article>
+        <p v-if="!visibleRows.length" role="status" class="muted">没有匹配的物料</p>
+      </div>
+      <div v-else ref="grid" class="inventory-grid-scroll">
+        <table class="inventory-grid" aria-label="盘点台账">
           <colgroup><col style="width: 196px" /><col v-for="[column] in ledgerColumns" :key="column" /></colgroup>
           <thead>
             <tr>
@@ -497,44 +528,40 @@ defineExpose({ confirmClose: discard })
                   ),
                 }"
               >
-                <input
-                  v-if="
-                    inputColumns.includes(
-                      column as (typeof inputColumns)[number],
-                    )
-                  "
-                  :value="inputs[row.source.index]?.[column] || (column === 'O' ? row.referencePrice ?? '' : '')"
-                  :title="column === 'O' && !inputs[row.source.index]?.O && row.referencePrice != null ? '使用物料资料单价' : inputs[row.source.index]?.[column] || ''"
-                  :aria-label="`第${row.source.index + 1}行 ${row.source.name} ${label}`"
-                  :aria-invalid="
-                    invalid(inputs[row.source.index]?.[column] || '')
-                  "
-                  :data-row="row.source.index"
-                  :data-column="column"
+                <InventoryLedgerCell
+                  :index="row.source.index"
+                  :material="row.source.name"
+                  :column="column"
+                  :label="label"
+                  :value="inputs[row.source.index]?.[column]"
+                  :result="calculated.get(row.source.index)?.[column]"
+                  :reference-price="row.referencePrice"
                   :disabled="!!busy"
-                  inputmode="decimal"
-                  autocomplete="off"
-                  spellcheck="false"
-                  maxlength="32"
-                  @input="edit(row.source.index, column, $event)"
+                  @edit="edit(row.source.index, column, $event)"
                   @keydown="keydown($event, row.source.index, column)"
                   @paste="paste($event, row.source.index, column)"
-                /><span
-                  v-else
-                  :data-result="`${row.source.index}-${column}`"
-                  :class="{
-                    'inventory-negative': calculated
-                      .get(row.source.index)
-                      ?.[column]?.startsWith('-'),
-                  }"
-                  >{{ calculated.get(row.source.index)?.[column] ?? '—' }}</span
-                >
+                />
               </td>
             </tr>
           </tbody>
         </table>
       </div>
     </template>
+    <div v-else-if="mobileCards" class="inventory-material-cards inventory-raw-cards" role="region" aria-label="盘点原始数据物料">
+      <article v-for="row in rawRows" :key="row.index" class="inventory-material-card">
+        <header>
+          <h3>{{ row.name }}</h3>
+          <p>{{ row.code }} · {{ row.unit }}</p>
+        </header>
+        <dl class="inventory-card-fields">
+          <div><dt>{{ rawHeaders[3] }}</dt><dd>{{ row.factQty ?? '—' }}</dd></div>
+          <div><dt>{{ rawHeaders[4] }}</dt><dd>{{ row.theryQty ?? '—' }}</dd></div>
+          <div><dt>{{ rawHeaders[5] }}</dt><dd>{{ row.adjustedQty ?? '—' }}</dd></div>
+          <div><dt>{{ rawHeaders[6] }}</dt><dd>{{ row.accQty ?? '—' }}</dd></div>
+        </dl>
+      </article>
+      <p v-if="!rawRows.length" role="status" class="muted">没有匹配的物料</p>
+    </div>
     <div v-else class="inventory-raw-wrap">
       <table class="users-table inventory-raw-table" aria-label="盘点原始数据">
         <colgroup><col style="width: 100px" /><col style="width: 220px" /><col style="width: 70px" /><col v-for="index in 4" :key="index" style="width: 100px" /></colgroup>
@@ -563,6 +590,5 @@ defineExpose({ confirmClose: discard })
       </table>
     </div>
   </section>
-  <InventoryCalculator v-if="ledger && activeTab === 'ledger'" :key="ledger.id" :suspended="!!importKind" />
   <InventoryImportDrawer v-if="ledger && importKind" :key="`${account.id}-${ledger.id}-${importKind}`" :kind="importKind" :account="account" :ledger="ledger" :inputs="inputs" @close="importKind = null" @apply="applyImport" />
 </template>

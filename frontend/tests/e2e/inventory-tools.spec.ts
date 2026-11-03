@@ -146,7 +146,7 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
     return route.fulfill({ status: 404, json: { message: '测试未定义的请求：' + endpoint } })
   })
   await page.goto(path)
-  await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toBeVisible()
+  await expect(page.getByRole('table', { name: '盘点台账', exact: true }).or(page.getByRole('region', { name: '盘点台账物料' }))).toBeVisible()
   return { queries, summaries, sales, saves, release, scrapQueries, scrapSelections, historyQueries, historyReads, ledger: () => ledger }
 }
 const cell = (page: Page, index: number, column: string) => page.locator(`input[data-row="${index}"][data-column="${column}"]`)
@@ -492,7 +492,7 @@ test('关闭面板后的迟到汇总不会修改台账或污染新销售面板',
   await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
 })
 
-test('手机计算器和80%导入面板保持屏幕内，表格独立横向滚动', async ({ page }, testInfo) => {
+test('手机卡片、计算器和80%导入面板保持屏幕内', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await setup(page)
   await page.getByRole('button', { name: '展开计算器' }).click()

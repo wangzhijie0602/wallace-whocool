@@ -39,6 +39,15 @@ export function parseQuantity(raw: string): bigint | null {
   return amount
 }
 
+export function invalidQuantity(value: string): boolean {
+  try {
+    parseQuantity(value)
+    return false
+  } catch {
+    return true
+  }
+}
+
 export function formatQuantity(value: bigint | null, digits = 8): Numeric {
   if (value === null) return null
   const sign = value < 0n ? '-' : ''
