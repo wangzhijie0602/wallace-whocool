@@ -13,6 +13,8 @@ const now = '2026-10-26T10:00:00Z'
 const accounts = [11, 22].map((id, index) => ({
   id,
   username: index ? 'store-b' : 'store-a',
+  provinceCode: '13',
+  cityCode: '130900',
   storeName: index ? '门店B' : '门店A',
   remark: '业务账号',
   createdAt: now,

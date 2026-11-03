@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-25T04:00:00Z'))
 })
 
-const accounts = [11, 22].map(id => ({ id, username: 'store-' + id, remark: '门店' + id, createdAt: '', updatedAt: '' }))
+const accounts = [11, 22].map(id => ({ id, username: 'store-' + id, remark: '门店' + id, provinceCode: '13', cityCode: '130900', createdAt: '', updatedAt: '' }))
 test('unit prices adapt precision for small values without floating point loss', () => {
   for (const [value, expected] of [['7.885','7.89'],['1.005','1.01'],['2.5','2.50'],['9.999','10.00'],['0.004','0.004000'],['0.01376083','0.01376'],['0.23654','0.2365'],['0.23655','0.2366'],['0.99999','1.00'],['0.099999','0.1000'],['0.00999999','0.01000'],['0.00000001','0.00000001'],['0','0.00'],['-1.005','-1.01'],['1234567890123456789.995','1234567890123456790.00']]) {
     expect(formatUnitPrice(value!)).toBe(expected)
@@ -366,6 +366,8 @@ test('account management stays in demand and preserves selection until active ac
   const add=page.getByRole('dialog',{name:'添加满意堡账号',exact:true})
   await add.getByLabel('满意堡账号',{exact:true}).fill('store-new')
   await add.getByLabel('密码',{exact:true}).fill('test-password')
+  await add.getByRole('combobox', { name: '地区', exact: true }).fill('沧州')
+  await page.getByRole('option', { name: '沧州市', exact: true }).click()
   await add.getByRole('button',{name:'保存账号',exact:true}).click()
   await expect(add).not.toBeVisible()
   await manager.screenshot({path:testInfo.outputPath('account-manager.png')})
