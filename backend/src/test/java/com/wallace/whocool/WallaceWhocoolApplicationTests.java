@@ -627,10 +627,14 @@ class WallaceWhocoolApplicationTests {
             assertThat(jdbc.queryForObject("SELECT raw_detail_json IS NULL FROM inventory_documents WHERE id=?",Boolean.class,document)).isTrue();
             var newAccount=businessAccounts.create(owner,"new-store",businessCipher.encrypt(owner,"new-store","before"),"");
             doAnswer(call -> {
-                businessAccounts.update(owner,newAccount.id(),"new-store",businessCipher.encrypt(owner,"new-store","changed"),"",null,null);
+                businessAccounts.update(owner, newAccount.id(), newAccount.username(),
+                    businessCipher.encrypt(owner, newAccount.username(), "changed"), newAccount.remark(),
+                    newAccount.provinceCode(), newAccount.cityCode());
                 return List.of(inventorySummary("store-a"));
             }).when(inventoryGateway).recent(argThat(item -> item != null && item.id()==newAccount.id()),anyString());
-            assertThat(browser.request("POST","/manyibao-accounts/"+newAccount.id()+"/inventory/sync",null,true).status()).isEqualTo(409);
+            var conflict = browser.request("POST", "/manyibao-accounts/" + newAccount.id() + "/inventory/sync", null, true);
+            assertThat(conflict.status()).isEqualTo(409);
+            assertThat(conflict.body().path("code").asString()).isEqualTo("MANYIBAO_ACCOUNT_CHANGED");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_documents WHERE account_id=?",Long.class,newAccount.id())).isZero();
             assertThat(browser.request("GET","/auth/me",null,false).status()).isEqualTo(200);
         }
