@@ -60,6 +60,6 @@ public class DemandCacheService {
     }
     private boolean sameGroup(DemandModels.Delivery a,DemandModels.Delivery b) {
         return a.storeId().equals(b.storeId()) && a.upBillNo().equals(b.upBillNo()) && a.deliverDate().equals(b.deliverDate())
-            && a.supplierId().equals(b.supplierId()) && (a.upBillNo().startsWith("YH") || a.id().equals(b.id()));
+            && a.supplierId().equals(b.supplierId()) && (a.usesMergedDetails() || a.id().equals(b.id()));
     }
 }

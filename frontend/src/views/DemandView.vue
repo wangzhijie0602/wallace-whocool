@@ -9,7 +9,7 @@ import type { DemandSummary } from '../types/demand'
 import { useManyibaoStore } from '../stores/manyibao'
 import { demandApi, type DemandDelivery } from '../api/demand'
 import { errorMessage } from '../api/errors'
-import { groupDemand, type DemandFormat } from '../utils/demand'
+import { demandFormatLabel, groupDemand } from '../utils/demand'
 
 const route = useRoute(), router = useRouter()
 const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
@@ -62,7 +62,6 @@ const selectedDeliveries = computed(() => selectedGroups.value.reduce((count, gr
 const visibleSelected = computed(() => visible.value.filter(group => selected.value.has(group.key)).length)
 const allSelected = computed(() => visible.value.length > 0 && visibleSelected.value === visible.value.length)
 const hasMore = computed(() => rows.value.length < total.value)
-const formatLabel = (value: DemandFormat) => value === 'merged' ? '合并要货' : '逐条配送'
 
 function toggle(key: string) {
   const next = new Set(selected.value)
@@ -222,7 +221,7 @@ onBeforeUnmount(() => {
               <tr v-for="group in visible" :key="group.key" :class="{ 'demand-selected': selected.has(group.key) }">
                 <td><input type="checkbox" :aria-label="'选择货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="loading || needsRefresh" @change="toggle(group.key)" /></td>
                 <td class="demand-order">{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td><td>{{ group.info.supplierName || '未标注' }}</td>
-                <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ formatLabel(group.format) }}</ElTag></td>
+                <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ demandFormatLabel(group) }}</ElTag></td>
                 <td><details><summary>{{ group.children.length }} 张</summary><ul><li v-for="child in group.children" :key="child.id">{{ child.billNo || child.id }}</li></ul></details></td>
                 <td><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + group.orderNo + ' ' + group.info.id" @click="summarize(group.children.map(child => child.id), group.orderNo + ' · 货物明细')">查看明细</ElButton></td>
               </tr>

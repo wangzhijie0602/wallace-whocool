@@ -46,7 +46,7 @@ public class ManyibaoResponseParser {
 
     public List<DemandModels.Detail> demand(String raw,DemandModels.Delivery requested) {
         var merges=reply(raw).path("data").path("mergeInfoList");
-        return demand(raw,requested,!requested.upBillNo().startsWith("YH") || !merges.isArray() || merges.isEmpty());
+        return demand(raw,requested,!requested.usesMergedDetails() || !merges.isArray() || merges.isEmpty());
     }
     public List<DemandModels.Detail> demand(String raw,DemandModels.Delivery requested,boolean single) {
         JsonNode data=reply(raw).path("data");

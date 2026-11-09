@@ -27,13 +27,17 @@ function delivery(index: number, account = 11): DemandDelivery {
     supplierId: index < 2 || index === 30 ? '1' : '2', supplierName: index < 2 || index === 30 ? '供应商甲' : '供应商乙',
     billType: index < 2 || index === 30 ? 'YQS' : 'DQS' }
 }
-type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean }
+type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string }
 async function setup(page: Page, options: Options = {}) {
   let release = () => {}, failed = false, summaryFailed = false, reportFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
   const calls: { account: number; page: number }[] = []
   const reports: { account: number; ids: string[] }[] = []
   const summaries: { account: number; ids: string[] }[] = []
+  const testDelivery = (index: number, account: number): DemandDelivery => {
+    const row = delivery(index, account)
+    return options.sourceOrder && row.upBillNo ? { ...row, upBillNo: options.sourceOrder } : row
+  }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
     if (path === '/auth/me') return route.fulfill({ json: user })
@@ -61,7 +65,7 @@ async function setup(page: Page, options: Options = {}) {
         summaryFailed = true
         return route.fulfill({ status: 502, json: { message: '明细获取失败，请重试' } })
       }
-      const details = ids.map(id => delivery(Number(id) - 9000, account)), cached = summaries.length > 1
+      const details = ids.map(id => testDelivery(Number(id) - 9000, account)), cached = summaries.length > 1
       return route.fulfill({ json: {
         orderCount: groupDemand(details).length, deliveryCount: ids.length, lineCount: ids.length,
         cachedCount: cached ? ids.length : 0, fetchedCount: cached ? 0 : ids.length,
@@ -83,9 +87,9 @@ async function setup(page: Page, options: Options = {}) {
         failed = true
         return route.fulfill({ status: options.status || 502, json: { message: options.status === 429 ? '满意堡要求暂停请求，请至少60秒后重试' : '满意堡暂不可用，请重试' } })
       }
-      const all = options.empty ? [] : Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => delivery(index, account))
+      const all = options.empty ? [] : Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => testDelivery(index, account))
       const items = all.slice((current - 1) * 30, current * 30)
-      if (options.duplicate && current === 2) items[0] = delivery(0, account)
+      if (options.duplicate && current === 2) items[0] = testDelivery(0, account)
       return route.fulfill({ json: { items, total: all.length, page: current, size: 30 } })
     }
     return route.fulfill({ status: 404, json: { message: path } })
@@ -114,6 +118,21 @@ test('grouping preserves dates suppliers types stores and independent single bil
   expect(groups[0]!.info.deliverDate).toBe('2026-10-29')
   expect(groups.map(group => group.info.deliverDate)).toEqual(groups.map(group => group.info.deliverDate).sort().reverse())
   expect(groups.filter(group => group.format === 'single')).toHaveLength(2)
+})
+
+test('YS driver orders group across pages and open details for all loaded delivery IDs', async ({ page }) => {
+  const orderNo = 'YS202611050000000000_101'
+  const { summaries } = await setup(page, { sourceOrder: orderNo })
+  await page.goto('/demand')
+  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: orderNo })
+  await expect(row).toHaveCount(1)
+  await expect(row.getByText('司机送货单', { exact: true })).toBeVisible()
+  await row.getByText('3 张', { exact: true }).click()
+  await expect(row.getByText('PS30', { exact: true })).toBeVisible()
+  await row.getByRole('button', { name: `查看明细 ${orderNo} 9000` }).click()
+  await expect(page.getByRole('dialog', { name: `${orderNo} · 货物明细` })).toBeVisible()
+  expect(summaries).toEqual([{ account: 11, ids: ['9000', '9001', '9030'] }])
 })
 
 for (const [date, pages] of [

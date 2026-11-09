@@ -63,6 +63,8 @@ HTTP请求内容对齐不表示复制整套微信运行环境：Java与微信的
 
 合并明细 `POST /pss/applets/business/deliver/getMergeOne` 直接依据原始抓包 `20261019-125928-75c21840/要货/481fa997-998f-4c7e-81fc-b784e742b49a/flow.json`，正文仅含字符串id。脱敏契约为 `native-demand-merged-contract.json`，只保留预先列明的安全请求头及测试替代值，不复制未知头、Cookie或凭据。
 
+`20261109-221522-90950396` 抓包确认 `YS` 同样使用 `getMergeOne`。配送列表中的 `upBillNo` 对应司机送货单的完整 `billNo`，请求体的 `id` 为关联的 `XC` 配送子单 ID。响应的 `mergeInfoList` 列出子单，货物行的 `billId` 关联各子单。
+
 单张配送及历史空合并回退使用 `POST /pss/applets/business/deliver/get_one`，正文同为字符串id。在当前out样本中没有找到该接口的原始请求，因此不将它描述为已与原始抓包逐字节核对；其固定请求头和签名使用同一客户端，读取与回退行为由本地协议测试和真实普通配送单查询验证。
 
 `DemandDetailClientTests` 覆盖合并原生契约、去重、普通配送、空合并回退和越权/错误子单拒绝。数据库命中时不发起上述请求。各请求仍遵守统一随机静默间隔，具体缓存及汇总语义见要货文档。

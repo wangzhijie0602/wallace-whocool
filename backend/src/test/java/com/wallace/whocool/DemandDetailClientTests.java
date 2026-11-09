@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.service.ManyibaoClient;
+import com.wallace.whocool.service.ManyibaoResponseParser;
 import com.wallace.whocool.vo.DemandModels;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -11,17 +12,27 @@ import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.*;
 
 class DemandDetailClientTests {
     final JsonMapper json=JsonMapper.builder().build();
     ManyibaoAccount account(){return new ManyibaoAccount(1,1,"fixture","encrypted","",OffsetDateTime.now(),OffsetDateTime.now());}
-    DemandModels.Delivery requested(boolean single){return new DemandModels.Delivery("1001","101","门店","PS1001",single?"":"YH001",LocalDate.of(2026,10,27),"9","供应商","YQS");}
-    @Test void mergedDetailsUseStringIdAndOriginalHeadersAndDeduplicateExactRows()throws Exception{
+    DemandModels.Delivery requested(boolean single){return requested(single?"":"YH001");}
+    DemandModels.Delivery requested(String orderNo){return new DemandModels.Delivery("1001","101","门店","PS1001",orderNo,LocalDate.of(2026,10,27),"9","供应商","YQS");}
+    @ParameterizedTest
+    @ValueSource(strings = {"YH001", "YS202611050000000000_101"})
+    void mergedDetailsUseStringIdAndOriginalHeadersAndDeduplicateExactRows(String orderNo)throws Exception{
         try(var server=new Upstream()){
-            var result=server.client().demandDetails(account(),"password",requested(false));
-            assertThat(result).hasSize(2);assertThat(result.getFirst().lines()).hasSize(1);
+            server.orderNo=orderNo;
+            var result=server.client().demandDetails(account(),"password",requested(orderNo));
+            assertThat(result).extracting(detail->detail.info().id()).containsExactly("1001","1002");
+            assertThat(result.getFirst().lines()).hasSize(1);
+            var sibling=result.get(1);
+            assertThat(new ManyibaoResponseParser(json).demand(sibling.rawResponseJson(),sibling.info()))
+                    .contains(sibling);
             assertThat(result.getFirst().lines().getFirst().quantity()).isEqualByComparingTo("2");
             assertThat(result.getFirst().lines().getFirst().materialId()).isEqualTo("27471");
             assertThat(result.getFirst().lines().getFirst().supplierName()).isEqualTo("明细供应商");
@@ -36,11 +47,17 @@ class DemandDetailClientTests {
             }
         }
     }
-    @Test void missingHistoricalMergeFallsBackToSingleAndUsesMaterialQty()throws Exception{
+    @ParameterizedTest
+    @ValueSource(strings = {"YH001", "YS202611050000000000_101"})
+    void missingHistoricalMergeFallsBackToSingleAndUsesMaterialQty(String orderNo)throws Exception{
         try(var server=new Upstream()){
             server.fallback=true;
-            var detail=server.client().demandDetails(account(),"password",requested(false)).getFirst();
+            server.orderNo=orderNo;
+            var requested=requested(orderNo);
+            var detail=server.client().demandDetails(account(),"password",requested).getFirst();
             assertThat(detail.lines().getFirst().quantity()).isEqualByComparingTo("4.5");
+            assertThat(new ManyibaoResponseParser(json).demand(detail.rawResponseJson(),requested))
+                    .containsExactly(detail);
             assertThat(server.paths).containsSubsequence(ManyibaoClient.DEMAND_MERGED,ManyibaoClient.DEMAND_SINGLE);
             assertThat(server.detailBodies).containsExactly("{\"id\":\"1001\"}","{\"id\":\"1001\"}");
         }
@@ -90,7 +107,7 @@ class DemandDetailClientTests {
     class Upstream implements AutoCloseable{
         final HttpServer server;final List<String> paths=new ArrayList<>(),detailBodies=new ArrayList<>();
         final List<Map<String,String>> detailHeaders=new ArrayList<>();
-        String failure="",rawBusinessResponse="";boolean single,fallback;BigDecimal numericQuantity;
+        String failure="",rawBusinessResponse="",orderNo="YH001";boolean single,fallback;BigDecimal numericQuantity;
         Upstream()throws Exception{
             server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
             server.createContext("/",exchange->{
@@ -110,7 +127,7 @@ class DemandDetailClientTests {
                     detailHeaders.add(headers);
                     var info=new HashMap<String,Object>();
                     info.put("id","1001");info.put("storeId",failure.equals("store")?"999":"101");info.put("storeName","门店");
-                    info.put("billNo","PS1001");info.put("upBillNo",single?"":"YH001");info.put("deliverDate",failure.equals("date")?"2026-10-28":"2026-10-27");
+                    info.put("billNo","PS1001");info.put("upBillNo",single?"":orderNo);info.put("deliverDate",failure.equals("date")?"2026-10-28":"2026-10-27");
                     info.put("supplierId",failure.equals("supplier")?"999":"9");info.put("supplierName","供应商");info.put("billType","YQS");
                     if(path.equals(ManyibaoClient.DEMAND_SINGLE))data=Map.of("info",info,"list",List.of(Map.of("id","L1","billId","1001","billNo","PS1001","materialNum","D1","materialName","鸡肉","unitName","箱","materialQty",numericQuantity==null?"4.5":numericQuantity,"requireQty",numericQuantity==null?"4.5":numericQuantity,"price",numericQuantity==null?"1":numericQuantity,"totalAmount",numericQuantity==null?"1":numericQuantity)));
                     else if(fallback)data=Map.of("info",info,"list",Collections.singletonList(null),"mergeInfoList",List.of());

@@ -9,7 +9,7 @@ import { demandApi } from '../api/demand'
 import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
 import { scrapApi } from '../api/scrap'
 import { errorMessage } from '../api/errors'
-import { groupDemand } from '../utils/demand'
+import { demandFormatLabel, groupDemand } from '../utils/demand'
 import { scrapStatus } from '../utils/scrap'
 import { prepareInventoryImport, type ImportSource, type InventoryImportKind, type InventoryImportPayload } from '../utils/inventory-import'
 
@@ -309,7 +309,7 @@ onBeforeUnmount(stop)
           <tbody><tr v-for="group in visible" :key="group.key" :class="{ selected: selected.has(group.key) }">
             <td><input type="checkbox" :aria-label="'选择导入货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="needsRefresh" @change="toggle(group.key)" /></td>
             <td>{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td><td>{{ group.info.supplierName || '未标注' }}</td>
-            <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ group.format === 'merged' ? '合并要货' : '逐条配送' }}</ElTag></td>
+            <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ demandFormatLabel(group) }}</ElTag></td>
             <td><details><summary>{{ group.children.length }} 张</summary><ul><li v-for="child in group.children" :key="child.id">{{ child.billNo || child.id }}</li></ul></details></td>
           </tr></tbody>
         </table>

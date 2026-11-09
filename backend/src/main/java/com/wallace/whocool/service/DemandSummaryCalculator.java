@@ -54,7 +54,7 @@ public class DemandSummaryCalculator {
         for(var source:sources) {
             var info=source.info();
             orders.add(List.of(info.storeId(),info.upBillNo().isEmpty()?info.billNo():info.upBillNo(),info.deliverDate().toString(),
-                info.supplierId().isEmpty()?info.supplierName():info.supplierId(),info.billType(),info.upBillNo().startsWith("YH")?"":info.id()));
+                info.supplierId().isEmpty()?info.supplierName():info.supplierId(),info.billType(),info.usesMergedDetails()?"":info.id()));
             if(source.previouslyCached())cached++;
             for(var line:source.lines()) {
                 lineCount++;

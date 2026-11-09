@@ -10,7 +10,11 @@ import tools.jackson.databind.annotation.JsonSerialize;
 public final class DemandModels {
     private DemandModels() { }
     public record Delivery(String id, String storeId, String storeName, String billNo, String upBillNo,
-            LocalDate deliverDate, String supplierId, String supplierName, String billType) { }
+            LocalDate deliverDate, String supplierId, String supplierName, String billType) {
+        public boolean usesMergedDetails() {
+            return upBillNo.startsWith("YH") || upBillNo.startsWith("YS");
+        }
+    }
     public record Line(String id, String code, String name, String specification, String unit,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal requireQty,

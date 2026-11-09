@@ -1020,11 +1020,11 @@ class WallaceWhocoolApplicationTests {
         }
     }
     @Test
-    void demandSummaryPersistsMergedDetailsReusesDatabaseCacheAndHonorsSelection() throws Exception {
+    void demandSummaryPersistsYsMergedDetailsReusesDatabaseCacheAndHonorsSelection() throws Exception {
         createAccount("cache-owner@example.com",userRoleId);
         long foreignOwner=createAccount("cache-other@example.com",userRoleId);
-        var a=demandDelivery("9001","YH-CACHE","101"); var b=demandDelivery("9002","YH-CACHE","101");
-        var unselected=demandDelivery("9004","YH-CACHE","101"); var single=demandDelivery("9003","","101");
+        var a=demandDelivery("9001","YS202611050000000000_101","101"); var b=demandDelivery("9002","YS202611050000000000_101","101");
+        var unselected=demandDelivery("9004","YS202611050000000000_101","101"); var single=demandDelivery("9003","","101");
         when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(a,b,single),3,1,30));
         var fetches=new java.util.concurrent.atomic.AtomicInteger();
         when(demandGateway.demandDetails(any(),anyString(),any())).thenAnswer(call -> {

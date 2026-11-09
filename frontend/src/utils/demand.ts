@@ -8,11 +8,16 @@ export interface DemandGroup {
   info: DemandDelivery
   children: DemandDelivery[]
 }
-// 与 hls月盘相同：只有 YH 来源单按门店、来源单号、日期、供应商、业务类型合并。
+export function demandFormatLabel(group: DemandGroup): string {
+  if (group.format === 'single') return '逐条配送'
+  return group.orderNo.startsWith('YS') ? '司机送货单' : '合并要货'
+}
+
+// 按完整来源单号分组，保留 YS 单号的后缀。
 export function groupDemand(rows: DemandDelivery[]): DemandGroup[] {
   const groups = new Map<string, DemandGroup>()
   for (const row of rows) {
-    const merged = row.upBillNo.startsWith('YH')
+    const merged = row.upBillNo.startsWith('YH') || row.upBillNo.startsWith('YS')
     const orderNo = row.upBillNo || row.billNo
     const key = JSON.stringify([row.storeId, orderNo, row.deliverDate,
       row.supplierId || row.supplierName, row.billType, merged ? '' : row.id])

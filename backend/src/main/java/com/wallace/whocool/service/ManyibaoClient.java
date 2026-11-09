@@ -206,7 +206,7 @@ public class ManyibaoClient {
         if (!requested.id().matches("[0-9]{1,32}")) throw malformedDemand();
         Session session = session(account,password);
         if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
-        boolean single = !requested.upBillNo().startsWith("YH");
+        boolean single = !requested.usesMergedDetails();
         JsonNode data = authenticated(account,session,password,single ? DEMAND_SINGLE : DEMAND_MERGED,ordered("id",requested.id())).path("data");
         JsonNode initialRows = data.path("list");
         if (!single && data.path("mergeInfoList").isEmpty() && initialRows.isArray()
