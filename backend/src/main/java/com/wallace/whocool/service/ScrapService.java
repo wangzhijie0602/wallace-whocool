@@ -76,7 +76,7 @@ public class ScrapService {
         for(var bill:bills) sources.add(enrich(account,detail(account,bill)));
         transactions.executeWithoutResult(status->{
             DemandService.unchanged(account,accounts.lock(owner,accountId));
-            prices.observeScrap(owner,accountId,sources);
+            prices.observeScrap(sources);
         });
         return summarizeSources(prices.fillScrap(sources));
     }

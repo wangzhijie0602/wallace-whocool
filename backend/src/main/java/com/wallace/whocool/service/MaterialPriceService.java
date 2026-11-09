@@ -14,14 +14,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MaterialPriceService {
     public record Price(String code,String unit,BigDecimal value) { }
-    private record Observation(String code,String unit,BigDecimal value,LocalDate day,OffsetDateTime observedAt,String source) { }
+    private record Observation(String code,String unit,BigDecimal value,LocalDate day,OffsetDateTime observedAt) { }
     private final JdbcTemplate jdbc;
     private final DemandSummaryCalculator calculator;
     public MaterialPriceService(JdbcTemplate jdbc,DemandSummaryCalculator calculator) { this.jdbc=jdbc;this.calculator=calculator; }
 
     public Map<String,Price> prices() {
         Map<String,Price> prices=new HashMap<>();
-        jdbc.query("SELECT code,standard_unit,unit_price FROM catalog_materials WHERE unit_price IS NOT NULL AND unit_price_unit=standard_unit",
+        jdbc.query("SELECT code,standard_unit,unit_price FROM catalog_materials WHERE unit_price IS NOT NULL",
             (org.springframework.jdbc.core.RowCallbackHandler)row->prices.put(row.getString(1),new Price(row.getString(1),row.getString(2),row.getBigDecimal(3))));
         return prices;
     }
@@ -39,20 +39,20 @@ public class MaterialPriceService {
         return units;
     }
     @Transactional
-    public void observeDemand(long owner,long account,List<DemandModels.Source> sources,List<DemandModels.Conversion> conversions) {
+    public void observeDemand(List<DemandModels.Source> sources,List<DemandModels.Conversion> conversions) {
         List<Observation> observations=new ArrayList<>();
         // 按单据计算标准单位价格，不能把不同日期所选单据的均价误认为最新单据价格。
         for(var source:sources) {
             for(var goods:calculator.summarize(List.of(source),conversions).goods()) {
                 if(goods.mapping().quantity()==null || goods.mapping().quantity().signum()<=0 || goods.unitPrice()==null) continue;
                 observations.add(new Observation(goods.mapping().materialCode(),goods.mapping().standardUnit(),goods.unitPrice(),
-                    source.info().deliverDate(),source.fetchedAt(),"demand:"+owner+":"+account+":"+source.info().id()+":"+goods.code()+":"+goods.unit()));
+                    source.info().deliverDate(),source.fetchedAt()));
             }
         }
         save(observations);
     }
     @Transactional
-    public void observeScrap(long owner,long account,List<ScrapModels.Source> sources) {
+    public void observeScrap(List<ScrapModels.Source> sources) {
         var units=units();
         List<Observation> observations=new ArrayList<>();
         for(var source:sources) {
@@ -66,7 +66,7 @@ public class MaterialPriceService {
                     price=line.amount().divide(line.quantity(),16,RoundingMode.HALF_UP);
                 if(price==null) continue;
                 observations.add(new Observation(line.code(),unit,price.divide(factor,8,RoundingMode.HALF_UP),source.info().billDate(),
-                    source.fetchedAt(),"scrap:"+owner+":"+account+":"+source.info().id()+":"+line.id()));
+                    source.fetchedAt()));
             }
         }
         save(observations);
@@ -74,15 +74,15 @@ public class MaterialPriceService {
     private void save(List<Observation> observations) {
         // 固定物料顺序写入，减少不同账号并发更新共享资料时的锁竞争。
         observations.sort(Comparator.comparing(Observation::code).thenComparing(Observation::day)
-            .thenComparing(item->Objects.requireNonNullElse(item.observedAt(),OffsetDateTime.MIN)).thenComparing(Observation::source));
+            .thenComparing(item->Objects.requireNonNullElse(item.observedAt(),OffsetDateTime.MIN)));
         for(var item:observations) {
             BigDecimal value=item.value().setScale(8,RoundingMode.HALF_UP);
             if(value.signum()<=0 || value.compareTo(new BigDecimal("1000000000000"))>0 || item.code().isBlank() || item.unit().isBlank() || item.observedAt()==null) continue;
             jdbc.update("""
-                UPDATE catalog_materials SET unit_price=?,unit_price_unit=?,unit_price_date=?,unit_price_observed_at=?,unit_price_source=?
+                UPDATE catalog_materials SET unit_price=?,unit_price_date=?,unit_price_observed_at=?
                 WHERE code=? AND standard_unit=? AND (unit_price IS NULL OR unit_price_date IS NULL
-                    OR (unit_price_date,unit_price_observed_at,unit_price_source) < (CAST(? AS date),CAST(? AS timestamptz),CAST(? AS text)))
-                """,value,item.unit(),item.day(),item.observedAt(),item.source(),item.code(),item.unit(),item.day(),item.observedAt(),item.source());
+                    OR (unit_price_date,unit_price_observed_at) < (CAST(? AS date),CAST(? AS timestamptz)))
+                """,value,item.day(),item.observedAt(),item.code(),item.unit(),item.day(),item.observedAt());
         }
     }
     public List<ScrapModels.Source> fillScrap(List<ScrapModels.Source> sources) {

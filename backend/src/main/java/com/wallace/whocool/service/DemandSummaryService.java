@@ -45,7 +45,7 @@ public class DemandSummaryService {
             DemandService.unchanged(before,accounts.lock(owner,account));
             suppliers.stage(before,sources);
             pending.stage(result);
-            prices.observeDemand(owner,account,sources,conversions);
+            prices.observeDemand(sources,conversions);
         });
         return result;
     }

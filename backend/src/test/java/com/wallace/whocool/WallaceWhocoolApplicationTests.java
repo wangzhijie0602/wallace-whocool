@@ -1534,17 +1534,23 @@ class WallaceWhocoolApplicationTests {
             for(int index=0;index<2;index++) {
                 var bill=new com.wallace.whocool.vo.ScrapModels.Bill("1","101","门店","BF1",LocalDate.of(2026,10,29-index),"approved","",null);
                 var line=new com.wallace.whocool.vo.ScrapModels.Line("1","110",code,"物料","千克",BigDecimal.ONE,new BigDecimal(index==0?"15":"99"),null);
-                materialPrices.observeScrap(1,1,List.of(new com.wallace.whocool.vo.ScrapModels.Source(bill,List.of(line),observed.plusHours(index),false)));
+                materialPrices.observeScrap(List.of(new com.wallace.whocool.vo.ScrapModels.Source(bill,List.of(line),observed.plusHours(index),false)));
             }
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.015");
             var newer=new com.wallace.whocool.vo.ScrapModels.Bill("2","101","门店","BF2",LocalDate.of(2026,10,30),"approved","",null);
             var missing=new com.wallace.whocool.vo.ScrapModels.Line("1","110",code,"物料","千克",BigDecimal.ONE,null,null);
             var missingSource=new com.wallace.whocool.vo.ScrapModels.Source(newer,List.of(missing),observed.plusDays(1),false);
-            materialPrices.observeScrap(1,1,List.of(missingSource));
+            materialPrices.observeScrap(List.of(missingSource));
             assertThat(materialPrices.fillScrap(List.of(missingSource)).getFirst().lines().getFirst().price()).isNull();
             var wrongUnit=new com.wallace.whocool.vo.ScrapModels.Line("1","110",code,"物料","箱",BigDecimal.ONE,new BigDecimal("999"),null);
-            materialPrices.observeScrap(1,1,List.of(new com.wallace.whocool.vo.ScrapModels.Source(newer,List.of(wrongUnit),observed.plusDays(1),false)));
+            materialPrices.observeScrap(List.of(new com.wallace.whocool.vo.ScrapModels.Source(newer,List.of(wrongUnit),observed.plusDays(1),false)));
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.015");
+            var sameDate = new com.wallace.whocool.vo.ScrapModels.Bill("3","101","门店","BF3",LocalDate.of(2026,10,29),"approved","",null);
+            var revisedPrice = new com.wallace.whocool.vo.ScrapModels.Line("1","110",code,"物料","千克",BigDecimal.ONE,new BigDecimal("25"),null);
+            materialPrices.observeScrap(List.of(new com.wallace.whocool.vo.ScrapModels.Source(sameDate,List.of(revisedPrice),observed,false)));
+            assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.015");
+            materialPrices.observeScrap(List.of(new com.wallace.whocool.vo.ScrapModels.Source(sameDate,List.of(revisedPrice),observed.plusSeconds(1),false)));
+            assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.025");
             jdbc.update("UPDATE catalog_materials SET standard_unit='片' WHERE code=?",code);
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isNull();
             assertThat(materialPrices.prices()).doesNotContainKey(code);
