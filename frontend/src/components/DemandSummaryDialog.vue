@@ -2,11 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
 import type { DemandSummary } from '../types/demand'
+import DemandLedgerDialog from './DemandLedgerDialog.vue'
 import { exportDemandExcel, exportDemandPdf } from '../utils/demand-export'
 import { formatAmount, formatUnitPrice } from '../utils/demand-price'
 const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
+const ledgerOpen = ref(false)
 const exporting = ref<'excel' | 'pdf' | null>(null), exportError = ref('')
 async function exportSummary(format: 'excel' | 'pdf') {
   if (!props.summary || exporting.value) return
@@ -23,7 +25,7 @@ const lines = computed(() => props.summary?.sources.flatMap(source => source.lin
   .filter(({ source, line }) => matching([source.info.upBillNo, source.info.billNo, line.code, line.name])) || [])
 const correctionLabel = (value: string) => value.split('；').map(part => part.replace(/^按包装规格还原[：:]\s*/, '')).join('；')
 const number = (value: string | null) => value === null ? '待核对' : value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
-watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value = '' } })
+watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value = '' } else ledgerOpen.value = false })
 </script>
 
 <template>
@@ -35,6 +37,7 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
         <div class="summary-actions">
         <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportSummary('excel')">导出 Excel</ElButton>
         <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportSummary('pdf')">导出 PDF</ElButton>
+        <ElButton v-if="accountId" :disabled="exporting !== null" @click="ledgerOpen = true">导出台账</ElButton>
         </div>
         <ElAlert v-if="exportError" :title="exportError" type="error" :closable="false" show-icon />
       </div>
@@ -59,6 +62,8 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
     </template>
     <template #footer><ElButton v-if="error" type="primary" :loading="loading" @click="emit('retry')">重新汇总</ElButton><ElButton @click="emit('close')">关闭</ElButton></template>
   </ElDialog>
+  <DemandLedgerDialog v-if="ledgerOpen && open && summary && accountId" :account-id="accountId"
+    :delivery-ids="summary.sources.map(source => source.info.id)" @close="ledgerOpen = false" />
 </template>
 
 <style scoped>

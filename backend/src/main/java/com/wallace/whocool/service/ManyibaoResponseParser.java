@@ -97,18 +97,34 @@ public class ManyibaoResponseParser {
                 if (lineId.isEmpty()) lineId=text(row,"cgeneralbid",128,true);
                 JsonNode quantity=row.get("materialDeliveryQty");
                 if (single && (quantity==null || quantity.isNull())) quantity=row.get("materialQty");
+                String materialId=text(row,"materialId",128,false);
                 var line=new DemandModels.Line(lineId,text(row,"materialNum",128,true),text(row,"materialName",256,true),
                     text(row,"materialModel",512,false),text(row,"unitName",128,false),number(quantity),number(row.get("requireQty")),number(row.get("price")),number(row.get("totalAmount")),
-                    text(row,"materialId",128,false),text(row,"supplierName",256,false));
+                    materialId,text(row,"supplierName",256,false),ledgerFields(row,childId,lineId,materialId));
                 var perChild=lines.computeIfAbsent(childId,ignored->new LinkedHashMap<>());
-                var old=perChild.putIfAbsent(lineId,line);
-                if (old!=null && !old.equals(line)) throw malformedDemand();
+                var old=perChild.put(lineId,line);
+                if (old!=null && !old.withLedger(line.ledger()).equals(line)) throw malformedDemand();
             }
             if (!lines.containsKey(requested.id())) throw malformedDemand();
             List<DemandModels.Detail> result=new ArrayList<>();
             for (var entry:lines.entrySet()) result.add(new DemandModels.Detail(children.get(entry.getKey()),List.copyOf(entry.getValue().values()),raw));
             return List.copyOf(result);
         } catch (RuntimeException error) { throw malformedDemand(); }
+    }
+
+    private DemandModels.LedgerFields ledgerFields(JsonNode row, String childId, String lineId, String materialId) {
+        String tenancy=row.path("tenancyId").asString("");
+        String recordId=row.path("id").asString("").strip();
+        String rowNo=row.path("thirdRowNo").asString("").strip();
+        List<String> key;
+        if (!recordId.isEmpty()) key=List.of("id",tenancy,recordId);
+        else if (!rowNo.isEmpty() && !materialId.isEmpty()) key=List.of("business",tenancy,childId,rowNo,materialId);
+        else key=List.of("detail",tenancy,childId,lineId);
+        BigDecimal quantity;
+        try { quantity=number(row.get("deliveNum")); }
+        catch (ApiException ignored) { quantity=null; }
+        return new DemandModels.LedgerFields(key,row.path("createTime").asString("").strip(),
+            quantity,row.path("thirdBatchNo").asString("").strip());
     }
 
     public ScrapModels.Catalog scrapCatalog(String raw) {

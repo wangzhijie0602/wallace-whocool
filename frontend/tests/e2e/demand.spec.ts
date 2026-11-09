@@ -2,8 +2,9 @@ import { storeSelector, selectStore, storeMenu } from './helpers/store-selection
 import { expect, test, type Page } from '@playwright/test'
 import { groupDemand } from '../../src/utils/demand'
 import { formatAmount, formatUnitPrice } from '../../src/utils/demand-price'
-import type { DemandDelivery } from '../../src/types/demand'
+import type { DemandDelivery, DemandLedger } from '../../src/types/demand'
 import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
 import { readFile } from 'node:fs/promises'
 
 test.beforeEach(async ({ page }) => {
@@ -27,13 +28,14 @@ function delivery(index: number, account = 11): DemandDelivery {
     supplierId: index < 2 || index === 30 ? '1' : '2', supplierName: index < 2 || index === 30 ? '供应商甲' : '供应商乙',
     billType: index < 2 || index === 30 ? 'YQS' : 'DQS' }
 }
-type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string }
+type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger }
 async function setup(page: Page, options: Options = {}) {
   let release = () => {}, failed = false, summaryFailed = false, reportFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
   const calls: { account: number; page: number }[] = []
   const reports: { account: number; ids: string[] }[] = []
   const summaries: { account: number; ids: string[] }[] = []
+  const ledgers: { account: number; ids: string[] }[] = []
   const testDelivery = (index: number, account: number): DemandDelivery => {
     const row = delivery(index, account)
     return options.sourceOrder && row.upBillNo ? { ...row, upBillNo: options.sourceOrder } : row
@@ -54,6 +56,13 @@ async function setup(page: Page, options: Options = {}) {
         return route.fulfill({ status: 502, json: { message: '上报未完成，请重试' } })
       }
       return route.fulfill({ json: { reportedCount: options.unmatched ? 3 : 0, existingCount: 0 } })
+    }
+    const ledgerMatch = path.match(/^\/manyibao-accounts\/(\d+)\/demand\/ledger$/)
+    if (ledgerMatch && options.ledger) {
+      expect(route.request().method()).toBe('POST')
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      ledgers.push({ account: Number(ledgerMatch[1]), ids: route.request().postDataJSON().deliveryIds })
+      return route.fulfill({ json: options.ledger })
     }
     const summaryMatch = path.match(/^\/manyibao-accounts\/(\d+)\/demand\/summary$/)
     if (summaryMatch) {
@@ -94,7 +103,7 @@ async function setup(page: Page, options: Options = {}) {
     }
     return route.fulfill({ status: 404, json: { message: path } })
   })
-  return { calls, release, summaries, reports }
+  return { calls, release, summaries, reports, ledgers }
 }
 async function setMonth(page: Page, value: string) {
   const [year, month]=value.split('-')
@@ -511,7 +520,7 @@ test('exports complete goods and details despite search and aligns actions to th
   await expect(dialog.getByRole('tab', { name: '货物汇总', exact: true })).toBeVisible()
   await dialog.getByRole('searchbox', { name: '搜索汇总货物' }).fill('U1')
   const actions = await dialog.locator('.summary-actions').boundingBox()
-  const report = await dialog.getByRole('button', { name: '导出 PDF', exact: true }).boundingBox()
+  const report = await dialog.getByRole('button', { name: '导出台账', exact: true }).boundingBox()
   expect(Math.abs(actions!.x + actions!.width - report!.x - report!.width)).toBeLessThan(2)
   const excelDownload = page.waitForEvent('download')
   await dialog.getByRole('button', { name: '导出 Excel', exact: true }).click()
@@ -548,4 +557,87 @@ test('exports complete goods and details despite search and aligns actions to th
   expect(calls).toHaveLength(2)
   expect(summaries).toHaveLength(1)
   await dialog.screenshot({ path: testInfo.outputPath('demand-export.png') })
+})
+
+test('downloads ledgers from one menu as individual workbooks or a ZIP', async ({ page }, testInfo) => {
+  const base = { purchaseDate: '2026-07-03', productName: '腿肉', specification: '25片/包', quantity: '6.5',
+    supplier: '测试供应商', phone: '0539-0000000', batchNumber: '0006001', storageCondition: '冷冻' }
+  const ledger: DemandLedger = {
+    frozen: Array.from({ length: 16 }, () => base),
+    dry: [{ ...base, productName: '干货物料', quantity: null, batchNumber: '', storageCondition: '常温' }],
+    unclassified: [{ materialId: '22', productName: '待分类物料', count: 2 }],
+  }
+  const { ledgers } = await setup(page, { ledger })
+  await page.goto('/demand?accountId=11')
+  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+  const summary = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
+  await summary.getByRole('searchbox').fill('不存在的物料')
+  await summary.getByRole('button', { name: '导出台账', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '导出台账', exact: true })
+  await expect(dialog.getByText('冻货 16 条，干货 1 条。', { exact: false })).toBeVisible()
+  await expect(dialog.getByText('有 2 条明细缺少可用的保存条件，未计入台账。')).toBeVisible()
+  await dialog.getByText('查看未分类物料', { exact: true }).click()
+  await expect(dialog.getByText('待分类物料（物料 ID 22） · 2 条')).toBeVisible()
+  const inspector = dialog.getByRole('textbox', { name: '验收人', exact: true })
+  await expect(inspector).toHaveValue('')
+  await expect(dialog.getByRole('spinbutton')).toHaveCount(0)
+
+  const download = dialog.getByRole('button', { name: '下载', exact: true })
+  await download.click()
+  await expect(dialog.getByRole('menuitem', { name: '冻货.xlsx', exact: true })).toBeEnabled()
+  const dryDownload = page.waitForEvent('download')
+  await dialog.getByRole('menuitem', { name: '干货.xlsx', exact: true }).click()
+  expect((await dryDownload).suggestedFilename()).toBe('干货.xlsx')
+
+  await download.click()
+  const zipDownload = page.waitForEvent('download')
+  await dialog.getByRole('menuitem', { name: '打包下载 ZIP', exact: true }).click()
+  const zipFile = await zipDownload
+  expect(zipFile.suggestedFilename()).toBe('进货台账.zip')
+  const zipPath = testInfo.outputPath('ledger.zip')
+  await zipFile.saveAs(zipPath)
+  const zip = await JSZip.loadAsync(await readFile(zipPath), { checkCRC32: true })
+  expect(Object.keys(zip.files).sort()).toEqual(['冻货.xlsx', '干货.xlsx'])
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(await zip.file('冻货.xlsx')!.async('arraybuffer'))
+  expect(workbook.worksheets.map(sheet => [sheet.name, sheet.rowCount]))
+    .toEqual([['26.7.3', 14], ['26.7.3_2', 4]])
+  const first = workbook.worksheets[0]!
+  expect(first.getRow(1).values).toEqual([, '进货日期', '产品名称', '规格', '数量', '供应商', '联系电话',
+    '生产日期或批号', '保质期限', '保存条件', '验收情况', '验收人'])
+  expect(first.getRow(2).values).toEqual([, '26.7.3', '腿肉', '25片/包', 6.5, '测试供应商', '0539-0000000',
+    '0006001', '1年', '冷冻', '正常'])
+  expect(first.getCell('K2').value).toBeNull()
+  expect(first.getRow(1).height).toBe(38.25)
+  expect(first.getRow(2).height).toBe(32)
+  expect(first.getColumn('G').width).toBe(25.08)
+  expect(first.getCell('G2').numFmt).toBe('@')
+  expect(first.getCell('B2').font.color?.argb).toBe('FFFF0000')
+
+  const dryBook = new ExcelJS.Workbook()
+  await dryBook.xlsx.load(await zip.file('干货.xlsx')!.async('arraybuffer'))
+  expect(dryBook.worksheets[0]!.getCell('D2').value).toBeNull()
+  expect(dryBook.worksheets[0]!.getCell('G2').value).toBeNull()
+  expect(dryBook.worksheets[0]!.getCell('I2').value).toBe('常温')
+  expect(dryBook.worksheets[0]!.getCell('K2').value).toBeNull()
+
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  ledger.dry = []
+  await summary.getByRole('button', { name: '导出台账', exact: true }).click()
+  await expect(dialog.getByText('冻货 16 条，干货 0 条。', { exact: false })).toBeVisible()
+  await inspector.fill('测试验收人')
+  await download.click()
+  await expect(dialog.getByRole('menuitem', { name: '干货.xlsx', exact: true })).toHaveAttribute('aria-disabled', 'true')
+  const secondDownload = page.waitForEvent('download')
+  await dialog.getByRole('menuitem', { name: '打包下载 ZIP', exact: true }).click()
+  const secondFile = await secondDownload
+  const secondZip = await JSZip.loadAsync(await readFile((await secondFile.path())!))
+  const emptyBook = new ExcelJS.Workbook()
+  await emptyBook.xlsx.load(await secondZip.file('干货.xlsx')!.async('arraybuffer'))
+  expect(emptyBook.worksheets[0]!.rowCount).toBe(1)
+  expect(emptyBook.worksheets[0]!.getCell('K1').value).toBe('验收人')
+  await workbook.xlsx.load(await secondZip.file('冻货.xlsx')!.async('arraybuffer'))
+  expect(workbook.worksheets[0]!.getCell('K2').value).toBe('测试验收人')
+  expect(ledgers).toEqual(Array.from({ length: 2 }, () => ({ account: 11, ids: ['9000', '9001', '9030'] })))
 })

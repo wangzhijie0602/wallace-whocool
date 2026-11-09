@@ -1,6 +1,7 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.DemandMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.DemandModels;
@@ -19,13 +20,20 @@ public class DemandSummaryService {
     private final DemandSupplierService suppliers;
     private final DemandDeliveryPendingService pending;
     private final MaterialPriceService prices;
+    private final DemandLedgerService ledgers;
     private final org.springframework.transaction.support.TransactionTemplate transactions;
-    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions,MaterialPriceService prices) {
+    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions,MaterialPriceService prices,DemandLedgerService ledgers) {
         this.accounts=accounts;this.documents=documents;this.cache=cache;this.calculator=calculator;
         this.suppliers=suppliers;
-        this.pending=pending;this.transactions=transactions;this.prices=prices;
+        this.pending=pending;this.transactions=transactions;this.prices=prices;this.ledgers=ledgers;
     }
-    public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
+    private record Selection(ManyibaoAccount account,List<DemandModels.Source> sources) { }
+
+    public DemandModels.Ledger ledger(long owner,long account,List<String> ids) {
+        return ledgers.build(readSelection(owner,account,ids).sources());
+    }
+
+    private Selection readSelection(long owner,long account,List<String> ids) {
         var before=accounts.find(owner,account);
         if(before==null)throw DemandService.missing();
         if(ids==null || ids.isEmpty() || ids.size()>15000 || new HashSet<>(ids).size()!=ids.size())
@@ -39,6 +47,13 @@ public class DemandSummaryService {
             sources.add(new DemandModels.Source(initial.info(),detail.fetchedAt(),initial.rawDetailJson()!=null,detail.detail().lines()));
         }
         DemandService.unchanged(before,accounts.find(owner,account));
+        return new Selection(before,sources);
+    }
+
+    public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
+        var selection=readSelection(owner,account,ids);
+        var before=selection.account();
+        var sources=selection.sources();
         var conversions=documents.conversions();
         var result=calculator.summarize(sources,conversions);
         transactions.executeWithoutResult(status -> {

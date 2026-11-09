@@ -8,7 +8,7 @@ const quantity = (value: string | null) => value === null ? '-' : value.replace(
 const correction = (value: string) => value.split('；').map(part => part.replace(/^按包装规格还原[：:]\s*/, '')).join('；')
 
 // 编码始终按文本输出；超过 Excel 15 位有效数字的数量也保留为文本。
-function excelQuantity(value: string | null): ExportCell {
+export function excelQuantity(value: string | null): ExportCell {
   if (value === null) return '-'
   const digits = value.replace(/^[+-]/, '').replace('.', '').replace(/^0+/, '').length
   return digits <= 15 ? Number(value) : value
@@ -31,7 +31,7 @@ function reports(summary: DemandSummary, excel: boolean): Report[] {
   ]
 }
 
-function download(blob: Blob, name: string) {
+export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob), link = document.createElement('a')
   link.href = url; link.download = name
   document.body.append(link); link.click(); link.remove()

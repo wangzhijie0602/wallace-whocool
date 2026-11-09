@@ -28,6 +28,12 @@ public class DemandController {
             @Valid @RequestBody SummarizeDemandRequest body) {
         return reports.report(user.id(),accountId,body.deliveryIds());
     }
+    @PostMapping("/ledger")
+    public DemandModels.Ledger ledger(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
+            @Valid @RequestBody SummarizeDemandRequest body) {
+        return summary.ledger(user.id(),accountId,body.deliveryIds());
+    }
+
     @PostMapping("/summary")
     public DemandModels.Summary summarize(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
             @Valid @RequestBody SummarizeDemandRequest body) {

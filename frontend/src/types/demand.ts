@@ -28,6 +28,23 @@ export interface DemandLine {
   price: string | null
   amount: string | null
 }
+export interface DemandLedgerRow {
+  purchaseDate: string
+  productName: string
+  specification: string
+  quantity: string | null
+  supplier: string
+  phone: string
+  batchNumber: string
+  storageCondition: string
+}
+
+export interface DemandLedger {
+  frozen: DemandLedgerRow[]
+  dry: DemandLedgerRow[]
+  unclassified: { materialId: string; productName: string; count: number }[]
+}
+
 export interface DemandMapping {
   materialCode: string
   materialName: string

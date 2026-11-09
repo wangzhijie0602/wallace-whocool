@@ -15,14 +15,28 @@ public final class DemandModels {
             return upBillNo.startsWith("YH") || upBillNo.startsWith("YS");
         }
     }
+    public record LedgerFields(List<String> key, String createTime, BigDecimal quantity, String batchNumber) { }
+    public record LedgerRow(String purchaseDate, String productName, String specification,
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
+            String supplier, String phone, String batchNumber, String storageCondition) { }
+    public record LedgerMissing(String materialId, String productName, int count) { }
+    public record Ledger(List<LedgerRow> frozen, List<LedgerRow> dry, List<LedgerMissing> unclassified) { }
     public record Line(String id, String code, String name, String specification, String unit,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal requireQty,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal price,
-            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount, String materialId, String supplierName) {
+            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount, String materialId, String supplierName,
+            @com.fasterxml.jackson.annotation.JsonIgnore LedgerFields ledger) {
         public Line {
             materialId=java.util.Objects.requireNonNullElse(materialId,"");
             supplierName=java.util.Objects.requireNonNullElse(supplierName,"");
+        }
+        public Line withLedger(LedgerFields fields) {
+            return new Line(id,code,name,specification,unit,quantity,requireQty,price,amount,materialId,supplierName,fields);
+        }
+        public Line(String id,String code,String name,String specification,String unit,BigDecimal quantity,
+                BigDecimal requireQty,BigDecimal price,BigDecimal amount,String materialId,String supplierName) {
+            this(id,code,name,specification,unit,quantity,requireQty,price,amount,materialId,supplierName,null);
         }
         public Line(String id,String code,String name,String specification,String unit,BigDecimal quantity,
                 BigDecimal requireQty,BigDecimal price,BigDecimal amount) {

@@ -1557,6 +1557,86 @@ class WallaceWhocoolApplicationTests {
         } finally {jdbc.update("DELETE FROM catalog_materials WHERE code=?",code);}
     }
 
+
+    private record LedgerFixture(String id,String materialId,String createdAt,String quantity,String batch) { }
+
+    private com.wallace.whocool.vo.DemandModels.Detail ledgerDetail(
+            com.wallace.whocool.vo.DemandModels.Delivery delivery,List<LedgerFixture> rows) {
+        var lines=rows.stream().map(row->new com.wallace.whocool.vo.DemandModels.Line(
+            row.id(),"LD-"+row.materialId(),"原始物料","25片/包","箱",new BigDecimal("88"),
+            null,null,null,row.materialId(),"原始供应商")).toList();
+        var detail=NativeReplies.demand(delivery,lines);
+        var raw=JSON.readTree(detail.rawResponseJson());
+        for(int index=0;index<rows.size();index++) {
+            var fixture=rows.get(index);
+            var item=(tools.jackson.databind.node.ObjectNode)raw.path("data").path("list").get(index);
+            item.put("tenancyId","ledger-fixture");
+            item.put("createTime",fixture.createdAt());
+            item.put("deliveNum",fixture.quantity());
+            item.put("thirdBatchNo",fixture.batch());
+        }
+        return new com.wallace.whocool.vo.DemandModels.Detail(delivery,lines,JSON.writeValueAsString(raw));
+    }
+
+    @Test
+    void demandLedgerUsesOriginalFieldsDeduplicatesAndJoinsOnlySelectedSupplierMaterials() throws Exception {
+        createAccount("ledger-owner@example.com",userRoleId);
+        createAccount("ledger-other@example.com",userRoleId);
+        String frozen="LEDGER-FROZEN",chilled="LEDGER-CHILLED",dry="LEDGER-DRY",unknown="LEDGER-UNKNOWN";
+        jdbc.update("""
+            INSERT INTO catalog_supplier_materials(manyibao_material_id,material_name,supplier_name,contact_phone,storage_condition)
+            VALUES (?, '台账腿肉', '台账供应商', '0539-0000000', '冷冻'),
+                   (?, '台账冷藏', NULL, NULL, '冷藏'),
+                   (?, '台账干货', NULL, NULL, '常温')
+            """,frozen,chilled,dry);
+        var first=demandDelivery("9801","","101");
+        var second=demandDelivery("9802","","101");
+        var older=ledgerDetail(first,List.of(
+            new LedgerFixture("991",frozen,"2026-08-01 09:10:11","1","000301"),
+            new LedgerFixture("992",dry,"2026-08-02 09:10:11",null,""),
+            new LedgerFixture("993",unknown,"2026-08-03 09:10:11","7","")));
+        var newer=ledgerDetail(second,List.of(
+            new LedgerFixture("991",frozen,"2026-08-04 09:10:11","2.25","000302"),
+            new LedgerFixture("994",chilled,"2026-08-01 08:10:11","4","000303")));
+        when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(
+            new com.wallace.whocool.vo.PageView<>(List.of(first,second),2,1,30));
+        when(demandGateway.demandDetails(any(),anyString(),eq(first))).thenReturn(List.of(older));
+        when(demandGateway.demandDetails(any(),anyString(),eq(second))).thenReturn(List.of(newer));
+        try(Browser owner=new Browser();Browser other=new Browser()) {
+            owner.login("ledger-owner@example.com");
+            other.login("ledger-other@example.com");
+            var created=owner.request("POST","/manyibao-accounts",Map.of("username","ledger-store","password","private-password",
+                "remark","台账测试","provinceCode","13","cityCode","130900"),true);
+            assertThat(created.status()).isEqualTo(201);
+            String base="/manyibao-accounts/"+created.body().path("id").asLong()+"/demand";
+            assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            var all=Map.of("deliveryIds",List.of(first.id(),second.id()));
+            assertThat(owner.request("POST",base+"/summary",all,true).status()).isEqualTo(200);
+            var result=owner.request("POST",base+"/ledger",all,true);
+            assertThat(result.status()).isEqualTo(200);
+            var cold=result.body().path("frozen");
+            assertThat(cold.size()).isEqualTo(2);
+            assertThat(cold.get(0).path("storageCondition").asString()).isEqualTo("冷藏");
+            assertThat(cold.get(1).path("productName").asString()).isEqualTo("台账腿肉");
+            assertThat(cold.get(1).path("purchaseDate").asString()).isEqualTo("2026-08-04");
+            assertThat(cold.get(1).path("quantity").asString()).isEqualTo("2.25");
+            assertThat(cold.get(1).path("batchNumber").asString()).isEqualTo("000302");
+            assertThat(cold.get(1).path("phone").asString()).isEqualTo("0539-0000000");
+            assertThat(result.body().path("dry").get(0).path("quantity").isNull()).isTrue();
+            assertThat(result.body().path("unclassified").get(0).path("materialId").asString()).isEqualTo(unknown);
+
+            var selected=owner.request("POST",base+"/ledger",Map.of("deliveryIds",List.of(first.id())),true);
+            assertThat(selected.status()).isEqualTo(200);
+            assertThat(selected.body().path("frozen").size()).isEqualTo(1);
+            assertThat(selected.body().path("frozen").get(0).path("batchNumber").asString()).isEqualTo("000301");
+            assertThat(other.request("POST",base+"/ledger",all,true).status()).isEqualTo(404);
+            verify(demandGateway,times(2)).demandDetails(any(),anyString(),any());
+        } finally {
+            jdbc.update("DELETE FROM catalog_supplier_materials WHERE manyibao_material_id IN (?,?,?)",frozen,chilled,dry);
+            jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'manyibao_material_id'=?",unknown);
+        }
+    }
+
     private long createAccount(String username, long roleId) {
         var user = users.create(username, username.contains("@") ? username : null, "测试用户", passwords.encode(PASSWORD));
         access.assignRole(user.id(), roleId);
