@@ -95,12 +95,12 @@ public class ManyibaoResponseParser {
                 if (!children.containsKey(childId) || (!rowBill.isEmpty() && !rowBill.equals(children.get(childId).billNo()))) throw malformedDemand();
                 String lineId=text(row,"id",128,false);
                 if (lineId.isEmpty()) lineId=text(row,"cgeneralbid",128,true);
-                JsonNode quantity=row.get("materialDeliveryQty");
-                if (single && (quantity==null || quantity.isNull())) quantity=row.get("materialQty");
+                BigDecimal deliveryQuantity = number(row.get("materialDeliveryQty"));
+                if (single && deliveryQuantity == null) deliveryQuantity = number(row.get("materialQty"));
                 String materialId=text(row,"materialId",128,false);
                 var line=new DemandModels.Line(lineId,text(row,"materialNum",128,true),text(row,"materialName",256,true),
-                    text(row,"materialModel",512,false),text(row,"unitName",128,false),number(quantity),number(row.get("requireQty")),number(row.get("price")),number(row.get("totalAmount")),
-                    materialId,text(row,"supplierName",256,false),ledgerFields(row,childId,lineId,materialId));
+                    text(row,"materialModel",512,false),text(row,"unitName",128,false),deliveryQuantity,number(row.get("requireQty")),number(row.get("price")),number(row.get("totalAmount")),
+                    materialId,text(row,"supplierName",256,false),ledgerFields(row,childId,lineId,materialId,deliveryQuantity));
                 var perChild=lines.computeIfAbsent(childId,ignored->new LinkedHashMap<>());
                 var old=perChild.put(lineId,line);
                 if (old!=null && !old.withLedger(line.ledger()).equals(line)) throw malformedDemand();
@@ -112,7 +112,8 @@ public class ManyibaoResponseParser {
         } catch (RuntimeException error) { throw malformedDemand(); }
     }
 
-    private DemandModels.LedgerFields ledgerFields(JsonNode row, String childId, String lineId, String materialId) {
+    private DemandModels.LedgerFields ledgerFields(JsonNode row, String childId, String lineId, String materialId,
+            BigDecimal deliveryQuantity) {
         String tenancy=row.path("tenancyId").asString("");
         String recordId=row.path("id").asString("").strip();
         String rowNo=row.path("thirdRowNo").asString("").strip();
@@ -120,11 +121,72 @@ public class ManyibaoResponseParser {
         if (!recordId.isEmpty()) key=List.of("id",tenancy,recordId);
         else if (!rowNo.isEmpty() && !materialId.isEmpty()) key=List.of("business",tenancy,childId,rowNo,materialId);
         else key=List.of("detail",tenancy,childId,lineId);
-        BigDecimal quantity;
-        try { quantity=number(row.get("deliveNum")); }
-        catch (ApiException ignored) { quantity=null; }
+        BigDecimal sentQuantity;
+        try { sentQuantity = number(row.get("deliveNum")); }
+        catch (ApiException ignored) { sentQuantity = null; }
+        String sentUnit = sentQuantity == null ? "" : row.path("sendUnitName").asString("").strip();
+        String batch = row.path("thirdBatchNo").asString("").strip();
+        if (batch.isEmpty()) batch = row.path("batchNo").asString("").strip();
         return new DemandModels.LedgerFields(key,row.path("createTime").asString("").strip(),
-            quantity,row.path("sendUnitName").asString("").strip(),row.path("thirdBatchNo").asString("").strip());
+            sentQuantity == null ? deliveryQuantity : sentQuantity,sentUnit,batch);
+    }
+
+    public PageView<DemandModels.Delivery> driverPage(String raw,String storeId,int page,java.time.YearMonth month) {
+        try {
+            JsonNode data = reply(raw).path("data");
+            JsonNode rows = data.path("records");
+            long total = data.path("total").asLong(-1);
+            if (!rows.isArray() || total < 0 || total > 15000 || data.path("size").asInt(-1) != 30
+                    || data.path("current").asInt(-1) != page || data.path("pages").asLong(-1) != (total+29)/30
+                    || rows.size() != Math.min(30L,Math.max(0L,total-(page-1L)*30))) throw malformedDemand();
+            var items = new ArrayList<DemandModels.Delivery>();
+            var ids = new HashSet<String>();
+            for (var row : rows) {
+                var item = driverInfo(row,storeId);
+                if (!ids.add(item.id()) || (month != null && !month.equals(java.time.YearMonth.from(item.deliverDate()))))
+                    throw malformedDemand();
+                items.add(item);
+            }
+            return new PageView<>(items,total,page,30,raw);
+        } catch (RuntimeException error) { throw malformedDemand(); }
+    }
+
+    private DemandModels.Delivery driverInfo(JsonNode row,String storeId) {
+        String id = text(row,"id",32,true), store = text(row,"storeId",32,true);
+        if (!identifier(row.path("id")) || !store.equals(storeId)) throw malformedDemand();
+        String bill = text(row,"billNo",128,true);
+        LocalDate day = LocalDate.parse(text(row,"deliveryDate",64,true).substring(0,10));
+        return new DemandModels.Delivery(DemandModels.DRIVER_PREFIX+id,store,text(row,"storeName",256,true),
+            bill,bill,day,"","",text(row,"billType",128,true));
+    }
+
+    public DemandModels.Detail driverDetail(String raw,DemandModels.Delivery requested) {
+        try {
+            JsonNode data = reply(raw).path("data"), rows = data.path("list");
+            var info = driverInfo(data.path("info"),requested.storeId());
+            if (!info.id().equals(requested.id()) || !info.billNo().equals(requested.billNo())
+                    || !info.deliverDate().equals(requested.deliverDate()) || !info.billType().equals(requested.billType())
+                    || !rows.isArray() || rows.isEmpty() || rows.size() > 20000) throw malformedDemand();
+            String id = info.id().substring(DemandModels.DRIVER_PREFIX.length());
+            var lines = new LinkedHashMap<String,DemandModels.Line>();
+            for (var row : rows) {
+                if (!text(row,"billId",32,true).equals(id) || !text(row,"billNo",128,true).equals(info.billNo()))
+                    throw malformedDemand();
+                String lineId = text(row,"id",128,true);
+                String child = text(row,"xcCode",128,true);
+                BigDecimal quantity = number(row.get("deliveNum"));
+                String date = text(row,"billDate",64,false);
+                if (date.isEmpty()) date = info.deliverDate().toString();
+                var ledger = new DemandModels.LedgerFields(List.of("driver",id,lineId),date,quantity,"",
+                    text(row,"vbatchCode",128,false));
+                var line = new DemandModels.Line(lineId,text(row,"materialCode",128,true),text(row,"materialName",256,true),
+                    text(row,"materialSpec",512,false),text(row,"unitName",128,false),quantity,
+                    number(row.get("orderNum")),number(row.get("price")),number(row.get("totalPrice")),"","",child,ledger);
+                var previous = lines.putIfAbsent(lineId,line);
+                if (previous != null && !previous.equals(line)) throw malformedDemand();
+            }
+            return new DemandModels.Detail(info,List.copyOf(lines.values()),raw);
+        } catch (RuntimeException error) { throw malformedDemand(); }
     }
 
     public ScrapModels.Catalog scrapCatalog(String raw) {

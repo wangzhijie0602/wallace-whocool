@@ -2,14 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ElAlert, ElButton, ElDatePicker, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDatePicker } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import DemandSummaryDialog from '../components/DemandSummaryDialog.vue'
 import type { DemandSummary } from '../types/demand'
 import { useManyibaoStore } from '../stores/manyibao'
 import { demandApi, type DemandDelivery } from '../api/demand'
 import { errorMessage } from '../api/errors'
-import { demandFormatLabel, groupDemand } from '../utils/demand'
+import { groupDemand, selectedDemandGroups, type DemandGroup } from '../utils/demand'
 
 const route = useRoute(), router = useRouter()
 const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
@@ -21,6 +21,8 @@ const initialReady = ref(false)
 let lastTouchY = 0, touchStartedAtBottom = false, lastWheelAt = -Infinity
 const month = ref<string | null>(null), search = ref('')
 const selected = ref(new Set<string>())
+const retained = ref<DemandGroup[]>([])
+let requestedMonth: string | null = null
 const summaryVisible = ref(false), summaryLoading = ref(false), summaryError = ref(''), summaryTitle = ref('货物汇总')
 const summary = ref<DemandSummary | null>(null)
 let summaryController = new AbortController(), summaryGeneration = 0, summaryIds: string[] = []
@@ -53,12 +55,11 @@ const groups = computed(() => groupDemand(rows.value))
 const visible = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   return groups.value.filter(group => (!month.value || group.info.deliverDate.startsWith(month.value + '-'))
-    && (!query || [group.orderNo, group.info.storeName, group.info.supplierName,
+    && (!query || [group.orderNo, group.info.storeName,
       ...group.children.map(child => child.billNo)].join(' ').toLocaleLowerCase().includes(query)))
 })
 const hasFilters = computed(() => Boolean(month.value || search.value.trim()))
-const selectedGroups = computed(() => groups.value.filter(group => selected.value.has(group.key)))
-const selectedDeliveries = computed(() => selectedGroups.value.reduce((count, group) => count + group.children.length, 0))
+const selectedGroups = computed(() => selectedDemandGroups(groups.value, retained.value, selected.value))
 const visibleSelected = computed(() => visible.value.filter(group => selected.value.has(group.key)).length)
 const allSelected = computed(() => visible.value.length > 0 && visibleSelected.value === visible.value.length)
 const hasMore = computed(() => rows.value.length < total.value)
@@ -80,43 +81,41 @@ function selectVisible() {
 function clearFilters() {
   month.value = null; search.value = ''
 }
-async function fetchPage(refresh = false) {
+async function fetchPage(refresh = false, keepSelection = false) {
   const id = accountId.value
   if (!id || (!refresh && (loading.value || needsRefresh.value || !hasMore.value))) return
   controller.abort()
   controller = new AbortController()
   const signal = controller.signal, token = ++generation
+  const requestMonth = month.value
+  requestedMonth = requestMonth
   if (refresh) {
+    retained.value = keepSelection ? selectedGroups.value : []
+    if (!keepSelection) selected.value = new Set()
     rows.value = []; total.value = 0; loadedPage.value = 0
-    selected.value = new Set(); fetchedAt.value = ''; needsRefresh.value = false
+    fetchedAt.value = ''; needsRefresh.value = false
     initialReady.value = false
   }
   loading.value = true; error.value = ''
   try {
-    // 按上海日期分段预取；分页请求严格串行。
-    const day = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', day: 'numeric' }).format(new Date()))
-    const initialPages = day <= 10 ? 1 : day <= 20 ? 2 : 3
-    for (let index = 0; index < (refresh ? initialPages : 1); index++) {
-      if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
-      const page = loadedPage.value + 1
-      pendingPage.value = page
-      const { data } = await demandApi.query(id, page, signal)
-      if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
-      const known = new Set(rows.value.map(row => row.id))
-      if (data.page !== page || data.size !== 30 || data.total < 0
-        || data.items.length !== Math.min(30, Math.max(0, data.total - (page - 1) * 30))
-        || (loadedPage.value > 0 && total.value !== data.total)
-        || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
-        needsRefresh.value = true
-        throw new Error('货单列表发生变化或分页不完整，请刷新后重新选择。')
-      }
-      rows.value = [...rows.value, ...data.items]
-      total.value = data.total; loadedPage.value = page
-      fetchedAt.value = new Intl.DateTimeFormat('zh-CN', {
-        timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-      }).format(new Date())
-      if (!hasMore.value) break
+    if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
+    const page = loadedPage.value + 1
+    pendingPage.value = page
+    const { data } = await demandApi.query(id, page, signal, requestMonth)
+    if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
+    const known = new Set(rows.value.map(row => row.id))
+    if (data.page !== page || data.size !== 30 || data.total < 0
+      || data.items.length !== Math.min(30, Math.max(0, data.total - (page - 1) * 30))
+      || (loadedPage.value > 0 && total.value !== data.total)
+      || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
+      needsRefresh.value = true
+      throw new Error('货单列表发生变化或分页不完整，请刷新后重新选择。')
     }
+    rows.value = [...rows.value, ...data.items]
+    total.value = data.total; loadedPage.value = page
+    fetchedAt.value = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).format(new Date())
   } catch (cause) {
     if (alive && token === generation) error.value = needsRefresh.value
       ? '货单列表发生变化或分页不完整，请刷新后重新选择。' : errorMessage(cause)
@@ -159,7 +158,7 @@ function changeAccount(id?: number) {
   closeSummary()
   controller.abort(); generation++
   rows.value = []; total.value = 0; loadedPage.value = 0; fetchedAt.value = ''
-  selected.value = new Set(); loading.value = false; error.value = ''; needsRefresh.value = false
+  selected.value = new Set(); retained.value = []; loading.value = false; error.value = ''; needsRefresh.value = false
   initialReady.value = false; pendingPage.value = 0
   clearFilters()
   if (id) {
@@ -168,6 +167,7 @@ function changeAccount(id?: number) {
   }
 }
 watch(accountId, changeAccount, { immediate: true })
+watch(month, value => { if (accountId.value && value !== requestedMonth) void fetchPage(true, true) })
 onMounted(() => {
   window.addEventListener('wheel', onWheel, { passive: true })
   window.addEventListener('touchstart', onTouchStart, { passive: true })
@@ -175,7 +175,7 @@ onMounted(() => {
 })
 onBeforeRouteLeave(() => {
   closeSummary()
-  // 在下一页组件尚未加载完成前就取消，防止旧页面继续预取第二页。
+  // 离开页面时取消仍在进行的列表请求。
   generation++; controller.abort()
   initialReady.value = false; pendingPage.value = 0; loading.value = false
 })
@@ -202,11 +202,11 @@ onBeforeUnmount(() => {
             <label for="demand-month">配送月份</label>
             <ElDatePicker id="demand-month" v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="选择配送月份" aria-label="配送月份" clearable />
           </div>
-          <label class="demand-search">搜索<input v-model="search" type="search" placeholder="单号、门店或供应商" aria-label="搜索货单" /></label>
+          <label class="demand-search">搜索<input v-model="search" type="search" placeholder="单号或门店" aria-label="搜索货单" /></label>
           <ElButton class="demand-reset" @click="clearFilters">重置筛选</ElButton>
         </div>
         <div class="demand-selection" aria-live="polite">
-          <span>已选 <strong>{{ selectedGroups.length }}</strong> 张货单，包含 <strong>{{ selectedDeliveries }}</strong> 张配送单<span v-if="selectedGroups.length > visibleSelected">（{{ selectedGroups.length - visibleSelected }} 张在当前筛选外）</span></span>
+          <span>已选 <strong>{{ selectedGroups.length }}</strong> 张货单<span v-if="selectedGroups.length > visibleSelected">（{{ selectedGroups.length - visibleSelected }} 张在当前筛选外）</span></span>
           <ElButton text :disabled="!visible.length || loading || needsRefresh" @click="selectVisible">{{ allSelected ? '取消选择筛选结果' : '全选筛选结果' }}</ElButton>
           <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>
           <ElButton type="primary" :disabled="!selected.size || needsRefresh" :loading="summaryLoading" @click="summarizeSelected">汇总所选货单</ElButton>
@@ -215,14 +215,12 @@ onBeforeUnmount(() => {
           <table class="data-table demand-table">
             <thead><tr>
               <th><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
-              <th>要货单号 / 配送单号</th><th>配送日期</th><th>门店</th><th>供应商</th><th>单据类型</th><th>配送单</th><th>货物明细</th>
+              <th>货单号</th><th>配送日期</th><th>门店</th><th>货物明细</th>
             </tr></thead>
             <tbody>
               <tr v-for="group in visible" :key="group.key" :class="{ 'demand-selected': selected.has(group.key) }">
                 <td><input type="checkbox" :aria-label="'选择货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="loading || needsRefresh" @change="toggle(group.key)" /></td>
-                <td class="demand-order">{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td><td>{{ group.info.supplierName || '未标注' }}</td>
-                <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ demandFormatLabel(group) }}</ElTag></td>
-                <td><details><summary>{{ group.children.length }} 张</summary><ul><li v-for="child in group.children" :key="child.id">{{ child.billNo || child.id }}</li></ul></details></td>
+                <td class="demand-order">{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td>
                 <td><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + group.orderNo + ' ' + group.info.id" @click="summarize(group.children.map(child => child.id), group.orderNo + ' · 货物明细')">查看明细</ElButton></td>
               </tr>
             </tbody>
@@ -239,7 +237,7 @@ onBeforeUnmount(() => {
           <ElButton v-if="hasFilters && loadedPage && hasMore && !error && !needsRefresh" :disabled="loading || summaryVisible" :loading="loading" @click="fetchPage()">加载下一页</ElButton>
           <ElButton v-if="error && loadedPage && hasMore && !needsRefresh" :loading="loading" @click="fetchPage()">重试加载</ElButton>
         </div>
-        <small class="demand-loaded-count">已获取 {{ rows.length }} / {{ total }} 张配送单，归类为 {{ groups.length }} 张货单；当前显示 {{ visible.length }} 张。</small>
+        <small class="demand-loaded-count">已获取 {{ rows.length }} / {{ total }} 张货单，当前显示 {{ visible.length }} 张。</small>
       </section>
     </template>
     <DemandSummaryDialog :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
@@ -261,23 +259,19 @@ input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-
 .demand-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 24px; border-top: 1px solid #e2e9e4; background: #f5f8f5; font-size: 14px; }
 .demand-selection > span { margin-right: auto; }
 .table-wrap { overflow: auto; }
-.demand-table { width: 100%; border-collapse: collapse; min-width: 1030px; }
+.demand-table { width: 100%; border-collapse: collapse; min-width: 620px; }
 .demand-table th, .demand-table td { padding: 16px 14px; text-align: left; border-bottom: 1px solid #e7ede8; }
 .demand-table th { background: #fafbf9; color: #687d70; font-size: 13px; font-weight: 500; }
 .demand-table td { font-size: 14px; }
 .demand-table th:first-child { width: 48px; }
-.demand-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6), :nth-child(7)) { text-align: center; }
+.demand-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(4)) { text-align: center; }
 .demand-table :is(th, td):last-child { text-align: right; padding-right: 24px; }
 .demand-table th { white-space: nowrap; }
-.demand-table :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(6), :nth-child(8)) { white-space: nowrap; }
-.demand-table details { position: relative; display: inline-block; text-align: left; }
-.demand-table details[open] ul { min-width: 180px; }
+.demand-table :is(th, td):is(:nth-child(3), :nth-child(4), :last-child) { white-space: nowrap; }
 .demand-selection > .el-button { margin-left: 0; }
 input[type='checkbox'] { width: 17px; height: 17px; accent-color: #2f7357; cursor: pointer; }
 .demand-selected { background: #edf6ef; }
 .demand-order { font-weight: 600; overflow-wrap: anywhere; max-width: 260px; }
-.demand-table summary { white-space: nowrap; cursor: pointer; color: #2c7457; }
-.demand-table ul { padding-left: 18px; font-size: 12px; line-height: 1.9; overflow-wrap: anywhere; }
 .demand-table .demand-empty, .demand-empty { text-align: center; padding: 52px 24px; color: #718177; }
 .demand-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 20px 24px; font-size: 13px; }
 .demand-load-state { min-height: 1px; text-align: center; color: #617469; font-size: 13px; }

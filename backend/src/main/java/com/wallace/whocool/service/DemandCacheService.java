@@ -43,8 +43,7 @@ public class DemandCacheService {
                     var saved=documents.upsert(owner,accountId,item.info());
                     if (saved==null) throw DemandService.mismatch();
                     // 缓存前用同一解析器校验原始回复；只保存原件，不保存整理结果。
-                    var original=parser.demand(item.rawResponseJson(),item.info());
-                    if(original.stream().noneMatch(detail->detail.info().id().equals(item.info().id()))) throw DemandService.mismatch();
+                    parse(item.rawResponseJson(),item.info());
                     documents.cache(owner,accountId,item.info().id(),item.rawResponseJson());
                 }
             });
@@ -54,9 +53,12 @@ public class DemandCacheService {
         }
     }
     private DemandModels.CachedDetail cached(com.wallace.whocool.entity.DemandDocument document) {
-        var detail=parser.demand(document.rawDetailJson(),document.info()).stream()
-            .filter(item->item.info().id().equals(document.remoteId())).findFirst().orElseThrow(DemandService::mismatch);
-        return new DemandModels.CachedDetail(detail,document.detailFetchedAt());
+        return new DemandModels.CachedDetail(parse(document.rawDetailJson(),document.info()),document.detailFetchedAt());
+    }
+    private DemandModels.Detail parse(String raw,DemandModels.Delivery info) {
+        if (info.usesDriverDetails()) return parser.driverDetail(raw,info);
+        return parser.demand(raw,info).stream().filter(item->item.info().id().equals(info.id()))
+            .findFirst().orElseThrow(DemandService::mismatch);
     }
     private boolean sameGroup(DemandModels.Delivery a,DemandModels.Delivery b) {
         return a.storeId().equals(b.storeId()) && a.upBillNo().equals(b.upBillNo()) && a.deliverDate().equals(b.deliverDate())

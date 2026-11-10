@@ -61,8 +61,8 @@ onBeforeUnmount(() => controller.abort())
         <summary>查看未分类物料</summary>
         <p>可在「货物资料」补齐供应商物料的保存条件后重新打开导出。</p>
         <ul>
-          <li v-for="item in ledger.unclassified" :key="item.materialId + ':' + item.productName">
-            {{ item.productName }}<span v-if="item.materialId">（物料 ID {{ item.materialId }}）</span> · {{ item.count }} 条
+          <li v-for="item in ledger.unclassified" :key="(item.materialId || item.deliveryCode) + ':' + item.productName">
+            {{ item.productName }}<span v-if="item.materialId">（物料 ID {{ item.materialId }}）</span><span v-else-if="item.deliveryCode">（配送编码 {{ item.deliveryCode }}）</span> · {{ item.count }} 条
           </li>
         </ul>
       </details>

@@ -89,6 +89,7 @@ async function setup(page: Page, options: Options = {}) {
     if (match) {
       const account = Number(match[1]), current = Number(url.searchParams.get('page'))
       calls.push({ account, page: current })
+      expect(url.searchParams.get('source')).toBe('driver')
       expect(route.request().method()).toBe('POST')
       expect(route.request().headers()['x-csrf-token']).toBe('csrf')
       if (account === 11 && (options.delayed || options.delayedPage === current)) await gate
@@ -96,7 +97,9 @@ async function setup(page: Page, options: Options = {}) {
         failed = true
         return route.fulfill({ status: options.status || 502, json: { message: options.status === 429 ? '满意堡要求暂停请求，请至少60秒后重试' : '满意堡暂不可用，请重试' } })
       }
-      const all = options.empty ? [] : Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => testDelivery(index, account))
+      const month = url.searchParams.get('month')
+      const all = (options.empty ? [] : Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => testDelivery(index, account)))
+        .filter(row => !month || row.deliverDate.startsWith(month + '-'))
       const items = all.slice((current - 1) * 30, current * 30)
       if (options.duplicate && current === 2) items[0] = testDelivery(0, account)
       return route.fulfill({ json: { items, total: all.length, page: current, size: 30 } })
@@ -111,9 +114,23 @@ async function setMonth(page: Page, value: string) {
   await input.fill(`${year}年${month}月`)
   await input.press('Enter')
   await input.press('Tab')
+  await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
 }
 async function settledFrames(page: Page) {
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+}
+
+async function requestNextDemandPage(page: Page, loaded: number, total: number) {
+  await expect(page.getByText(`已获取 ${loaded} / ${total}`, { exact: false })).toBeVisible()
+  await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await settledFrames(page)
+  await page.mouse.wheel(0, 100)
+}
+
+async function loadTwoPageFixture(page: Page) {
+  await requestNextDemandPage(page, 30, 31)
+  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
 }
 
 test('grouping preserves dates suppliers types stores and independent single bills', () => {
@@ -133,44 +150,36 @@ test('YS driver orders group across pages and open details for all loaded delive
   const orderNo = 'YS202611050000000000_101'
   const { summaries } = await setup(page, { sourceOrder: orderNo })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   const row = page.getByRole('row').filter({ hasText: orderNo })
   await expect(row).toHaveCount(1)
-  await expect(row.getByText('司机送货单', { exact: true })).toBeVisible()
-  await row.getByText('3 张', { exact: true }).click()
-  await expect(row.getByText('PS30', { exact: true })).toBeVisible()
   await row.getByRole('button', { name: `查看明细 ${orderNo} 9000` }).click()
   await expect(page.getByRole('dialog', { name: `${orderNo} · 货物明细` })).toBeVisible()
   expect(summaries).toEqual([{ account: 11, ids: ['9000', '9001', '9030'] }])
 })
 
-for (const [date, pages] of [
-  ['2026-10-01T04:00:00Z', 1], ['2026-10-10T04:00:00Z', 1],
-  ['2026-10-11T04:00:00Z', 2], ['2026-10-20T04:00:00Z', 2],
-  ['2026-10-21T04:00:00Z', 3], ['2026-10-31T04:00:00Z', 3],
-  ['2026-10-10T16:30:00Z', 2],
-] as const) {
-  test(`initial loading on ${date} fetches ${pages} pages using Shanghai date`, async ({ page }) => {
+for (const date of ['2026-10-01T04:00:00Z', '2026-10-11T04:00:00Z', '2026-10-31T04:00:00Z']) {
+  test(`initial loading on ${date} fetches only the first page`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(date))
     const { calls } = await setup(page, { total: 121 })
     await page.goto('/demand')
-    await expect(page.getByText(`已获取 ${pages * 30} / 121`, { exact: false })).toBeVisible()
+    await expect(page.getByText('已获取 30 / 121', { exact: false })).toBeVisible()
     await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
-    expect(calls.map(call => call.page)).toEqual(Array.from({ length: pages }, (_, index) => index + 1))
+    expect(calls.map(call => call.page)).toEqual([1])
   })
 }
 
-test('initial prefetch stops at last page and retains filters multiselect cross-page grouping and refresh', async ({ page }, testInfo) => {
+test('one initial page preserves filters, multiselect, cross-page grouping and refresh', async ({ page }, testInfo) => {
   const { calls } = await setup(page)
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await expect(page.getByRole('heading')).toHaveCount(0)
   await expect(page.getByRole('navigation', { name: '货单分类' })).toHaveCount(0)
   await expect(page.getByRole('columnheader', { name: '业务类型', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
   expect(calls).toEqual([{ account: 11, page: 1 }, { account: 11, page: 2 }])
   await page.getByRole('checkbox', { name: '选择货单 YH-MERGED 9000', exact: true }).check()
-  await expect(page.locator('.demand-selection')).toContainText('已选 1 张货单，包含 3 张配送单')
+  await expect(page.locator('.demand-selection')).toContainText('已选 1 张货单')
   await page.screenshot({path:testInfo.outputPath('demand-list-alignment.png')})
   await expect(page.getByLabel('供应商', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('业务类型', { exact: true })).toHaveCount(0)
@@ -185,31 +194,34 @@ test('initial prefetch stops at last page and retains filters multiselect cross-
   await setMonth(page, '2026-09')
   await expect(page.locator('.demand-selection')).toContainText('1 张在当前筛选外')
   await page.getByRole('checkbox', { name: '全选当前筛选结果' }).check()
-  await expect(page.locator('.demand-selection')).toContainText('已选 29 张货单，包含 31 张配送单')
+  await expect(page.locator('.demand-selection')).toContainText('已选 29 张货单')
   await page.getByRole('button', { name: '重置筛选' }).click()
   await setMonth(page, '2026-10')
   await expect(page.locator('.demand-table tbody > tr')).toHaveCount(1)
   await setMonth(page, '2026-10')
+  const afterMonth = calls.length
   await page.getByLabel('搜索货单').fill('PS30')
   await expect(page.locator('.demand-table tbody')).toContainText('YH-MERGED')
   await page.getByLabel('搜索货单').fill('不存在')
   await expect(page.getByText('没有符合筛选条件的货单。可重置筛选或继续加载。')).toBeVisible()
-  expect(calls).toHaveLength(2)
+  expect(calls).toHaveLength(afterMonth)
   await page.getByRole('button', { name: '重置筛选' }).click()
+  await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
+  const beforeReload = calls.length
   await page.reload()
-  await expect.poll(() => calls.length).toBe(4)
+  await expect.poll(() => calls.length).toBe(beforeReload + 1)
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
   await expect(page.locator('.demand-selection')).toContainText('已选 0 张货单')
-  expect(calls.slice(-2)).toEqual([{ account: 11, page: 1 }, { account: 11, page: 2 }])
+  expect(calls.at(-1)).toEqual({ account: 11, page: 1 })
 })
 
 test('a new downward gesture at bottom loads one next page without duplicates and stops at last page', async ({ page }) => {
-  const { calls, release } = await setup(page, { total: 121, delayedPage: 4 })
+  const { calls, release } = await setup(page, { total: 61, delayedPage: 2 })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 90 / 121', { exact: false })).toBeVisible()
+  await expect(page.getByText('已获取 30 / 61', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
+  expect(calls.map(call => call.page)).toEqual([1])
   // 第一次滚动只到达底部，同一手势的后续事件也不能加载。
   await page.evaluate(() => {
     window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100000 }))
@@ -217,36 +229,36 @@ test('a new downward gesture at bottom loads one next page without duplicates an
     window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
   })
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
+  expect(calls.map(call => call.page)).toEqual([1])
   await page.waitForTimeout(250)
   await page.mouse.wheel(0, 100)
-  await expect.poll(() => calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  await expect.poll(() => calls.map(call => call.page)).toEqual([1, 2])
   // 等待下一页远端响应时，本地明细/汇总入口仍可使用。
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
   await expect(page.getByRole('dialog').getByRole('table', { name: '货物汇总', exact: true })).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
   await page.mouse.wheel(0, 5000)
   await page.mouse.wheel(0, 5000)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  expect(calls.map(call => call.page)).toEqual([1, 2])
   release()
-  await expect(page.getByText('已获取 120 / 121', { exact: false })).toBeVisible()
+  await expect(page.getByText('已获取 60 / 61', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  expect(calls.map(call => call.page)).toEqual([1, 2])
   await page.waitForTimeout(250)
   await page.mouse.wheel(0, 100)
-  await expect(page.getByText('已获取 121 / 121', { exact: false })).toBeVisible()
+  await expect(page.getByText('已获取 61 / 61', { exact: false })).toBeVisible()
   await expect(page.getByTestId('demand-load-state')).toHaveText('已加载全部货单。')
   await page.mouse.wheel(0, 5000)
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
 })
 
 test('touch scrolling must start a new swipe at the bottom for each page', async ({ page }) => {
-  const { calls } = await setup(page, { total: 121 })
+  const { calls } = await setup(page, { total: 61 })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 90 / 121', { exact: false })).toBeVisible()
+  await expect(page.getByText('已获取 30 / 61', { exact: false })).toBeVisible()
   const touch = async (type: 'touchstart' | 'touchmove', y: number) => {
     await page.evaluate(({ type, y }) => {
       window.dispatchEvent(new TouchEvent(type, {
@@ -259,59 +271,63 @@ test('touch scrolling must start a new swipe at the bottom for each page', async
   await settledFrames(page)
   await touch('touchmove', 400)
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
+  expect(calls.map(call => call.page)).toEqual([1])
   await touch('touchstart', 500)
   await touch('touchmove', 400)
-  await expect(page.getByText('已获取 120 / 121', { exact: false })).toBeVisible()
+  await expect(page.getByText('已获取 60 / 61', { exact: false })).toBeVisible()
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await settledFrames(page)
   await touch('touchmove', 300)
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  expect(calls.map(call => call.page)).toEqual([1, 2])
   await touch('touchstart', 500)
   await touch('touchmove', 400)
-  await expect(page.getByText('已获取 121 / 121', { exact: false })).toBeVisible()
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+  await expect(page.getByText('已获取 61 / 61', { exact: false })).toBeVisible()
+  expect(calls.map(call => call.page)).toEqual([1, 2, 3])
 })
 
 test('filters require manual next page and clearing restores automatic scrolling', async ({ page }) => {
-  const { calls } = await setup(page, { total: 121 })
+  const { calls } = await setup(page, { total: 61 })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 90 / 121', { exact: false })).toBeVisible()
+  await expect(page.getByText('已获取 30 / 61', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新货单' })).toHaveCount(0)
   const applyFilters = [
-    () => setMonth(page, '2026-10'),
+    () => setMonth(page, '2026-09'),
     () => page.getByLabel('搜索货单').fill('没有这个单号'),
   ]
   for (const apply of applyFilters) {
     await apply()
+    const afterFilter = calls.length
     await expect(page.getByRole('button', { name: '加载下一页', exact: true })).toBeEnabled()
     await page.getByTestId('demand-load-state').scrollIntoViewIfNeeded()
     await page.mouse.wheel(0, 5000)
     await settledFrames(page)
-    expect(calls.map(call => call.page)).toEqual([1, 2, 3])
+    expect(calls).toHaveLength(afterFilter)
     await page.getByRole('button', { name: '重置筛选' }).click()
+    await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
     await expect(page.getByRole('button', { name: '加载下一页', exact: true })).toHaveCount(0)
   }
+  calls.splice(0)
   await page.getByLabel('搜索货单').fill('没有这个单号')
   await page.getByRole('button', { name: '加载下一页', exact: true }).click()
-  await expect(page.getByText('已获取 120 / 121', { exact: false })).toBeVisible()
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  await expect(page.getByText('已获取 60 / 61', { exact: false })).toBeVisible()
+  expect(calls.map(call => call.page)).toEqual([2])
   await page.mouse.wheel(0, 5000)
   await settledFrames(page)
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4])
+  expect(calls.map(call => call.page)).toEqual([2])
   await page.getByRole('button', { name: '重置筛选' }).click()
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await settledFrames(page)
   await page.waitForTimeout(250)
   await page.mouse.wheel(0, 5000)
-  await expect(page.getByText('已获取 121 / 121', { exact: false })).toBeVisible()
-  expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
+  await expect(page.getByText('已获取 61 / 61', { exact: false })).toBeVisible()
+  expect(calls.map(call => call.page)).toEqual([2, 3])
 })
 
-test('switching account during second initial page drops stale results and stops old pagination', async ({ page }) => {
+test('switching account during page two drops stale results and stops old pagination', async ({ page }) => {
   const { calls, release } = await setup(page, { total: 91, delayedPage: 2 })
   await page.goto('/demand?accountId=11')
+  await requestNextDemandPage(page, 30, 91)
   await expect.poll(() => calls.filter(call => call.account === 11).length).toBe(2)
   await selectStore(page, '22')
   await expect(page.getByText('已获取 1 / 1', { exact: false })).toBeVisible()
@@ -323,7 +339,7 @@ test('switching account during second initial page drops stale results and stops
   expect(calls.filter(call => call.account === 22).map(call => call.page)).toEqual([1])
 })
 
-test('leaving page during first request does not start prefetch page two', async ({ page }) => {
+test('leaving page during first request cancels pagination', async ({ page }) => {
   const { calls, release } = await setup(page, { delayed: true })
   await page.goto('/demand')
   await expect.poll(() => calls.length).toBe(1)
@@ -334,9 +350,10 @@ test('leaving page during first request does not start prefetch page two', async
   expect(calls).toEqual([{ account: 11, page: 1 }])
 })
 
-test('duplicate initial page pauses until refresh and never appends bad data', async ({ page }) => {
+test('duplicate next page pauses until refresh and never appends bad data', async ({ page }) => {
   await setup(page, { duplicate: true, total: 91 })
   await page.goto('/demand')
+  await requestNextDemandPage(page, 30, 91)
   await expect(page.getByText('货单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
   await expect(page.getByText('已获取 30 / 91', { exact: false })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: '全选当前筛选结果' })).toBeDisabled()
@@ -346,6 +363,7 @@ test('duplicate initial page pauses until refresh and never appends bad data', a
 test('page failure preserves rows and requires deliberate retry without scroll retry storms', async ({ page }) => {
   const { calls } = await setup(page, { fail: true, failPage: 2, total: 91, status: 429 })
   await page.goto('/demand')
+  await requestNextDemandPage(page, 30, 91)
   await expect(page.getByText('满意堡要求暂停请求，请至少60秒后重试')).toBeVisible()
   await page.getByTestId('demand-load-state').scrollIntoViewIfNeeded()
   await page.mouse.wheel(0, 5000)
@@ -356,13 +374,13 @@ test('page failure preserves rows and requires deliberate retry without scroll r
   expect(calls.map(call => call.page)).toEqual([1, 2, 2])
 })
 
-test('first-page failure supports refresh and initial prefetch resumes', async ({ page }) => {
+test('first-page failure supports refresh and reloads only the first page', async ({ page }) => {
   const { calls } = await setup(page, { fail: true })
   await page.goto('/demand')
   await expect(page.getByText('满意堡暂不可用，请重试')).toBeVisible()
   await page.reload()
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
-  expect(calls.map(call => call.page)).toEqual([1, 1, 2])
+  await expect(page.getByText('已获取 30 / 31', { exact: false })).toBeVisible()
+  expect(calls.map(call => call.page)).toEqual([1, 1])
 })
 
 test('account management stays in demand and preserves selection until active account is deleted', async ({ page }, testInfo) => {
@@ -377,7 +395,7 @@ test('account management stays in demand and preserves selection until active ac
     return route.fallback()
   })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31',{exact:false})).toBeVisible()
+  await expect(page.getByText('已获取 30 / 31',{exact:false})).toBeVisible()
   const selected=page.getByRole('checkbox',{name:'选择货单 YH-MERGED 9000',exact:true})
   await selected.check()
   await page.locator('.header-account').screenshot({path:testInfo.outputPath('demand-account-bar.png')})
@@ -405,7 +423,7 @@ test('account management stays in demand and preserves selection until active ac
   await expect(storeMenu(page).getByRole('menuitem')).toHaveCount(4)
   await page.keyboard.press('Escape')
   await expect(selected).toBeChecked()
-  expect(calls).toHaveLength(2)
+  expect(calls).toHaveLength(1)
   await expect(page).toHaveURL(/\/demand\?accountId=11$/)
   await selectStore(page, 'manage')
   await manager.getByRole('row').filter({hasText:'store-11'}).getByRole('button',{name:'删除',exact:true}).click()
@@ -435,10 +453,28 @@ test('empty records and mobile layout stop after the first page', async ({ page 
 })
 
 
+test('driver list uses a single source, displays only the requested columns, and keeps selection across months', async ({ page }) => {
+  const { summaries } = await setup(page)
+  await page.goto('/demand')
+  await loadTwoPageFixture(page)
+  await expect(page.getByLabel('要货货单来源', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.demand-table thead th').allTextContents()).resolves.toEqual(['', '货单号', '配送日期', '门店', '货物明细'])
+  await page.getByRole('checkbox', { name: '选择货单 YH-MERGED 9000', exact: true }).check()
+  const request = page.waitForRequest(req => {
+    const url = new URL(req.url())
+    return url.pathname.endsWith('/demand/query') && url.searchParams.get('source') === 'driver' && url.searchParams.get('month') === '2026-09'
+  })
+  await setMonth(page, '2026-09')
+  await request
+  await expect(page.locator('.demand-selection')).toContainText('1 张在当前筛选外')
+  await page.getByRole('button', { name: '汇总所选货单', exact: true }).click()
+  await expect.poll(() => summaries[0]?.ids).toEqual(['9000', '9001', '9030'])
+})
+
 test('summary includes selected bills outside filters and displays goods stock and source details', async ({ page }) => {
   const { summaries } = await setup(page)
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await expect(page.getByRole('button', { name: '汇总所选货单', exact: true })).toBeDisabled()
   await expect(page.getByText('筛选、分类与全选仅作用于已获取记录。', { exact: false })).toHaveCount(0)
   await expect(page.getByText('继续向下滚动，自动获取下一页。', { exact: true })).toHaveCount(0)
@@ -468,7 +504,7 @@ test('summary includes selected bills outside filters and displays goods stock a
 test('single order details use only its children and failed summary can retry the same selection', async ({ page }) => {
   const { summaries } = await setup(page, { summaryFail: true })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
   await expect(dialog.getByText('明细获取失败，请重试')).toBeVisible()
@@ -480,7 +516,7 @@ test('single order details use only its children and failed summary can retry th
 test('closing a pending summary and switching accounts discards its late response', async ({ page }) => {
   const { release, summaries } = await setup(page, { delayedSummary: true })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
   await expect.poll(() => summaries.length).toBe(1)
   await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
@@ -496,7 +532,7 @@ test('closing a pending summary and switching accounts discards its late respons
 test('summaries automatically handle missing data without a manual report request', async ({ page }) => {
   const { reports, summaries } = await setup(page, { unmatched: true })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('table', {name:'货物汇总',exact:true})).toBeVisible()
@@ -513,7 +549,7 @@ test('exports complete goods and details despite search and aligns actions to th
   test.setTimeout(60000)
   const { calls, summaries } = await setup(page, { unmatched: true })
   await page.goto('/demand')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '全选筛选结果', exact: true }).click()
   await page.getByRole('button', { name: '汇总所选货单', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '货物汇总', exact: true })
@@ -570,7 +606,7 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
   }
   const { ledgers } = await setup(page, { ledger })
   await page.goto('/demand?accountId=11')
-  await expect(page.getByText('已获取 31 / 31', { exact: false })).toBeVisible()
+  await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
   const summary = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
   await summary.getByRole('searchbox').fill('不存在的物料')

@@ -26,7 +26,8 @@ function reports(summary: DemandSummary, excel: boolean): Report[] {
     { title: '明细', headers: ['货单 / 配送单', '配送日期', '货物编码', '货物名称', '配送数量', '单位', '配送单价', '金额（元）'],
       widths: [35, 18, 16, 48, 16, 12, 26, 20], align: ['left', 'center', 'center', 'left', 'right', 'center', 'right', 'right'],
       rows: summary.sources.flatMap(({ info, lines }) => lines.map(line => [
-        info.upBillNo && info.upBillNo !== info.billNo ? `${info.upBillNo}\n${info.billNo}` : info.billNo,
+        line.deliveryBillNo ? `${info.billNo}\n${line.deliveryBillNo}`
+          : info.upBillNo && info.upBillNo !== info.billNo ? `${info.upBillNo}\n${info.billNo}` : info.billNo,
         info.deliverDate, line.code, line.name, numeric(line.quantity), line.unit || '—', numeric(line.price), amount(line.amount)])) },
   ]
 }

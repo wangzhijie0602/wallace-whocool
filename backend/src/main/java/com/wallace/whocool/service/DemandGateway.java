@@ -8,4 +8,5 @@ import com.wallace.whocool.vo.PageView;
 public interface DemandGateway {
     List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested);
     PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page);
+    PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,java.time.YearMonth month);
 }

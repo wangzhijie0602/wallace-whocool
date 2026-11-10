@@ -97,6 +97,7 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
       return route.fulfill({ json: ledger })
     }
     if (endpoint === '/manyibao-accounts/11/demand/query') {
+      expect(url.searchParams.get('source')).toBe('driver')
       const pageNumber = Number(url.searchParams.get('page')), count = options.orderCount ?? 3
       queries.push(pageNumber)
       const items = Array.from({ length: count }, (_, index) => delivery(index, count)).slice((pageNumber - 1) * 30, pageNumber * 30)
@@ -371,17 +372,14 @@ test('销售按所选日期查询配方耗用，显示缺配方来源，导入�
   expect(state.saves).toEqual([])
 })
 
-for (const [date, pages] of [
-  ['2026-10-10T04:00:00Z', 1], ['2026-10-20T04:00:00Z', 2],
-  ['2026-10-21T04:00:00Z', 3], ['2026-10-10T16:30:00Z', 2],
-] as const) {
-  test(`进货导入按上海日期${date}首次加载${pages}页`, async ({ page }) => {
+for (const date of ['2026-10-10T04:00:00Z', '2026-10-20T04:00:00Z', '2026-10-21T04:00:00Z']) {
+  test(`进货导入在${date}首次只加载一页`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(date))
     const state = await setup(page, { orderCount: 121 })
     const drawer = await openImport(page, 'purchase')
-    await expect(drawer.getByRole('status')).toContainText(`已加载 ${pages * 30} / 121`)
+    await expect(drawer.getByRole('status')).toContainText('已加载 30 / 121')
     await expect(drawer.getByRole('button', { name: '刷新货单', exact: true })).toHaveCount(0)
-    expect(state.queries).toEqual(Array.from({ length: pages }, (_, i) => i + 1))
+    expect(state.queries).toEqual([1])
   })
 }
 
@@ -437,7 +435,11 @@ test('计算要货时加载状态替换选择列表，完成后预览替换原�
 test('要货跨页合并、筛选保留选择，列表不完整时阻止计算', async ({ page }) => {
   const state = await setup(page, { orderCount: 95, badPage: 4 })
   const drawer = await openImport(page, 'purchase')
-  await expect(drawer.getByRole('status')).toContainText('已加载 90 / 95')
+  await expect(drawer.getByRole('status')).toContainText('已加载 30 / 95')
+  for (const count of [60, 90]) {
+    await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+    await expect(drawer.getByRole('status')).toContainText(`已加载 ${count} / 95`)
+  }
   expect(state.queries).toEqual([1, 2, 3])
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('searchbox', { name: '搜索导入货单' }).fill('YH-089')

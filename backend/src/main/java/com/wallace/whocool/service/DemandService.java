@@ -23,9 +23,13 @@ public class DemandService {
         this.accounts=accounts;this.cipher=cipher;this.gateway=gateway;this.documents=documents;this.transactions=transactions;
     }
     public PageView<DemandModels.Delivery> query(long owner,long accountId,int page) {
+        return query(owner,accountId,page,false,null);
+    }
+    public PageView<DemandModels.Delivery> query(long owner,long accountId,int page,boolean driver,java.time.YearMonth month) {
         var account=accounts.find(owner,accountId);
         if (account==null) throw missing();
-        var result=gateway.demandPage(account,cipher.decrypt(owner,account.username(),account.passwordCiphertext()),page);
+        String password=cipher.decrypt(owner,account.username(),account.passwordCiphertext());
+        var result=driver?gateway.driverPage(account,password,page,month):gateway.demandPage(account,password,page);
         unchanged(account,accounts.find(owner,accountId));
         return transactions.execute(status -> {
             unchanged(account,accounts.lock(owner,accountId));

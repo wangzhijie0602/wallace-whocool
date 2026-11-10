@@ -29,6 +29,12 @@ const formError = ref('')
 const dialog = ref(false)
 const selected = ref<CatalogRow | null>(null)
 const form = ref<Record<string, string>>({})
+const initialForm = ref<CatalogRow>({})
+const pendingDeliverySupplier = computed(() => isPending.value && selected.value?.target_table === 'catalog_delivery_suppliers')
+const supplierFields = ['supplier_name', 'contact_phone', 'storage_condition']
+function preserveSupplierField(name: string) {
+  return pendingDeliverySupplier.value && selected.value?.action === 'update' && !!initialForm.value[name]?.trim()
+}
 const commonUnits = ['个', '只', '片', '块', '份', '对', '串', '张', '支', '根', '条', '粒', '套', '包', '袋', '盒', '箱', '件', '瓶', '桶', '罐', '杯', '卷', '本', '双', '克', '千克', 'kg', '毫克', '毫升', '升']
 const unitFields = ['standard_unit', 'delivery_unit', 'conversion_unit']
 const unitOptions = (field: string) => [...new Set([...(form.value[field] ? [form.value[field]] : []), ...commonUnits])]
@@ -100,7 +106,7 @@ const shownFields = computed(() => {
 })
 const sections = [
   ['catalog_products', '商品'], ['catalog_materials', '物料'], ['catalog_recipe_lines', '配方'],
-  ['catalog_delivery_options', '配送'], ['catalog_supplier_materials', '供应商'], ['catalog_pending_items', '待完善'],
+  ['catalog_delivery_options', '配送'], ['catalog_delivery_suppliers', '配送供应商'], ['catalog_supplier_materials', '供应商'], ['catalog_pending_items', '待完善'],
 ] as const
 let requestId = 0
 const mobileQuery = window.matchMedia('(max-width: 700px)')
@@ -175,6 +181,7 @@ function open(row: CatalogRow | null) {
   selected.value = row
   formError.value = ''
   const initial: CatalogRow = isPending.value ? JSON.parse(row?.data_json || '{}') : row || {}
+  initialForm.value = initial
   form.value = Object.fromEntries((editor.value?.fields || []).filter(field => field.editable).map(field => [field.name, initial[field.name] ?? '']))
   if (editor.value?.name === 'catalog_products') form.value.status = initial.status_override || initial.status || 'AUTO'
   dialog.value = true
@@ -284,13 +291,13 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
       </section>
       <ElDialog v-model="dialog" :title="isPending ? `补充${editor?.label || ''}资料` : `${active?.editable ? (selected ? '编辑' : '新增') : '查看'}${active?.label || ''}`" width="640px" class="catalog-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
         <template v-if="editor?.editable">
-          <ElAlert v-if="isPending && selected?.source_label" :title="selected.source_label" :description="selected.source_type === 'demand_supplier' ? '以下为要货明细生成的供应商候选资料，请核对物料和供应商名称，补充联系电话及保存条件后保存。' : '以下为盘点原始数据生成的候选资料，请核对名称和标准单位后确认。'" type="info" :closable="false" show-icon class="page-alert" />
+          <ElAlert v-if="isPending && selected?.source_label" :title="selected.source_label" :description="pendingDeliverySupplier ? '请补齐供应商、联系电话和保存条件。正式资料中已填写的内容会保留。' : selected.source_type === 'demand_supplier' ? '以下为要货明细生成的供应商候选资料，请核对物料和供应商名称，补充联系电话及保存条件后保存。' : '以下为盘点原始数据生成的候选资料，请核对名称和标准单位后确认。'" type="info" :closable="false" show-icon class="page-alert" />
           <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="page-alert" />
           <ElForm label-position="top" @submit.prevent="save">
             <ElFormItem v-for="field in lockedFields" :key="field.name" :label="field.label" :required="field.required" :for="`catalog-${field.name}`">
               <ElInput :id="`catalog-${field.name}`" :model-value="selected?.[field.name] ?? ''" :aria-label="field.label" disabled />
             </ElFormItem>
-            <ElFormItem v-for="field in formFields" :key="field.name" :label="field.label" :required="field.required" :for="`catalog-${field.name}`">
+            <ElFormItem v-for="field in formFields" :key="field.name" :label="field.label" :required="field.required || (pendingDeliverySupplier && supplierFields.includes(field.name))" :for="`catalog-${field.name}`">
               <template v-if="editor?.name === 'catalog_delivery_options' && field.name === 'material_code'">
               <ElSelect :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="物料编码" filterable remote :remote-method="query => searchDeliveryMaterials(query)" :loading="deliveryMaterialsLoading" :disabled="busy" placeholder="输入物料名称或编码搜索" style="width:100%" @change="selectDeliveryMaterial">
                 <ElOption v-for="material in deliveryMaterialOptions" :key="material.code" :label="`${material.name}（${material.code}）`" :value="material.code" />
@@ -300,15 +307,16 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
               <ElSelect v-else-if="unitFields.includes(field.name)" :id="`catalog-${field.name}`" v-model="form[field.name]" :aria-label="field.label" filterable allow-create default-first-option clearable :reserve-keyword="false" :disabled="busy" placeholder="选择或输入单位" style="width:100%">
                 <ElOption v-for="unit in unitOptions(field.name)" :key="unit" :label="unit" :value="unit" />
               </ElSelect>
-              <ElSelect v-else-if="editor?.name === 'catalog_supplier_materials' && field.name === 'storage_condition'" :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="保存条件" :disabled="busy" placeholder="请选择保存条件" style="width:100%">
+              <ElSelect v-else-if="(editor?.name === 'catalog_supplier_materials' || editor?.name === 'catalog_delivery_suppliers') && field.name === 'storage_condition'" :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="保存条件" :disabled="busy || preserveSupplierField(field.name)" placeholder="请选择保存条件" style="width:100%">
                 <ElOption label="常温" value="常温" />
                 <ElOption label="冷冻" value="冷冻" />
+                <ElOption v-if="editor?.name === 'catalog_delivery_suppliers'" label="冷藏" value="冷藏" />
               </ElSelect>
               <ElSelect v-else-if="field.type === 'status'" :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="状态" :disabled="busy" style="width:100%">
                 <ElOption :label="`自动：${Number(selected?.recipe_line_count) > 0 ? '已记录' : '未记录'}`" value="AUTO" />
                 <ElOption v-for="status in statuses" :key="status" :label="statusLabel(status)" :value="status" />
               </ElSelect>
-              <ElInput v-else :id="`catalog-${field.name}`" v-model="form[field.name]" :aria-label="field.label" :disabled="busy || (isPending && !!editor?.keys.includes(field.name))" :maxlength="4000" :type="field.name === 'specification' ? 'textarea' : 'text'" :rows="3" :inputmode="field.type === 'decimal' ? 'decimal' : 'text'" />
+              <ElInput v-else :id="`catalog-${field.name}`" v-model="form[field.name]" :aria-label="field.label" :disabled="busy || preserveSupplierField(field.name) || (isPending && !!editor?.keys.includes(field.name))" :maxlength="4000" :type="field.name === 'specification' ? 'textarea' : 'text'" :rows="3" :inputmode="field.type === 'decimal' ? 'decimal' : 'text'" />
             </ElFormItem>
           </ElForm>
         </template>

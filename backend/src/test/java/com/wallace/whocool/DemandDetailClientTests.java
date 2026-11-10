@@ -104,6 +104,22 @@ class DemandDetailClientTests {
             }
         }
     }
+    @Test void driverListMatchesNativePaginationRequests() throws Exception {
+        try (var server = new Upstream()) {
+            var client = server.client();
+            client.driverPage(account(), "password", 1, null);
+            client.driverPage(account(), "password", 2, null);
+            client.driverPage(account(), "password", 1, YearMonth.of(2026, 10));
+
+            assertThat(server.paths).containsExactly(ManyibaoClient.LOGIN, ManyibaoClient.PROFILE,
+                    ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST);
+            assertThat(server.detailBodies).containsExactly(
+                    "{\"page\":{\"pageSize\":30,\"currentPage\":1},\"evaluationStatus\":\"\"}",
+                    "{\"page\":{\"pageSize\":30,\"currentPage\":2},\"evaluationStatus\":\"\"}",
+                    "{\"page\":{\"pageSize\":30,\"currentPage\":1},\"deliveryDateBegin\":\"2026-10-01\",\"deliveryDateEnd\":\"2026-10-31\",\"evaluationStatus\":\"\"}");
+        }
+    }
+
     class Upstream implements AutoCloseable{
         final HttpServer server;final List<String> paths=new ArrayList<>(),detailBodies=new ArrayList<>();
         final List<Map<String,String>> detailHeaders=new ArrayList<>();
@@ -116,6 +132,12 @@ class DemandDetailClientTests {
                 Object data;
                 if(path.equals(ManyibaoClient.LOGIN))data=Map.of("token","synthetic-token");
                 else if(path.equals(ManyibaoClient.PROFILE))data=Map.of("loginUser",Map.of("sysUser",Map.of("id",1,"username","fixture","storeId","101")));
+                else if (path.equals(ManyibaoClient.DRIVER_LIST)) {
+                    assertThat(exchange.getRequestMethod()).isEqualTo("POST");
+                    detailBodies.add(body);
+                    int page = json.readTree(body).path("page").path("currentPage").asInt();
+                    data = Map.of("total", 0, "size", 30, "current", page, "pages", 0, "records", List.of());
+                }
                 else{
                     assertThat(exchange.getRequestMethod()).isEqualTo("POST");
                     assertThat(exchange.getRequestHeaders().getFirst("xweb_xhr")).isEqualTo("1");

@@ -1558,7 +1558,8 @@ class WallaceWhocoolApplicationTests {
     }
 
 
-    private record LedgerFixture(String id,String materialId,String createdAt,String quantity,String batch) { }
+    private record LedgerFixture(String id,String materialId,String createdAt,String sentQuantity,String thirdBatch,
+            String materialQuantity,String batch) { }
 
     private com.wallace.whocool.vo.DemandModels.Detail ledgerDetail(
             com.wallace.whocool.vo.DemandModels.Delivery delivery,List<LedgerFixture> rows) {
@@ -1572,9 +1573,14 @@ class WallaceWhocoolApplicationTests {
             var item=(tools.jackson.databind.node.ObjectNode)raw.path("data").path("list").get(index);
             item.put("tenancyId","ledger-fixture");
             item.put("createTime",fixture.createdAt());
-            item.put("deliveNum",fixture.quantity());
-            if ("000302".equals(fixture.batch())) item.put("sendUnitName","包");
-            item.put("thirdBatchNo",fixture.batch());
+            item.put("deliveNum",fixture.sentQuantity());
+            if (fixture.sentQuantity() == null) {
+                item.putNull("materialDeliveryQty");
+                item.put("materialQty",fixture.materialQuantity());
+            }
+            if ("000302".equals(fixture.thirdBatch()) || "000304".equals(fixture.batch())) item.put("sendUnitName","包");
+            item.put("thirdBatchNo",fixture.thirdBatch());
+            item.put("batchNo",fixture.batch());
         }
         return new com.wallace.whocool.vo.DemandModels.Detail(delivery,lines,JSON.writeValueAsString(raw));
     }
@@ -1593,12 +1599,14 @@ class WallaceWhocoolApplicationTests {
         var first=demandDelivery("9801","","101");
         var second=demandDelivery("9802","","101");
         var older=ledgerDetail(first,List.of(
-            new LedgerFixture("991",frozen,"2026-08-01 09:10:11","1","000301"),
-            new LedgerFixture("992",dry,"2026-08-02 09:10:11",null,""),
-            new LedgerFixture("993",unknown,"2026-08-03 09:10:11","7","")));
+            new LedgerFixture("991",frozen,"2026-08-01 09:10:11","1","000301",null,null),
+            new LedgerFixture("992",dry,"2026-08-02 09:10:11",null,null,"0.3333",null),
+            new LedgerFixture("993",unknown,"2026-08-03 09:10:11","7","",null,null),
+            new LedgerFixture("995",dry,"2026-08-05 09:10:11",null," ","0","000304"),
+            new LedgerFixture("996",dry,"2026-08-06 09:10:11",null,null,null,null)));
         var newer=ledgerDetail(second,List.of(
-            new LedgerFixture("991",frozen,"2026-08-04 09:10:11","2.25","000302"),
-            new LedgerFixture("994",chilled,"2026-08-01 08:10:11","4","000303")));
+            new LedgerFixture("991",frozen,"2026-08-04 09:10:11","2.25","000302",null,"999999"),
+            new LedgerFixture("994",chilled,"2026-08-01 08:10:11","4","000303",null,null)));
         when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(
             new com.wallace.whocool.vo.PageView<>(List.of(first,second),2,1,30));
         when(demandGateway.demandDetails(any(),anyString(),eq(first))).thenReturn(List.of(older));
@@ -1627,7 +1635,15 @@ class WallaceWhocoolApplicationTests {
             assertThat(cold.get(1).path("specification").asString()).isEqualTo("25片/包；1.875kg/包");
             assertThat(cold.get(1).path("batchNumber").asString()).isEqualTo("000302");
             assertThat(cold.get(1).path("phone").asString()).isEqualTo("0539-0000000");
-            assertThat(result.body().path("dry").get(0).path("quantity").isNull()).isTrue();
+            var dryRows=result.body().path("dry");
+            assertThat(dryRows.size()).isEqualTo(3);
+            assertThat(dryRows.get(0).path("quantity").asString()).isEqualTo("0.3333");
+            assertThat(dryRows.get(0).path("batchNumber").asString()).isEmpty();
+            assertThat(dryRows.get(1).path("quantity").asString()).isEqualTo("0");
+            assertThat(dryRows.get(1).path("quantityUnit").asString()).isEqualTo("箱");
+            assertThat(dryRows.get(1).path("specification").asString()).isEqualTo("6包/箱");
+            assertThat(dryRows.get(1).path("batchNumber").asString()).isEqualTo("000304");
+            assertThat(dryRows.get(2).path("quantity").isNull()).isTrue();
             assertThat(result.body().path("unclassified").get(0).path("materialId").asString()).isEqualTo(unknown);
 
             var selected=owner.request("POST",base+"/ledger",Map.of("deliveryIds",List.of(first.id())),true);
@@ -1639,6 +1655,154 @@ class WallaceWhocoolApplicationTests {
         } finally {
             jdbc.update("DELETE FROM catalog_supplier_materials WHERE manyibao_material_id IN (?,?,?)",frozen,chilled,dry);
             jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'manyibao_material_id'=?",unknown);
+        }
+    }
+
+    @Test
+    void driverOrderUsesBatchAndStockWithoutCountingTheSameLegacyChildTwice() throws Exception {
+        createAccount("driver-ledger-owner@example.com",userRoleId);
+        String code="DRIVER-TEST", stockCode="DRIVER-STOCK", alias="DRIVER-OLD-ID";
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES(?,?,?)",stockCode,"盘点物料","个");
+        jdbc.update("""
+            INSERT INTO catalog_delivery_options(delivery_code,material_code,delivery_name,delivery_unit,conversion_factor,conversion_unit)
+            VALUES (?,?,'配送表名称','包',6,'个')
+            """,code,stockCode);
+        jdbc.update("""
+            INSERT INTO catalog_delivery_suppliers(delivery_code,material_name,supplier_name,contact_phone,storage_condition)
+            VALUES (?,'迁移时名称','配送供应商','0539-0000000','常温')
+            """,code);
+        jdbc.update("INSERT INTO catalog_delivery_supplier_aliases(manyibao_material_id,delivery_code) VALUES (?,?)",alias,code);
+        var old=demandDelivery("9810","","101");
+        var driver=new com.wallace.whocool.vo.DemandModels.Delivery("driver:9811",old.storeId(),old.storeName(),
+            "YS-DRIVER","YS-DRIVER",old.deliverDate(),"","","delivery_driver_order");
+        String raw=JSON.writeValueAsString(Map.of("code",200,"data",Map.of(
+            "info",Map.of("id",9811,"storeId",driver.storeId(),"storeName",driver.storeName(),"billNo",driver.billNo(),
+                "billType",driver.billType(),"deliveryDate",driver.deliverDate().toString()),
+            "list",List.of(Map.of("id",1,"billId",9811,"billNo",driver.billNo(),"xcCode",old.billNo(),
+                "materialCode",code,"materialName","远端名称","materialSpec","6个/包","unitName","包","deliveNum","2",
+                "vbatchCode","000315")))));
+        var parsed=new com.wallace.whocool.service.ManyibaoResponseParser(JSON).driverDetail(raw,driver);
+        var month=java.time.YearMonth.from(old.deliverDate());
+        when(demandGateway.driverPage(any(),anyString(),eq(1),eq(month))).thenReturn(
+            new com.wallace.whocool.vo.PageView<>(List.of(driver),1,1,30));
+        when(demandGateway.demandPage(any(),anyString(),eq(1))).thenReturn(
+            new com.wallace.whocool.vo.PageView<>(List.of(old),1,1,30));
+        when(demandGateway.demandDetails(any(),anyString(),eq(driver))).thenReturn(List.of(parsed));
+        when(demandGateway.demandDetails(any(),anyString(),eq(old))).thenReturn(List.of(ledgerDetail(old,List.of(
+            new LedgerFixture("9812",alias,old.deliverDate()+" 09:10:11","3","000314",null,null)))));
+        try(Browser owner=new Browser()) {
+            owner.login("driver-ledger-owner@example.com");
+            var account=owner.request("POST","/manyibao-accounts",Map.of("username","driver-store","password","private-password",
+                "remark","","provinceCode","13","cityCode","130900"),true);
+            assertThat(account.status()).isEqualTo(201);
+            String base="/manyibao-accounts/"+account.body().path("id").asLong()+"/demand";
+            var listed=owner.request("POST",base+"/query?source=driver&month="+month,null,true);
+            assertThat(listed.status()).isEqualTo(200);
+            assertThat(listed.body().path("items").get(0).path("id").asString()).isEqualTo(driver.id());
+            assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
+            var oldLedger=owner.request("POST",base+"/ledger",Map.of("deliveryIds",List.of(old.id())),true);
+            assertThat(oldLedger.body().path("dry").get(0).path("productName").asString()).isEqualTo("配送表名称");
+
+            var both=Map.of("deliveryIds",List.of(driver.id(),old.id()));
+            var summary=owner.request("POST",base+"/summary",both,true);
+            assertThat(summary.status()).isEqualTo(200);
+            assertThat(summary.body().path("lineCount").asInt()).isEqualTo(1);
+            assertThat(summary.body().path("stock").get(0).path("quantity").asString()).isEqualTo("12");
+            var ledger=owner.request("POST",base+"/ledger",both,true);
+            assertThat(ledger.status()).isEqualTo(200);
+            var row=ledger.body().path("dry").get(0);
+            assertThat(row.path("batchNumber").asString()).isEqualTo("000315");
+            assertThat(row.path("productName").asString()).isEqualTo("配送表名称");
+            assertThat(row.path("quantityUnit").asString()).isEqualTo("包");
+            verify(demandGateway,times(1)).demandDetails(any(),anyString(),eq(driver));
+        } finally {
+            jdbc.update("DELETE FROM catalog_delivery_supplier_aliases WHERE delivery_code=?",code);
+            jdbc.update("DELETE FROM catalog_delivery_suppliers WHERE delivery_code=?",code);
+            jdbc.update("DELETE FROM catalog_delivery_options WHERE delivery_code=?",code);
+            jdbc.update("DELETE FROM catalog_materials WHERE code=?",stockCode);
+        }
+    }
+
+    @Test
+    void driverSummaryStagesOneSupplierDraftPerCodeAndCompletionOnlyFillsMissingFields() throws Exception {
+        String login="driver-supplier-owner@example.com";
+        createAccount(login,userRoleId);
+        String fresh="DRIVER-SUPPLIER-NEW", partial="DRIVER-SUPPLIER-PART", complete="DRIVER-SUPPLIER-FULL";
+        jdbc.update("""
+            INSERT INTO catalog_delivery_suppliers(delivery_code,material_name,supplier_name,contact_phone,storage_condition)
+            VALUES (?,'正式名称','  正式供应商  ',E'\t',NULL),(?,'完整名称','完整供应商','010-12345678','常温')
+            """,partial,complete);
+
+        var driver=new com.wallace.whocool.vo.DemandModels.Delivery("driver:9821","101","门店","YS-SUPPLIER",
+                "YS-SUPPLIER",LocalDate.of(2026,10,29),"","","delivery_driver_order");
+        var lines=new java.util.ArrayList<Map<String,Object>>();
+        for (String code : List.of(fresh,partial,complete,partial)) {
+            lines.add(Map.of("id",lines.size()+1,"billId",9821,"billNo",driver.billNo(),"xcCode","XC9821",
+                    "materialCode",code,"materialName","远端名称","unitName",lines.size()==3?"袋":"包","deliveNum","2"));
+        }
+        String raw=JSON.writeValueAsString(Map.of("code",200,"data",Map.of(
+                "info",Map.of("id",9821,"storeId",driver.storeId(),"storeName",driver.storeName(),"billNo",driver.billNo(),
+                        "billType",driver.billType(),"deliveryDate",driver.deliverDate().toString()),"list",lines)));
+        var detail=new com.wallace.whocool.service.ManyibaoResponseParser(JSON).driverDetail(raw,driver);
+        when(demandGateway.driverPage(any(),anyString(),eq(1),isNull())).thenReturn(
+                new com.wallace.whocool.vo.PageView<>(List.of(driver),1,1,30));
+        when(demandGateway.demandDetails(any(),anyString(),eq(driver))).thenReturn(List.of(detail));
+
+        String drafts="SELECT count(*) FROM catalog_pending_items WHERE target_table='catalog_delivery_suppliers' AND record_key->>'delivery_code' LIKE 'DRIVER-SUPPLIER-%'";
+        try (Browser owner=new Browser(); Browser admin=new Browser()) {
+            owner.login(login);
+            admin.login("admin");
+            var account=owner.request("POST","/manyibao-accounts",Map.of("username","driver-supplier-store",
+                    "password","private-password","remark","","provinceCode","13","cityCode","130900"),true);
+            assertThat(account.status()).isEqualTo(201);
+            String base="/manyibao-accounts/"+account.body().path("id").asLong()+"/demand";
+            assertThat(owner.request("POST",base+"/query?source=driver",null,true).status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject(drafts,Integer.class)).isZero();
+            var selection=Map.of("deliveryIds",List.of(driver.id()));
+            assertThat(owner.request("POST",base+"/summary",selection,true).status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject(drafts,Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_suppliers WHERE delivery_code=?",Integer.class,fresh)).isZero();
+
+            var items=admin.request("GET","/admin/catalog/pending?query=DRIVER-SUPPLIER-",null,false).body().path("items");
+            var supplierDrafts=new java.util.HashMap<String,JsonNode>();
+            items.forEach(item -> {
+                if (item.path("target_table").asString().equals("catalog_delivery_suppliers")) {
+                    supplierDrafts.put(item.path("record_code").asString(),item);
+                }
+            });
+            assertThat(supplierDrafts).containsOnlyKeys(fresh,partial);
+            var newDraft=supplierDrafts.get(fresh);
+            assertThat(newDraft.path("action").asString()).isEqualTo("create");
+            assertThat(newDraft.path("missing_labels").asString()).isEqualTo("供应商、联系电话、保存条件");
+            assertThat(newDraft.path("source_label").asString()).startsWith("要货：");
+            var partialDraft=supplierDrafts.get(partial);
+            assertThat(partialDraft.path("action").asString()).isEqualTo("update");
+            assertThat(partialDraft.path("missing_labels").asString()).isEqualTo("联系电话、保存条件");
+            assertThat(JSON.readTree(partialDraft.path("data_json").asString()).path("supplier_name").asString()).isEqualTo("  正式供应商  ");
+
+            jdbc.update("UPDATE catalog_delivery_suppliers SET contact_phone='010-99999999' WHERE delivery_code=?",partial);
+            assertThat(owner.request("POST",base+"/summary",selection,true).status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject(drafts,Integer.class)).isEqualTo(2);
+            String partialPath="/admin/catalog/pending/"+partialDraft.path("id").asLong()+"/complete";
+            var values=Map.of("delivery_code",partial,"material_name","不应覆盖","supplier_name","不应覆盖",
+                    "contact_phone","不应覆盖","storage_condition","冷藏");
+            assertThat(admin.request("POST",partialPath,Map.of("version",partialDraft.path("version").asString(),"values",values),true).status()).isEqualTo(204);
+            var row=jdbc.queryForMap("SELECT material_name,supplier_name,contact_phone,storage_condition FROM catalog_delivery_suppliers WHERE delivery_code=?",partial);
+            assertThat(row).containsEntry("material_name","正式名称").containsEntry("supplier_name","  正式供应商  ")
+                    .containsEntry("contact_phone","010-99999999").containsEntry("storage_condition","冷藏");
+
+            String newPath="/admin/catalog/pending/"+newDraft.path("id").asLong()+"/complete";
+            String version=newDraft.path("version").asString();
+            var newValues=new java.util.HashMap<>(Map.of("delivery_code",fresh,"material_name","新配送物料","supplier_name","新供应商",
+                    "contact_phone","010-12345678","storage_condition",""));
+            assertThat(admin.request("POST",newPath,Map.of("version",version,"values",newValues),true).status()).isEqualTo(400);
+            newValues.put("storage_condition","冷冻");
+            assertThat(admin.request("POST",newPath,Map.of("version",version,"values",newValues),true).status()).isEqualTo(204);
+            assertThat(owner.request("POST",base+"/summary",selection,true).status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject(drafts,Integer.class)).isZero();
+        } finally {
+            jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'delivery_code' IN (?,?,?)",fresh,partial,complete);
+            jdbc.update("DELETE FROM catalog_delivery_suppliers WHERE delivery_code IN (?,?,?)",fresh,partial,complete);
         }
     }
 

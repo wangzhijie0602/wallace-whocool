@@ -8,6 +8,11 @@ export interface DemandGroup {
   info: DemandDelivery
   children: DemandDelivery[]
 }
+export function selectedDemandGroups(groups: DemandGroup[], retained: DemandGroup[], selected: Set<string>) {
+  return [...new Map([...retained, ...groups].map(group => [group.key, group])).values()]
+    .filter(group => selected.has(group.key))
+}
+
 export function demandFormatLabel(group: DemandGroup): string {
   if (group.format === 'single') return '逐条配送'
   return group.orderNo.startsWith('YS') ? '司机送货单' : '合并要货'

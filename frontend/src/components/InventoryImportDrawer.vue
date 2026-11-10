@@ -9,7 +9,7 @@ import { demandApi } from '../api/demand'
 import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
 import { scrapApi } from '../api/scrap'
 import { errorMessage } from '../api/errors'
-import { demandFormatLabel, groupDemand } from '../utils/demand'
+import { demandFormatLabel, groupDemand, selectedDemandGroups, type DemandGroup } from '../utils/demand'
 import { scrapStatus } from '../utils/scrap'
 import { prepareInventoryImport, type ImportSource, type InventoryImportKind, type InventoryImportPayload } from '../utils/inventory-import'
 
@@ -32,6 +32,8 @@ const changedMessage = computed(() => `${purchase.value ? '货单' : '报废单'
 const rows = ref<(DemandDelivery | ScrapBill)[]>([]), total = ref(0), loadedPage = ref(0), pendingPage = ref(0)
 const loading = ref(false), listError = ref(''), needsRefresh = ref(false)
 const month = ref<string | null>(null), search = ref(''), selected = ref(new Set<string>())
+const retained = ref<DemandGroup[]>([])
+let requestedMonth: string | null = null
 const calculating = ref(false), calculationError = ref(''), sources = ref<ImportSource[] | null>(null)
 const warnings = ref<string[]>([]), resultDescription = ref('')
 const resultTab = ref<'issues' | 'preview'>('issues')
@@ -59,7 +61,7 @@ const visibleBills = computed(() => {
   return bills.value.filter(bill => (!month.value || bill.billDate.startsWith(month.value + '-'))
     && (!query || [bill.billNo, bill.storeName, bill.reason, scrapStatus(bill.status)].join(' ').toLocaleLowerCase().includes(query)))
 })
-const selectedGroups = computed(() => groups.value.filter(group => selected.value.has(group.key)))
+const selectedGroups = computed(() => selectedDemandGroups(groups.value, retained.value, selected.value))
 const selectedBills = computed(() => bills.value.filter(bill => selected.value.has(bill.id)))
 const selectedIds = computed(() => purchase.value ? [...new Set(selectedGroups.value.flatMap(group => group.children.map(child => child.id)))] : selectedBills.value.map(bill => bill.id))
 const visibleKeys = computed(() => purchase.value ? visible.value.map(group => group.key) : visibleBills.value.map(bill => bill.id))
@@ -106,36 +108,35 @@ function selectVisible() {
   for (const key of visibleKeys.value) { if (remove) next.delete(key); else next.add(key) }
   selected.value = next
 }
-async function fetchPage(refresh = false) {
-  if (!current() || loading.value || calculating.value || (!refresh && (needsRefresh.value || !hasMore.value))) return
+async function fetchPage(refresh = false, keepSelection = false) {
+  if (!current() || (!refresh && (loading.value || calculating.value || needsRefresh.value || !hasMore.value))) return
   listController.abort(); listController = new AbortController()
   const signal = listController.signal, token = ++listGeneration
+  const requestMonth = month.value
+  requestedMonth = requestMonth
   if (refresh) {
-    invalidateCalculation(); selected.value = new Set(); rows.value = []
+    retained.value = keepSelection ? selectedGroups.value : []
+    invalidateCalculation()
+    if (!keepSelection) selected.value = new Set()
+    rows.value = []
     total.value = 0; loadedPage.value = 0; needsRefresh.value = false
   }
   loading.value = true; listError.value = ''
   try {
-    // 进货沿用要货页的上海日期分段规则，每页仍为30条。
-    const day = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', day: 'numeric' }).format(new Date()))
-    const initialPages = purchase.value ? (day <= 10 ? 1 : day <= 20 ? 2 : 3) : 1
     const pageSize = purchase.value ? 30 : 10
-    for (let index = 0; index < (refresh ? initialPages : 1); index++) {
-      const page = loadedPage.value + 1
-      pendingPage.value = page
-      const { data } = await (purchase.value ? demandApi.query(context[0], page, signal) : scrapApi.query(context[0], page, signal))
-      if (!current() || token !== listGeneration || signal.aborted) return
-      const known = new Set(rows.value.map(row => row.id))
-      if (data.page !== page || data.size !== pageSize || !Number.isSafeInteger(data.total) || data.total < 0
-        || data.items.length !== Math.min(pageSize, Math.max(0, data.total - (page - 1) * pageSize))
-        || (loadedPage.value > 0 && total.value !== data.total)
-        || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
-        needsRefresh.value = true
-        throw new Error(changedMessage.value)
-      }
-      rows.value = [...rows.value, ...data.items]; total.value = data.total; loadedPage.value = page
-      if (!hasMore.value) break
+    const page = loadedPage.value + 1
+    pendingPage.value = page
+    const { data } = await (purchase.value ? demandApi.query(context[0], page, signal, requestMonth) : scrapApi.query(context[0], page, signal))
+    if (!current() || token !== listGeneration || signal.aborted) return
+    const known = new Set(rows.value.map(row => row.id))
+    if (data.page !== page || data.size !== pageSize || !Number.isSafeInteger(data.total) || data.total < 0
+      || data.items.length !== Math.min(pageSize, Math.max(0, data.total - (page - 1) * pageSize))
+      || (loadedPage.value > 0 && total.value !== data.total)
+      || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
+      needsRefresh.value = true
+      throw new Error(changedMessage.value)
     }
+    rows.value = [...rows.value, ...data.items]; total.value = data.total; loadedPage.value = page
   } catch (cause) {
     if (current() && token === listGeneration) listError.value = needsRefresh.value
       ? changedMessage.value : errorMessage(cause)
@@ -271,6 +272,7 @@ function stop() {
   alive = false; listGeneration++; calculationGeneration++
   listController.abort(); calculationController.abort()
 }
+watch(month, value => { if (purchase.value && value !== requestedMonth) void fetchPage(true, true) })
 onMounted(() => {
   if (listing.value) void fetchPage(true)
   else if (sales.value) void loadSalesRecords(1)
@@ -297,7 +299,7 @@ onBeforeUnmount(stop)
       </div>
       <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
       <div class="import-selection" aria-live="polite">
-        <span v-if="purchase">已选 <strong>{{ selectedGroups.length }}</strong> 张货单 / <strong>{{ selectedIds.length }}</strong> 张配送单</span>
+        <span v-if="purchase">已选 <strong>{{ selectedGroups.length }}</strong> 张货单 / <strong>{{ selectedIds.length }}</strong> 张{{ selectedIds.some(id => id.startsWith('driver:')) ? '来源单' : '配送单' }}</span>
         <span v-else>已选 <strong>{{ selectedIds.length }}</strong> 张报废单</span>
         <ElButton text :disabled="!visibleKeys.length || loading || needsRefresh" @click="selectVisible">{{ allSelected ? '取消选择筛选结果' : '全选筛选结果' }}</ElButton>
         <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>

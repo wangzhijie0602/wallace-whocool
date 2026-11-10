@@ -39,7 +39,8 @@ public class CatalogPendingService {
                     var source=json.readTree(rs.getString("source_json"));
                     String type=source.path("type").asString("");
                     row.put("source_type",type);
-                    row.put("source_label",(type.equals("demand_supplier")?"要货：":"盘点：")+source.path("storeName").asString("")+" · "+source.path("date").asString("")+" · "+source.path("billNo").asString(""));
+                    boolean demandSource=type.equals("demand_supplier") || type.equals("demand_delivery_supplier");
+                    row.put("source_label",(demandSource?"要货：":"盘点：")+source.path("storeName").asString("")+" · "+source.path("date").asString("")+" · "+source.path("billNo").asString(""));
                 }
                 row.put("data_json",json.writeValueAsString(data));row.put("keys_json",json.writeValueAsString(key));
                 row.put("created_at",rs.getObject("created_at",java.time.OffsetDateTime.class).toString());
@@ -59,13 +60,43 @@ public class CatalogPendingService {
         if(!table.editable() || request.values()==null || key.entrySet().stream().anyMatch(entry->!Objects.equals(entry.getValue(),request.values().get(entry.getKey()))))
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","资料类型或编码不符合要求");
         // 复用正式表的字段白名单、必填、数值、外键及权限校验；失败时待完善内容原样保留。
-        if("update".equals(row.get("action")) && !table.name().equals("catalog_delivery_options")) {
+        if (table.name().equals("catalog_delivery_suppliers")) {
+            completeDeliverySupplier(actor,key,request.values());
+        } else if("update".equals(row.get("action")) && !table.name().equals("catalog_delivery_options")) {
             var values=new LinkedHashMap<>(request.values());var formalKey=new LinkedHashMap<String,String>();
             for(String field:table.keys()) {formalKey.put(field,values.remove(field));}
             catalog.update(actor,table.name(),new CatalogAdministrationService.Mutation(formalKey,values,(String)row.get("base_version")));
         } else catalog.create(actor,table.name(),new CatalogAdministrationService.Mutation(null,request.values(),null));
         jdbc.update("DELETE FROM catalog_pending_items WHERE id=?",id);
     }
+    private void completeDeliverySupplier(long actor,Map<String,String> key,Map<String,String> submitted) {
+        var current=jdbc.queryForList("""
+            SELECT supplier_name,contact_phone,storage_condition,xmin::text AS version
+            FROM catalog_delivery_suppliers WHERE delivery_code=? FOR UPDATE
+            """,key.get("delivery_code"));
+        var required=CatalogAdministrationService.DELIVERY_SUPPLIER_FIELDS;
+        if (current.isEmpty()) {
+            requireSupplierFields(submitted,required);
+            catalog.create(actor,"catalog_delivery_suppliers",new CatalogAdministrationService.Mutation(null,submitted,null));
+            return;
+        }
+        var existing=current.getFirst();
+        var missing=required.stream().filter(field -> !hasText((String)existing.get(field))).toList();
+        if (missing.isEmpty()) return;
+        requireSupplierFields(submitted,missing);
+        var values=new LinkedHashMap<String,String>();
+        missing.forEach(field -> values.put(field,submitted.get(field)));
+        catalog.fillDeliverySupplier(actor,new CatalogAdministrationService.Mutation(key,values,(String)existing.get("version")));
+    }
+
+    private static void requireSupplierFields(Map<String,String> values,List<String> fields) {
+        if (fields.stream().anyMatch(field -> !hasText(values.get(field)))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","请补齐供应商、联系电话和保存条件");
+        }
+    }
+
+    private static boolean hasText(String value) { return value!=null && !value.isBlank(); }
+
     private Map<String,String> stringMap(String value) {
         Map<?,?> raw=json.readValue(value,Map.class);Map<String,String> result=new LinkedHashMap<>();
         raw.forEach((key,item)->result.put(key.toString(),item==null?null:item.toString()));return result;

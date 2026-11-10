@@ -18,6 +18,7 @@ export interface DemandPage {
 export interface DemandLine {
   materialId?: string
   supplierName?: string
+  deliveryBillNo?: string
   id: string
   code: string
   name: string
@@ -43,7 +44,7 @@ export interface DemandLedgerRow {
 export interface DemandLedger {
   frozen: DemandLedgerRow[]
   dry: DemandLedgerRow[]
-  unclassified: { materialId: string; productName: string; count: number }[]
+  unclassified: { materialId: string; productName: string; count: number; deliveryCode?: string }[]
 }
 
 export interface DemandMapping {

@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CatalogAdministrationService {
+    static final List<String> DELIVERY_SUPPLIER_FIELDS=List.of("supplier_name","contact_phone","storage_condition");
     public record Page(List<Map<String,String>> items, long total, int page, int size) {}
     public record Mutation(Map<String,String> keys, Map<String,String> values, String version) {}
     private final JdbcTemplate jdbc;
@@ -87,12 +88,23 @@ public class CatalogAdministrationService {
     public void update(long actor, String name, Mutation request) {
         requireAdmin(actor);
         var table=writable(name);
-        var values=validate(table,request,false);
+        updateFields(table,request,validate(table,request,false));
+    }
+
+    void fillDeliverySupplier(long actor, Mutation request) {
+        requireAdmin(actor);
+        var table=CatalogTables.require("catalog_delivery_suppliers");
+        var fields=table.fields().stream().filter(field -> DELIVERY_SUPPLIER_FIELDS.contains(field.name())
+                && request.values().containsKey(field.name())).toList();
+        updateFields(table,request,validate(table,request,fields));
+    }
+
+    private void updateFields(CatalogTables.Table table, Mutation request, Map<String,Object> values) {
         var parameters=new ArrayList<Object>(values.values());
         String where=keys(table,request,parameters);
-        if(name.equals("catalog_recipe_lines")) lockRecipe(request,(String)values.get("product_code"));
+        if(table.name().equals("catalog_recipe_lines")) lockRecipe(request,(String)values.get("product_code"));
         try {
-            int count=jdbc.update("UPDATE "+name+" SET "+values.keySet().stream().map(f -> f+"=?").collect(Collectors.joining(","))+where,parameters.toArray());
+            int count=jdbc.update("UPDATE "+table.name()+" SET "+values.keySet().stream().map(f -> f+"=?").collect(Collectors.joining(","))+where,parameters.toArray());
             if (count!=1) throw conflict("该记录已被修改或删除，请刷新后重新编辑");
         } catch (DataIntegrityViolationException ex) { throw conflict("关联商品或物料不存在，或字段不符合要求，请核对后保存"); }
     }
@@ -117,9 +129,13 @@ public class CatalogAdministrationService {
     }
 
     private Map<String,Object> validate(CatalogTables.Table table, Mutation request, boolean creating) {
+        var allowed=table.fields().stream().filter(f -> f.editable() && (creating || !table.keys().contains(f.name()))).toList();
+        return validate(table,request,allowed);
+    }
+
+    private Map<String,Object> validate(CatalogTables.Table table, Mutation request, List<CatalogTables.Field> allowed) {
         if (request==null || request.values()==null) invalid("请填写资料");
         Map<String,Object> result=new LinkedHashMap<>();
-        var allowed=table.fields().stream().filter(f -> f.editable() && (creating || !table.keys().contains(f.name()))).toList();
         if (!allowed.stream().map(CatalogTables.Field::name).collect(Collectors.toSet()).equals(request.values().keySet())) invalid("字段不符合要求，请刷新页面");
         for (var field:allowed) {
             String value=request.values().get(field.name());
@@ -128,7 +144,11 @@ public class CatalogAdministrationService {
             if (field.required() && (value==null || value.isEmpty())) invalid("请填写"+field.label());
             Object parsed=value==null || value.isEmpty() ? null : value;
             if(field.name().equals("status") && parsed!=null && !CatalogTables.SPECIAL_STATUSES.contains(parsed)) invalid("请选择自动记录状态或已有特殊状态，记录状态由配方决定");
-            if(field.name().equals("storage_condition") && (parsed==null || !List.of("常温","冷冻").contains(parsed))) invalid("保存条件只能选择常温或冷冻");
+            if (field.name().equals("storage_condition")) {
+                if (table.name().equals("catalog_delivery_suppliers")) {
+                    if (parsed!=null && !List.of("常温","冷藏","冷冻").contains(parsed)) invalid("保存条件只能选择常温、冷藏或冷冻");
+                } else if (parsed==null || !List.of("常温","冷冻").contains(parsed)) invalid("保存条件只能选择常温或冷冻");
+            }
             if ("decimal".equals(field.type())) {
                 try {
                     var number=new BigDecimal(value);

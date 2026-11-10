@@ -50,11 +50,13 @@ public class ManyibaoClient {
     public static final String DEMAND_LIST = "/pss/applets/business/deliver/get_list";
     public static final String DEMAND_MERGED = "/pss/applets/business/deliver/getMergeOne";
     public static final String DEMAND_SINGLE = "/pss/applets/business/deliver/get_one";
+    public static final String DRIVER_LIST = "/pss/applets/business/deliverOrder/getList";
+    public static final String DRIVER_DETAIL = "/pss/applets/business/deliverOrder/getOne";
     public static final String SCRAP_LIST = "/pss/applets/business/inventory/store/scrap/get_list";
     public static final String SCRAP_DETAIL = "/pss/applets/business/inventory/store/scrap/get_one";
     public static final String SCRAP_CATALOG = "/pss/applets/business/inventory/store/scrap/get_scrap_material";
     private static final Set<String> ALLOWED = Set.of(SALES_MODULES, LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE,
-            SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
+            DRIVER_LIST, DRIVER_DETAIL, SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
     private final HttpClient testHttp;
     private final ManyibaoProxyPool proxies;
     private final SecureRandom random = new SecureRandom();
@@ -199,8 +201,34 @@ public class ManyibaoClient {
         return new PageView<>(items, total, page, 30,lastRawResponseJson);
     }
 
+    public synchronized PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,
+            java.time.YearMonth month) {
+        return withProxy(account,() -> {
+            if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid driver page");
+            Session session = session(account,password);
+            var body = ordered("page",ordered("pageSize",30,"currentPage",page));
+            if (month != null) {
+                body.put("deliveryDateBegin",month.atDay(1).toString());
+                body.put("deliveryDateEnd",month.atEndOfMonth().toString());
+            }
+            body.put("evaluationStatus","");
+            authenticated(account,session,password,DRIVER_LIST,body);
+            return parser.driverPage(lastRawResponseJson,session.storeId(),page,month);
+        });
+    }
+
+    private List<DemandModels.Detail> fetchDriverDetails(ManyibaoAccount account,String password,DemandModels.Delivery requested) {
+        String id = requested.id().substring(DemandModels.DRIVER_PREFIX.length());
+        if (!id.matches("[0-9]{1,32}")) throw malformedDemand();
+        Session session = session(account,password);
+        if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
+        authenticated(account,session,password,DRIVER_DETAIL,ordered("id",id));
+        return List.of(parser.driverDetail(lastRawResponseJson,requested));
+    }
+
     public synchronized List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
-        return withProxy(account, () -> fetchDemandDetails(account,password,requested));
+        return withProxy(account, () -> requested.usesDriverDetails()
+            ? fetchDriverDetails(account,password,requested) : fetchDemandDetails(account,password,requested));
     }
     private List<DemandModels.Detail> fetchDemandDetails(ManyibaoAccount account,String password,DemandModels.Delivery requested) {
         if (!requested.id().matches("[0-9]{1,32}")) throw malformedDemand();
@@ -445,7 +473,7 @@ public class ManyibaoClient {
         return testHttp.send(request,handler);
     }
     private JsonNode authenticated(ManyibaoAccount account, Session original,String password,String path,Object body) {
-        var reply=authenticatedReply(account,original,password,path,body,USER_AGENT);
+        var reply=authenticatedReply(account,original,password,path,body,driverPath(path)?SALES_USER_AGENT:USER_AGENT);
         lastRawResponseJson=reply.rawJson();
         return reply.node();
     }
@@ -471,6 +499,8 @@ public class ManyibaoClient {
     // 最新销售原始抓包：out/20261030-022129-ca6fa544；仅更新销售链路，其他模块保留自身原始契约。
     private static final String SALES_USER_AGENT = USER_AGENT.replace("0xf2541d41","0xf2541f38").replace("XWEB/25560","XWEB/25799");
     private static final String REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/376/page-frame.html";
+    private static final String DRIVER_REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/380/page-frame.html";
+    private static boolean driverPath(String path) { return path.equals(DRIVER_LIST) || path.equals(DRIVER_DETAIL); }
 
     private JsonNode request(long accountId,String path,Object body,String token) {return requestReply(accountId,path,body,token).node();}
     private Reply requestReply(long accountId,String path, Object body, String token) {
@@ -485,7 +515,7 @@ public class ManyibaoClient {
                     .timeout(Duration.ofSeconds(15)).header("language", "zh").header("User-Agent", userAgent)
                     .header("xweb_xhr", "1").header("Content-Type", "application/json").header("Accept", "*/*")
                     .header("Sec-Fetch-Site", "cross-site").header("Sec-Fetch-Mode", "cors").header("Sec-Fetch-Dest", "empty")
-                    .header("Referer", REFERER).header("Accept-Encoding", "gzip, deflate, br")
+                    .header("Referer", driverPath(path)?DRIVER_REFERER:REFERER).header("Accept-Encoding", "gzip, deflate, br")
                     .header("Accept-Language", "zh-CN,zh;q=0.9").header("Priority", "u=1, i");
             if (token != null) builder.header("x-token-mini", token).header("x-token", token);
             if (body == null) builder.GET();

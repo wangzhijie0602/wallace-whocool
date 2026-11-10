@@ -40,14 +40,33 @@ public class DemandSummaryService {
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_DEMAND_SELECTION","请选择不重复的货单后汇总");
         var selected=documents.documents(owner,account,ids).stream().collect(Collectors.toMap(item->item.remoteId(),Function.identity()));
         if(selected.size()!=ids.size())throw DemandService.missing();
-        List<DemandModels.Source> sources=new ArrayList<>();
-        for(String id:ids) {
-            var initial=selected.get(id);
+        // 先读司机主单，避免重复的 XC 再请求旧接口。
+        var driverDetails=new HashMap<String,DemandModels.CachedDetail>();
+        Set<List<String>> driverChildren=new HashSet<>();
+        for (String id : ids) {
+            var info=selected.get(id).info();
+            if (!info.usesDriverDetails()) continue;
             var detail=cache.detail(owner,account,id);
-            sources.add(new DemandModels.Source(initial.info(),detail.fetchedAt(),initial.rawDetailJson()!=null,detail.detail().lines()));
+            driverDetails.put(id,detail);
+            for (var line : detail.detail().lines()) driverChildren.add(childKey(info,line.deliveryBillNo()));
+        }
+        List<DemandModels.Source> sources=new ArrayList<>();
+        for (String id : ids) {
+            var initial=selected.get(id);
+            var info=initial.info();
+            var detail=driverDetails.get(id);
+            if (detail==null) {
+                if (driverChildren.contains(childKey(info,info.billNo()))) continue;
+                detail=cache.detail(owner,account,id);
+            }
+            sources.add(new DemandModels.Source(info,detail.fetchedAt(),initial.rawDetailJson()!=null,detail.detail().lines()));
         }
         DemandService.unchanged(before,accounts.find(owner,account));
         return new Selection(before,sources);
+    }
+
+    private List<String> childKey(DemandModels.Delivery info,String childBill) {
+        return List.of(info.storeId(),info.deliverDate().toString(),childBill);
     }
 
     public DemandModels.Summary summarize(long owner,long account,List<String> ids) {

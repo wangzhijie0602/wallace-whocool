@@ -50,12 +50,13 @@ public class DemandSummaryCalculator {
         Map<Key,Total> goods=new LinkedHashMap<>(),stock=new LinkedHashMap<>(),convertedGoods=new LinkedHashMap<>();
         Map<Key,MoneyTotal> money=new HashMap<>();
         Set<List<String>> orders=new HashSet<>();
-        int lineCount=0,cached=0;
+        int lineCount=0,cached=0,deliveryCount=0;
         for(var source:sources) {
             var info=source.info();
             orders.add(List.of(info.storeId(),info.upBillNo().isEmpty()?info.billNo():info.upBillNo(),info.deliverDate().toString(),
                 info.supplierId().isEmpty()?info.supplierName():info.supplierId(),info.billType(),info.usesMergedDetails()?"":info.id()));
             if(source.previouslyCached())cached++;
+            deliveryCount+=info.usesDriverDetails()?(int)source.lines().stream().map(DemandModels.Line::deliveryBillNo).distinct().count():1;
             for(var line:source.lines()) {
                 lineCount++;
                 var total=goods.computeIfAbsent(new Key(line.code(),line.unit()),ignored->new Total(line.name(),line.specification()));
@@ -84,7 +85,7 @@ public class DemandSummaryCalculator {
         }).toList();
         var stockRows=stock.entrySet().stream().sorted(Map.Entry.comparingByKey(order)).map(entry->new DemandModels.Stock(
             entry.getKey().code(),entry.getValue().name,entry.getKey().unit(),entry.getValue().value(),entry.getValue().issues)).toList();
-        return new DemandModels.Summary(orders.size(),sources.size(),lineCount,cached,sources.size()-cached,goodsRows,stockRows,List.copyOf(sources));
+        return new DemandModels.Summary(orders.size(),deliveryCount,lineCount,cached,sources.size()-cached,goodsRows,stockRows,List.copyOf(sources));
     }
     private DemandModels.Mapping map(String code,String unit,BigDecimal quantity,Map<Key,DemandModels.Conversion> relations,Map<String,DemandModels.Conversion> knownCodes,String specification) {
         var relation=relations.get(new Key(code.strip(),unit.strip()));

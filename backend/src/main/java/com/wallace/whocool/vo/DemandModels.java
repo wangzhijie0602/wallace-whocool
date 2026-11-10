@@ -8,9 +8,11 @@ import java.util.List;
 import tools.jackson.databind.annotation.JsonSerialize;
 
 public final class DemandModels {
+    public static final String DRIVER_PREFIX = "driver:";
     private DemandModels() { }
     public record Delivery(String id, String storeId, String storeName, String billNo, String upBillNo,
             LocalDate deliverDate, String supplierId, String supplierName, String billType) {
+        public boolean usesDriverDetails() { return id.startsWith(DRIVER_PREFIX); }
         public boolean usesMergedDetails() {
             return upBillNo.startsWith("YH") || upBillNo.startsWith("YS");
         }
@@ -19,20 +21,25 @@ public final class DemandModels {
     public record LedgerRow(String purchaseDate, String productName, String specification,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
             String quantityUnit, String supplier, String phone, String batchNumber, String storageCondition) { }
-    public record LedgerMissing(String materialId, String productName, int count) { }
+    public record LedgerMissing(String materialId, String productName, int count, String deliveryCode) { }
     public record Ledger(List<LedgerRow> frozen, List<LedgerRow> dry, List<LedgerMissing> unclassified) { }
     public record Line(String id, String code, String name, String specification, String unit,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal requireQty,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal price,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount, String materialId, String supplierName,
-            @com.fasterxml.jackson.annotation.JsonIgnore LedgerFields ledger) {
+            String deliveryBillNo, @com.fasterxml.jackson.annotation.JsonIgnore LedgerFields ledger) {
         public Line {
             materialId=java.util.Objects.requireNonNullElse(materialId,"");
             supplierName=java.util.Objects.requireNonNullElse(supplierName,"");
+            deliveryBillNo=java.util.Objects.requireNonNullElse(deliveryBillNo,"");
         }
         public Line withLedger(LedgerFields fields) {
-            return new Line(id,code,name,specification,unit,quantity,requireQty,price,amount,materialId,supplierName,fields);
+            return new Line(id,code,name,specification,unit,quantity,requireQty,price,amount,materialId,supplierName,deliveryBillNo,fields);
+        }
+        public Line(String id,String code,String name,String specification,String unit,BigDecimal quantity,
+                BigDecimal requireQty,BigDecimal price,BigDecimal amount,String materialId,String supplierName,LedgerFields ledger) {
+            this(id,code,name,specification,unit,quantity,requireQty,price,amount,materialId,supplierName,"",ledger);
         }
         public Line(String id,String code,String name,String specification,String unit,BigDecimal quantity,
                 BigDecimal requireQty,BigDecimal price,BigDecimal amount,String materialId,String supplierName) {

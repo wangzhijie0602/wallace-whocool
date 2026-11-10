@@ -42,7 +42,9 @@ public class DemandController {
 
     @PostMapping("/query")
     public PageView<DemandModels.Delivery> query(@AuthenticationPrincipal SessionPrincipal user,
-            @PathVariable @Positive long accountId, @RequestParam(defaultValue="1") @Min(1) @Max(500) int page) {
-        return demand.query(user.id(), accountId, page);
+            @PathVariable @Positive long accountId, @RequestParam(defaultValue="1") @Min(1) @Max(500) int page,
+            @RequestParam(defaultValue="legacy") @jakarta.validation.constraints.Pattern(regexp="driver|legacy") String source,
+            @RequestParam(required=false) @jakarta.validation.constraints.Pattern(regexp="[0-9]{4}-(0[1-9]|1[0-2])") String month) {
+        return demand.query(user.id(),accountId,page,source.equals("driver"),month==null?null:java.time.YearMonth.parse(month));
     }
 }

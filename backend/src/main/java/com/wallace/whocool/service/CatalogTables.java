@@ -29,6 +29,9 @@ public final class CatalogTables {
             text("delivery_code","配送编码",true),text("material_code","物料编码",true),
             text("delivery_name","配送名称",true),text("specification","规格",false),text("delivery_unit","配送单位",true),
             number("conversion_factor","换算系数"),text("conversion_unit","换算单位",false))),
+        new Table("catalog_delivery_suppliers","配送供应商","按配送编码维护供应商、联系电话和保存条件。",true,List.of("delivery_code"),false,List.of(
+            text("delivery_code","配送编码",true),text("material_name","配送名称",true),text("supplier_name","供应商",false),
+            text("contact_phone","联系电话",false),text("storage_condition","保存条件",false))),
         new Table("catalog_supplier_materials","供应商","供应商物料资料；满意堡物料ID与内部物料编码分别维护。",true,List.of("manyibao_material_id"),false,List.of(
             text("manyibao_material_id","物料ID",true),text("material_name","物料名称",true),text("supplier_name","供应商",false),text("contact_phone","联系电话",false),text("storage_condition","保存条件",true)))
     );

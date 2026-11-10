@@ -22,7 +22,7 @@ async function exportSummary(format: 'excel' | 'pdf') {
 const matching = (values: string[]) => values.join(' ').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())
 const goods = computed(() => props.summary?.goods.filter(row => matching([row.code, row.name, row.mapping.materialCode, row.mapping.materialName])) || [])
 const lines = computed(() => props.summary?.sources.flatMap(source => source.lines.map(line => ({ source, line })))
-  .filter(({ source, line }) => matching([source.info.upBillNo, source.info.billNo, line.code, line.name])) || [])
+  .filter(({ source, line }) => matching([source.info.upBillNo, source.info.billNo, line.deliveryBillNo || '', line.code, line.name])) || [])
 const correctionLabel = (value: string) => value.split('；').map(part => part.replace(/^按包装规格还原[：:]\s*/, '')).join('；')
 const number = (value: string | null) => value === null ? '待核对' : value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
 watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value = '' } else ledgerOpen.value = false })
@@ -55,7 +55,7 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
         </table>
         <table v-else class="summary-table" aria-label="货物来源明细">
           <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th>货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th><th class="numeric">配送单价</th><th class="numeric">金额（元）</th></tr></thead>
-          <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ source.info.billNo }}</small></td><td>{{ source.info.deliverDate }}</td><td>{{ line.code }}</td><td class="textual">{{ line.name }}</td><td class="numeric">{{ number(line.quantity) }}</td><td>{{ line.unit }}</td><td class="numeric">{{ line.price === null ? '-' : number(line.price) }}</td><td class="numeric">{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
+          <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ line.deliveryBillNo || source.info.billNo }}</small></td><td>{{ source.info.deliverDate }}</td><td>{{ line.code }}</td><td class="textual">{{ line.name }}</td><td class="numeric">{{ number(line.quantity) }}</td><td>{{ line.unit }}</td><td class="numeric">{{ line.price === null ? '-' : number(line.price) }}</td><td class="numeric">{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
         </table>
         <p v-if="(tab === 'goods' && !goods.length) || (tab === 'sources' && !lines.length)" class="summary-empty">暂无对应货物。</p>
       </div>
