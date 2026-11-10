@@ -12,7 +12,7 @@ import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
-const tables = ref<CatalogTable[]>([])
+const tables = ref<(CatalogTable & { typeLabel: string })[]>([])
 const activeName = ref('catalog_products')
 const isPending = computed(() => activeName.value === 'catalog_pending_items')
 const editor = computed(() => isPending.value ? tables.value.find(table => table.name === selected.value?.target_table) : active.value)
@@ -31,19 +31,59 @@ const selected = ref<CatalogRow | null>(null)
 const form = ref<Record<string, string>>({})
 const initialForm = ref<CatalogRow>({})
 const pendingDeliverySupplier = computed(() => isPending.value && selected.value?.target_table === 'catalog_delivery_suppliers')
-const supplierFields = ['supplier_name', 'contact_phone', 'storage_condition']
+const supplierContactFields = ['supplier_name', 'contact_phone']
+const supplierFields = [...supplierContactFields, 'storage_condition']
 function preserveSupplierField(name: string) {
   return pendingDeliverySupplier.value && selected.value?.action === 'update' && !!initialForm.value[name]?.trim()
+}
+const canCopySupplier = computed(() => pendingDeliverySupplier.value && supplierContactFields.some(field => !preserveSupplierField(field)))
+const supplierRecords = ref<CatalogRow[]>([])
+const supplierSearchLoading = ref(false)
+const supplierSearchError = ref('')
+let supplierSearchId = 0
+function matchesSupplierForm(record: CatalogRow) {
+  return supplierContactFields.every(field => !preserveSupplierField(field) || record[field]?.trim() === initialForm.value[field]?.trim())
+    && supplierContactFields.some(field => !preserveSupplierField(field) && !!record[field]?.trim())
+}
+async function searchSupplierRecords(query: string) {
+  if (!dialog.value || !canCopySupplier.value) return
+  const id = ++supplierSearchId
+  supplierSearchLoading.value = true
+  supplierSearchError.value = ''
+  supplierRecords.value = []
+  try {
+    const { data } = await catalogApi.list('catalog_supplier_materials', 1, query.trim().slice(0, 200))
+    if (id === supplierSearchId && dialog.value) supplierRecords.value = data.items.filter(matchesSupplierForm)
+  } catch (cause) {
+    if (id === supplierSearchId && dialog.value) supplierSearchError.value = await failure(cause)
+  } finally {
+    if (id === supplierSearchId) supplierSearchLoading.value = false
+  }
+}
+function copySupplierContact(code: string) {
+  if (busy.value || !dialog.value || !canCopySupplier.value) return
+  const record = supplierRecords.value.find(row => row.manyibao_material_id === code)
+  if (!record || !matchesSupplierForm(record)) return
+  for (const field of supplierContactFields) {
+    const value = record[field]?.trim()
+    if (value && !preserveSupplierField(field)) form.value[field] = value
+  }
+}
+function supplierRecordLabel(record: CatalogRow) {
+  return [record.supplier_name, record.contact_phone, record.material_name, record.manyibao_material_id].filter(Boolean).join(' · ')
 }
 const commonUnits = ['个', '只', '片', '块', '份', '对', '串', '张', '支', '根', '条', '粒', '套', '包', '袋', '盒', '箱', '件', '瓶', '桶', '罐', '杯', '卷', '本', '双', '克', '千克', 'kg', '毫克', '毫升', '升']
 const unitFields = ['standard_unit', 'delivery_unit', 'conversion_unit']
 const unitOptions = (field: string) => [...new Set([...(form.value[field] ? [form.value[field]] : []), ...commonUnits])]
 const statuses = ref<string[]>([])
 const statusLabel = (status: string) => status.replace(/^_/, '')
-const statusFilter = ref('')
-const statusFilters = computed(() => ['已记录', '未记录', ...statuses.value].map(value => ({ text: statusLabel(value), value })))
-function filterStatus(filters: Record<string, string[]>) {
-  statusFilter.value = filters.status?.[0] || ''
+const tableFilter = ref('')
+const filterColumn = computed(() => isPending.value ? 'target_label' : activeName.value === 'catalog_products' ? 'status' : '')
+const filterOptions = computed(() => isPending.value
+  ? tables.value.filter(table => table.editable).map(table => ({ text: table.typeLabel, value: table.name }))
+  : ['已记录', '未记录', ...statuses.value].map(value => ({ text: statusLabel(value), value })))
+function filterRows(filters: Record<string, string[]>) {
+  tableFilter.value = filters[filterColumn.value]?.[0] || ''
   page.value = 1
   void load()
 }
@@ -134,7 +174,8 @@ async function load() {
   error.value = ''
   rows.value = []
   try {
-    const result = await catalogApi.list(name, page.value, appliedSearch.value, name === 'catalog_products' ? statusFilter.value : '')
+    const filters = tableFilter.value ? (isPending.value ? { targetTable: tableFilter.value } : { status: tableFilter.value }) : {}
+    const result = await catalogApi.list(name, page.value, appliedSearch.value, filters)
     if (id !== requestId || !auth.catalogAdmin) return
     rows.value = result.data.items
     total.value = result.data.total
@@ -152,7 +193,7 @@ async function load() {
 function switchTable(table: CatalogTable) {
   if (busy.value || table.name === activeName.value) return
   activeName.value = table.name
-  statusFilter.value = ''
+  tableFilter.value = ''
   page.value = 1
   total.value = 0
   search.value = ''
@@ -182,6 +223,10 @@ function open(row: CatalogRow | null) {
   formError.value = ''
   const initial: CatalogRow = isPending.value ? JSON.parse(row?.data_json || '{}') : row || {}
   initialForm.value = initial
+  supplierSearchId++
+  supplierRecords.value = []
+  supplierSearchError.value = ''
+  supplierSearchLoading.value = false
   form.value = Object.fromEntries((editor.value?.fields || []).filter(field => field.editable).map(field => [field.name, initial[field.name] ?? '']))
   if (editor.value?.name === 'catalog_products') form.value.status = initial.status_override || initial.status || 'AUTO'
   dialog.value = true
@@ -189,6 +234,7 @@ function open(row: CatalogRow | null) {
   deliveryMaterials.value = []
   chosenDeliveryMaterial.value = null
   if (editor.value?.name === 'catalog_delivery_options') void searchDeliveryMaterials('', initial.material_code || '')
+  if (canCopySupplier.value) void searchSupplierRecords('')
 }
 function credentials(row: CatalogRow) {
   return { keys: Object.fromEntries((active.value?.keys || []).map(key => [key, row[key] ?? null])), version: row.version }
@@ -239,7 +285,7 @@ async function initialize() {
     const [tableResult, statusResult] = await Promise.all([catalogApi.tables(), catalogApi.statuses()])
     tables.value = sections.flatMap(([name, label]) => {
       const table = tableResult.data.find(item => item.name === name)
-      return table ? [{ ...table, label, fields: table.fields }] : []
+      return table ? [{ ...table, label, typeLabel: table.label }] : []
     })
     statuses.value = statusResult.data
     await load()
@@ -266,8 +312,8 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
           <span class="catalog-count">共 {{ total }} {{ isRecipe ? '个商品' : '条' }}</span>
           <ElButton v-if="active?.editable" type="primary" :disabled="busy || loading" @click="open(null)">{{ isRecipe ? '新增配方' : `新增${active.label}` }}</ElButton>
         </form>
-        <ElTable :key="activeName" :data="rows" stripe border :empty-text="loading ? '正在加载资料…' : '暂无符合条件的资料'" max-height="580" class="catalog-table" @filter-change="filterStatus">
-          <ElTableColumn v-for="field in shownFields" :key="field.name" :prop="field.name" :label="field.label" :column-key="field.name" :filters="activeName === 'catalog_products' && field.name === 'status' ? statusFilters : undefined" :filter-multiple="false" :filtered-value="field.name === 'status' && statusFilter ? [statusFilter] : []" :min-width="field.name === 'recipe_summary' ? 500 : field.type === 'json' || ['specification', 'message'].includes(field.name) ? 260 : 150" :show-overflow-tooltip="field.name !== 'recipe_summary'">
+        <ElTable :key="activeName" :data="rows" stripe border :empty-text="loading ? '正在加载资料…' : '暂无符合条件的资料'" max-height="580" class="catalog-table" @filter-change="filterRows">
+          <ElTableColumn v-for="field in shownFields" :key="field.name" :prop="field.name" :label="field.label" :column-key="field.name" :filters="field.name === filterColumn ? filterOptions : undefined" :filter-multiple="false" :filtered-value="field.name === filterColumn && tableFilter ? [tableFilter] : []" :min-width="field.name === 'recipe_summary' ? 500 : field.type === 'json' || ['specification', 'message'].includes(field.name) ? 260 : 150" :show-overflow-tooltip="field.name !== 'recipe_summary'">
             <template #default="scope">
               <template v-if="activeName === 'catalog_products' && field.name === 'status'">
                 {{ statusLabel(scope.row.status) }}
@@ -294,6 +340,17 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
           <ElAlert v-if="isPending && selected?.source_label" :title="selected.source_label" :description="pendingDeliverySupplier ? '请补齐供应商、联系电话和保存条件。正式资料中已填写的内容会保留。' : selected.source_type === 'demand_supplier' ? '以下为要货明细生成的供应商候选资料，请核对物料和供应商名称，补充联系电话及保存条件后保存。' : '以下为盘点原始数据生成的候选资料，请核对名称和标准单位后确认。'" type="info" :closable="false" show-icon class="page-alert" />
           <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="page-alert" />
           <ElForm label-position="top" @submit.prevent="save">
+            <ElFormItem v-if="dialog && canCopySupplier" label="从供应商资料带入" for="supplier-contact-search">
+              <ElSelect id="supplier-contact-search" :model-value="''" aria-label="从供应商资料带入" filterable remote
+                :remote-method="searchSupplierRecords" :loading="supplierSearchLoading" :disabled="busy"
+                placeholder="搜索供应商、电话、物料名称或 ID" style="width:100%" @change="copySupplierContact">
+                <ElOption v-for="record in supplierRecords" :key="record.manyibao_material_id!" :value="record.manyibao_material_id!" :label="supplierRecordLabel(record)" />
+                <template #empty>
+                  <p class="supplier-search-empty">{{ supplierSearchLoading ? '正在查找…' : '暂无可带入的记录' }}</p>
+                </template>
+              </ElSelect>
+              <div v-if="supplierSearchError" role="alert" class="el-form-item__error">{{ supplierSearchError }}</div>
+            </ElFormItem>
             <ElFormItem v-for="field in lockedFields" :key="field.name" :label="field.label" :required="field.required" :for="`catalog-${field.name}`">
               <ElInput :id="`catalog-${field.name}`" :model-value="selected?.[field.name] ?? ''" :aria-label="field.label" disabled />
             </ElFormItem>
@@ -355,6 +412,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
 .catalog-details dd { margin: 0; }
 .catalog-details pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f6f2; padding: 12px; border-radius: 6px; font: inherit; }
 .material-help { width:100%; color:#75827b; font-size:12px; margin-top:6px; }
+.supplier-search-empty { margin: 0; padding: 10px 12px; color: #75827b; font-size: 13px; }
 .recipe-count { display:inline-block; margin-left:8px; padding:1px 9px; border-radius:12px; color:#25675a; background:#e8f2ed; cursor:help; font-weight:600; }
 .recipe-summary { white-space:normal; line-height:1.8; }
 .recipe-hover { max-width:480px; white-space:pre-wrap; line-height:1.8; }

@@ -8,6 +8,7 @@ const tables = [
   { name: 'catalog_products', label: '商品', description: '记录状态由配方自动计算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','商品编码',true),field('name','商品名称',true),field('status','状态',false,true,'status')] },
   { name: 'catalog_materials', label: '物料', description: '标准单位用于配方用量与配送换算。', editable: true, keys: ['code'], generatedKey: false, fields: [field('code','物料编码',true),field('name','物料名称',true),field('standard_unit','标准单位'),field('unit_price','单价',false,false,'decimal')] },
   ...[['catalog_recipe_lines','配方明细']].map(([name,label]) => ({ name,label,description:'维护要货基础资料',editable:true,keys:['id'],generatedKey:true,fields:[field('id','记录编号',false,false)] })),
+  { name:'catalog_delivery_suppliers',label:'配送供应商',description:'按配送编码维护供应商',editable:true,keys:['delivery_code'],generatedKey:false,fields:[field('delivery_code','配送编码',true),field('material_name','配送名称',true),field('supplier_name','供应商'),field('contact_phone','联系电话'),field('storage_condition','保存条件')] },
   { name:'catalog_supplier_materials',label:'供应商台账',description:'维护供应商',editable:true,keys:['manyibao_material_id'],generatedKey:false,fields:[field('manyibao_material_id','物料ID',true),field('material_name','物料名称',true),field('supplier_name','供应商'),field('contact_phone','联系电话'),field('storage_condition','保存条件',true)] },
   { name:'catalog_delivery_options',label:'配送规格',description:'维护配送规格及换算关系',editable:true,keys:['delivery_code','delivery_unit'],generatedKey:false,fields:[field('delivery_code','配送编码',true),field('material_code','物料编码',true),field('delivery_name','配送名称',true),field('specification','规格'),field('delivery_unit','配送单位',true),field('conversion_factor','换算系数',true,true,'decimal'),field('conversion_unit','换算单位')] },
 ]
@@ -164,7 +165,7 @@ test('桌面与手机页面布局', async ({page}) => {
   await setup(page); await page.goto('/catalog')
   await expect(page.getByRole('cell',{name:'香辣鸡腿堡',exact:true})).toBeVisible()
   const tabs=page.getByRole('navigation',{name:'资料分类'}).getByRole('button')
-  await expect(tabs).toHaveText(['商品','物料','配方','配送','供应商','待完善'])
+  await expect(tabs).toHaveText(['商品','物料','配方','配送','配送供应商','供应商','待完善'])
   await expect(page.getByRole('heading')).toHaveCount(0)
   await expect(page.getByText('仅 admin 可见',{exact:true})).toHaveCount(0)
   await expect(page.getByText('维护要货计算使用的商品、配方与配送资料。',{exact:true})).toHaveCount(0)
@@ -545,6 +546,103 @@ test('要货供应商候选保留物料ID和来源，补充后提交正式资料
   await page.getByRole('option',{name:'常温',exact:true}).click()
   await dialog.getByRole('button',{name:'补齐并转入正式资料',exact:true}).click()
   await expect(dialog).not.toBeVisible();expect(completed).toBe(true)
+})
+
+test('待完善资料类型跨页筛选并与搜索叠加', async ({ page }) => {
+  await setup(page)
+  const pending = Array.from({ length: 21 }, (_, index) => ({
+    id: String(index + 1), target_table: 'catalog_delivery_options', target_label: '配送规格',
+    record_code: 'D-' + index, record_name: '配送物料 ' + index,
+  }))
+  pending.push({ id: '22', target_table: 'catalog_delivery_suppliers', target_label: '配送供应商',
+    record_code: 'S-22', record_name: '待补联系人' })
+  await page.route('**/api/admin/catalog/pending**', route => {
+    const params = new URL(route.request().url()).searchParams
+    const target = params.get('targetTable')
+    const query = params.get('query') || ''
+    const current = Number(params.get('page'))
+    const rows = pending.filter(row => (!target || row.target_table === target) && row.record_name.includes(query))
+    return route.fulfill({ json: { items: rows.slice((current - 1) * 20, current * 20), total: rows.length, page: current, size: 20 } })
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '待完善', exact: true }).click()
+  await expect(page.getByText('共 22 条', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(page.getByRole('cell', { name: 'S-22', exact: true })).toBeVisible()
+  const filter = page.getByRole('button', { name: '按 资料类型 过滤', exact: true })
+  await filter.click()
+  await expect(page.getByRole('radio', { name: '配送规格', exact: true })).toBeVisible()
+  const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get('targetTable') === 'catalog_delivery_suppliers')
+  await page.getByRole('radio', { name: '配送供应商', exact: true }).click()
+  expect(new URL((await filtered).url()).searchParams.get('page')).toBe('1')
+  await expect(page.getByText('共 1 条', { exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'S-22', exact: true })).toBeVisible()
+  await page.getByRole('textbox', { name: '搜索资料', exact: true }).fill('配送物料')
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect(page.getByText('共 0 条', { exact: true })).toBeVisible()
+  await filter.click()
+  await page.getByRole('radio', { name: '全部', exact: true }).click()
+  await expect(page.getByText('共 21 条', { exact: true })).toBeVisible()
+})
+
+test('配送供应商补充表单可搜索并带入联系人，保留已有正式字段', async ({ page }) => {
+  await setup(page)
+  const records = [
+    { manyibao_material_id: '00341', material_name: '配送原料甲', supplier_name: '华北供应商', contact_phone: '010-12345678', storage_condition: '常温' },
+    { manyibao_material_id: '00452', material_name: '配送原料乙', supplier_name: '其他供应商', contact_phone: '0317-1234567', storage_condition: '冷冻' },
+  ]
+  const initial = { delivery_code: 'S-22', material_name: '配送货物甲', supplier_name: null, contact_phone: null, storage_condition: null }
+  const partial = { ...initial, delivery_code: 'S-23', material_name: '配送货物乙', supplier_name: '华北供应商', storage_condition: '冷藏' }
+  const submissions: unknown[] = []
+  await page.route('**/api/admin/catalog/catalog_supplier_materials?**', route => {
+    const query = new URL(route.request().url()).searchParams.get('query') || ''
+    const rows = records.filter(row => Object.values(row).some(value => value.includes(query)))
+    return route.fulfill({ json: { items: rows, total: rows.length, page: 1, size: 20 } })
+  })
+  await page.route('**/api/admin/catalog/pending**', route => {
+    if (route.request().method() === 'POST') {
+      submissions.push(route.request().postDataJSON())
+      return route.fulfill({ status: 204 })
+    }
+    const items = [initial, partial].map((values, index) => ({
+      id: String(index + 1), version: '701', action: index === 0 ? 'create' : 'update',
+      target_table: 'catalog_delivery_suppliers', target_label: '配送供应商',
+      record_code: values.delivery_code, record_name: values.material_name, data_json: JSON.stringify(values),
+    }))
+    return route.fulfill({ json: { items, total: items.length, page: 1, size: 20 } })
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '待完善', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const picker = dialog.getByRole('combobox', { name: '从供应商资料带入', exact: true })
+  const supplier = dialog.getByRole('textbox', { name: '供应商', exact: true })
+  const phone = dialog.getByRole('textbox', { name: '联系电话', exact: true })
+  await page.getByRole('row').filter({ hasText: 'S-22' }).getByRole('button', { name: '补充资料' }).click()
+  await picker.click()
+  const searched = page.waitForRequest(request => new URL(request.url()).searchParams.get('query') === '00341')
+  await picker.fill('00341')
+  await searched
+  await page.getByRole('option', { name: '华北供应商 · 010-12345678 · 配送原料甲 · 00341', exact: true }).click()
+  await expect(supplier).toHaveValue('华北供应商')
+  await expect(phone).toHaveValue('010-12345678')
+  await expect(dialog.getByRole('textbox', { name: '配送名称', exact: true })).toHaveValue('配送货物甲')
+  expect(submissions).toHaveLength(0)
+  await dialog.getByRole('combobox', { name: '保存条件', exact: true }).press('Enter')
+  await page.getByRole('option', { name: '冷冻', exact: true }).click()
+  await dialog.getByRole('button', { name: '补齐并转入正式资料', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(submissions).toEqual([{ version: '701', values: { ...initial, supplier_name: '华北供应商', contact_phone: '010-12345678', storage_condition: '冷冻' } }])
+
+  await page.getByRole('row').filter({ hasText: 'S-23' }).getByRole('button', { name: '补充资料' }).click()
+  await expect(supplier).toBeDisabled()
+  await expect(phone).toHaveValue('')
+  await picker.click()
+  await expect(page.getByRole('option', { name: /华北供应商/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /其他供应商/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /华北供应商/ }).click()
+  await expect(supplier).toHaveValue('华北供应商')
+  await expect(phone).toHaveValue('010-12345678')
+  await expect(dialog.getByText('冷藏', { exact: true })).toBeVisible()
 })
 
 test('待完善资料使用对应类型表单，补齐后转入正式表', async ({ page }) => {

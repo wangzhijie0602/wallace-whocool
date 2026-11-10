@@ -17,8 +17,9 @@ public class CatalogPendingController {
     public CatalogPendingController(CatalogPendingService pending) {this.pending=pending;}
     @GetMapping
     public CatalogAdministrationService.Page list(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size,@RequestParam(defaultValue="") String query) {
-        return pending.list(actor.id(),page,size,query);
+            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size,
+            @RequestParam(defaultValue="") String query,@RequestParam(defaultValue="") String targetTable) {
+        return pending.list(actor.id(),page,size,query,targetTable);
     }
     @PostMapping("/{id}/complete") @ResponseStatus(HttpStatus.NO_CONTENT)
     public void complete(@AuthenticationPrincipal SessionPrincipal actor,@PathVariable @Positive long id,

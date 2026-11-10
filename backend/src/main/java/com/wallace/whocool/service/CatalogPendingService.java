@@ -16,13 +16,22 @@ public class CatalogPendingService {
     public CatalogPendingService(JdbcTemplate jdbc,CatalogAdministrationService catalog,JsonMapper json) {
         this.jdbc=jdbc;this.catalog=catalog;this.json=json;
     }
-    public CatalogAdministrationService.Page list(long actor,int page,int size,String query) {
-        catalog.tables(actor);
+    public CatalogAdministrationService.Page list(long actor,int page,int size,String query,String targetTable) {
+        var tables=catalog.tables(actor);
         if(page<1 || page>1000000 || size<1 || size>100 || query==null || query.length()>200)
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","分页或搜索条件不符合要求");
+        if(!targetTable.isEmpty() && tables.stream().noneMatch(table -> table.editable() && table.name().equals(targetTable)))
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","待完善资料类型不符合要求");
         String pattern="%"+query.strip().replace("!","!!").replace("%","!%").replace("_","!_")+"%";
         String where=" WHERE (data::text ILIKE ? ESCAPE '!' OR target_table ILIKE ? ESCAPE '!')";
-        long total=jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items"+where,Long.class,pattern,pattern);
+        var args=new ArrayList<Object>(List.of(pattern,pattern));
+        if (!targetTable.isEmpty()) {
+            where+=" AND target_table=?";
+            args.add(targetTable);
+        }
+        long total=jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items"+where,Long.class,args.toArray());
+        args.add(size);
+        args.add((long)(page-1)*size);
         var rows=jdbc.query("SELECT *,xmin::text AS version FROM catalog_pending_items"+where+" ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
             (rs,index)->{
                 var table=CatalogTables.require(rs.getString("target_table"));
@@ -45,7 +54,7 @@ public class CatalogPendingService {
                 row.put("data_json",json.writeValueAsString(data));row.put("keys_json",json.writeValueAsString(key));
                 row.put("created_at",rs.getObject("created_at",java.time.OffsetDateTime.class).toString());
                 return row;
-            },pattern,pattern,size,(long)(page-1)*size);
+            },args.toArray());
         return new CatalogAdministrationService.Page(rows,total,page,size);
     }
     @Transactional

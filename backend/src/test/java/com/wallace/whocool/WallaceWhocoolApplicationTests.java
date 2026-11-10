@@ -1763,13 +1763,18 @@ class WallaceWhocoolApplicationTests {
             assertThat(jdbc.queryForObject(drafts,Integer.class)).isEqualTo(2);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_suppliers WHERE delivery_code=?",Integer.class,fresh)).isZero();
 
-            var items=admin.request("GET","/admin/catalog/pending?query=DRIVER-SUPPLIER-",null,false).body().path("items");
+            String pendingPath="/admin/catalog/pending?query=DRIVER-SUPPLIER-";
+            assertThat(admin.request("GET",pendingPath+"&targetTable=catalog_pending_items",null,false).status()).isEqualTo(400);
             var supplierDrafts=new java.util.HashMap<String,JsonNode>();
-            items.forEach(item -> {
-                if (item.path("target_table").asString().equals("catalog_delivery_suppliers")) {
-                    supplierDrafts.put(item.path("record_code").asString(),item);
-                }
-            });
+            for (int page=1;page<=2;page++) {
+                var result=admin.request("GET",pendingPath+"&targetTable=catalog_delivery_suppliers&size=1&page="+page,null,false);
+                assertThat(result.status()).isEqualTo(200);
+                assertThat(result.body().path("total").asInt()).isEqualTo(2);
+                assertThat(result.body().path("items").size()).isEqualTo(1);
+                var item=result.body().path("items").get(0);
+                assertThat(item.path("target_table").asString()).isEqualTo("catalog_delivery_suppliers");
+                supplierDrafts.put(item.path("record_code").asString(),item);
+            }
             assertThat(supplierDrafts).containsOnlyKeys(fresh,partial);
             var newDraft=supplierDrafts.get(fresh);
             assertThat(newDraft.path("action").asString()).isEqualTo("create");
