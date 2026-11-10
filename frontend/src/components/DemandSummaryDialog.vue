@@ -4,7 +4,7 @@ import { ElAlert, ElButton, ElDialog } from 'element-plus'
 import type { DemandSummary } from '../types/demand'
 import DemandLedgerDialog from './DemandLedgerDialog.vue'
 import { exportDemandExcel, exportDemandPdf } from '../utils/demand-export'
-import { formatAmount, formatUnitPrice } from '../utils/demand-price'
+import { formatUnitPrice } from '../utils/demand-price'
 const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
@@ -49,13 +49,13 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
         <input v-model="search" type="search" aria-label="搜索汇总货物" placeholder="搜索物料编码、名称或单号" />
       </div>
       <div class="summary-scroll">
-        <table v-if="tab === 'goods'" class="summary-table" aria-label="货物汇总">
+        <table v-if="tab === 'goods'" class="summary-table summary-goods-table" aria-label="货物汇总">
           <thead><tr><th>配送编码</th><th class="textual">货物名称</th><th class="textual">规格</th><th class="numeric">配送数量</th><th>配送单位</th><th class="numeric">数量</th><th class="numeric">单价</th></tr></thead>
           <tbody><tr v-for="row in goods" :key="row.code + ':' + row.unit"><td>{{ row.code }}</td><td class="textual">{{ row.name }}</td><td class="textual">{{ row.specification || '—' }}</td><td class="numeric">{{ number(row.quantity) }}</td><td>{{ row.unit || '—' }}</td><td class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td><td class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td></tr></tbody>
         </table>
         <table v-else class="summary-table" aria-label="货物来源明细">
-          <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th>货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th><th class="numeric">配送单价</th><th class="numeric">金额（元）</th></tr></thead>
-          <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ line.deliveryBillNo || source.info.billNo }}</small></td><td>{{ source.info.deliverDate }}</td><td>{{ line.code }}</td><td class="textual">{{ line.name }}</td><td class="numeric">{{ number(line.quantity) }}</td><td>{{ line.unit }}</td><td class="numeric">{{ line.price === null ? '-' : number(line.price) }}</td><td class="numeric">{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
+          <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th>货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th></tr></thead>
+          <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ line.deliveryBillNo || source.info.billNo }}</small></td><td>{{ source.info.deliverDate }}</td><td>{{ line.code }}</td><td class="textual">{{ line.name }}</td><td class="numeric">{{ number(line.quantity) }}</td><td>{{ line.unit }}</td></tr></tbody>
         </table>
         <p v-if="(tab === 'goods' && !goods.length) || (tab === 'sources' && !lines.length)" class="summary-empty">暂无对应货物。</p>
       </div>
@@ -63,7 +63,7 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
     <template #footer><ElButton v-if="error" type="primary" :loading="loading" @click="emit('retry')">重新汇总</ElButton><ElButton @click="emit('close')">关闭</ElButton></template>
   </ElDialog>
   <DemandLedgerDialog v-if="ledgerOpen && open && summary && accountId" :account-id="accountId"
-    :delivery-ids="summary.sources.map(source => source.info.id)" @close="ledgerOpen = false" />
+    :deliveries="summary.sources.map(source => source.info)" @close="ledgerOpen = false" />
 </template>
 
 <style scoped>
@@ -75,14 +75,15 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
 .summary-toolbar button.active { color:#25675a; border-color:#25675a; font-weight:600; }
 .summary-toolbar input { padding:9px 12px; border:1px solid #cad9cf; border-radius:6px; font:inherit; width:260px; max-width:100%; }
 .summary-scroll { overflow:auto; max-height:60vh; border:1px solid #e2e9e4; border-radius:7px; }
-.summary-table { border-collapse:collapse; width:100%; min-width:1100px; font-size:13px; }
+.summary-table { border-collapse:collapse; width:100%; min-width:760px; font-size:13px; }
+.summary-goods-table { min-width:1100px; }
 .summary-table th { position:sticky; top:0; z-index:1; background:#f0f5f1; color:#597363; text-align:center; font-weight:500; white-space:nowrap; }
 .summary-table th,.summary-table td { padding:12px 14px; border-bottom:1px solid #e5ece7; vertical-align:middle; text-align:center; }
 .summary-table .quantity-correction { white-space:normal; color:#477863; }
 .summary-table .textual { text-align:left; }
 .summary-table .numeric { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .summary-table small { display:block; color:#87978d; margin-top:5px; }
-.summary-table th:last-child,.summary-table td:last-child { min-width:130px; }
+.summary-goods-table th:last-child,.summary-goods-table td:last-child { min-width:130px; }
 .summary-loading,.summary-empty { text-align:center; padding:36px; color:#718177; }
 @media(max-width:760px) { .summary-toolbar input { width:100%; } }
 </style>

@@ -3,10 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElForm, ElFormItem, ElInput } from 'element-plus'
 import { demandApi } from '../api/demand'
 import { errorMessage } from '../api/errors'
-import type { DemandLedger } from '../types/demand'
+import type { DemandDelivery, DemandLedger } from '../types/demand'
 import { exportDemandLedger, type LedgerDownload } from '../utils/demand-ledger-export'
 
-const props = defineProps<{ accountId: number; deliveryIds: string[] }>()
+const props = defineProps<{ accountId: number; deliveries: Pick<DemandDelivery, 'id' | 'deliverDate'>[] }>()
 const emit = defineEmits<{ close: [] }>()
 const ledger = ref<DemandLedger | null>(null)
 const loading = ref(false)
@@ -22,7 +22,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const { data } = await demandApi.ledger(props.accountId, props.deliveryIds, controller.signal)
+    const { data } = await demandApi.ledger(props.accountId, props.deliveries.map(delivery => delivery.id), controller.signal)
     if (!controller.signal.aborted) ledger.value = data
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorMessage(cause)
@@ -36,7 +36,7 @@ async function save(format: LedgerDownload) {
   exporting.value = true
   exportError.value = ''
   try {
-    await exportDemandLedger(ledger.value, inspector.value, format)
+    await exportDemandLedger(ledger.value, inspector.value, format, props.deliveries.map(delivery => delivery.deliverDate))
   } catch {
     exportError.value = '台账导出失败，请重试。'
   } finally {
@@ -54,7 +54,6 @@ onBeforeUnmount(() => controller.abort())
     <p v-if="loading" role="status">正在读取本次货单的台账资料…</p>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <template v-if="ledger">
-      <p class="ledger-intro">冻货 {{ ledger.frozen.length }} 条，干货 {{ ledger.dry.length }} 条。每个工作表最多 13 条明细。</p>
       <ElAlert v-if="unclassifiedCount" :title="`有 ${unclassifiedCount} 条明细缺少可用的保存条件，未计入台账。`"
         type="warning" :closable="false" show-icon />
       <details v-if="unclassifiedCount" class="ledger-missing">
@@ -92,7 +91,6 @@ onBeforeUnmount(() => controller.abort())
 </template>
 
 <style scoped>
-.ledger-intro { margin: 0 0 14px; line-height: 1.6; }
 .ledger-missing { margin: 12px 0; }
 .ledger-missing summary { cursor: pointer; }
 .ledger-missing ul { max-height: 120px; overflow: auto; padding-left: 20px; }

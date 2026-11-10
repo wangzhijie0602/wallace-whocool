@@ -530,6 +530,7 @@ test('closing a pending summary and switching accounts discards its late respons
 
 
 test('summaries automatically handle missing data without a manual report request', async ({ page }) => {
+  await page.setViewportSize({ width: 1125, height: 892 })
   const { reports, summaries } = await setup(page, { unmatched: true })
   await page.goto('/demand')
   await loadTwoPageFixture(page)
@@ -539,8 +540,10 @@ test('summaries automatically handle missing data without a manual report reques
   await expect(dialog.getByRole('button', { name: /上报/ })).toHaveCount(0)
   await expect(dialog.getByRole('columnheader', {name:'金额（元）',exact:true})).toHaveCount(0)
   await dialog.getByRole('tab',{name:'明细',exact:true}).click()
-  await expect(dialog.getByRole('columnheader',{name:'配送单价',exact:true})).toBeVisible()
-  await expect(dialog.getByRole('columnheader',{name:'金额（元）',exact:true})).toBeVisible()
+  const details = dialog.getByRole('table', { name: '货物来源明细', exact: true })
+  await expect(details.getByRole('columnheader')).toHaveText(['货单 / 配送单', '配送日期', '货物编码', '货物名称', '配送数量', '单位'])
+  await expect(details.locator('tbody tr').first().getByRole('cell')).toHaveCount(6)
+  await expect.poll(() => details.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   expect(summaries).toHaveLength(1)
   expect(reports).toHaveLength(0)
 })
@@ -599,20 +602,23 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
   const base = { purchaseDate: '2026-07-03', productName: '腿肉', specification: '25片/包', quantity: '6.50', quantityUnit: '包',
     supplier: '测试供应商', phone: '0539-0000000', batchNumber: '0006001', storageCondition: '冷冻' }
   const ledger: DemandLedger = {
-    frozen: [base, { ...base, quantity: '12345678.12345678' }, { ...base, quantity: '0' },
-      ...Array.from({ length: 13 }, () => base)],
+    frozen: [base, { ...base, quantity: '12345678.12345678' }, { ...base, quantity: '0' }, { ...base, quantityUnit: '' },
+      ...Array.from({ length: 12 }, () => base)],
     dry: [{ ...base, productName: '干货物料', quantity: null, batchNumber: '', storageCondition: '常温' }],
     unclassified: [{ materialId: '22', productName: '待分类物料', count: 2 }],
   }
   const { ledgers } = await setup(page, { ledger })
   await page.goto('/demand?accountId=11')
   await loadTwoPageFixture(page)
-  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
-  const summary = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
+  await page.getByRole('checkbox', { name: '选择货单 YH-MERGED 9000', exact: true }).check()
+  await page.getByRole('checkbox', { name: '选择货单 PS2 9002', exact: true }).check()
+  await setMonth(page, '2026-10')
+  await page.getByRole('button', { name: '汇总所选货单', exact: true }).click()
+  const summary = page.getByRole('dialog', { name: '货物汇总', exact: true })
   await summary.getByRole('searchbox').fill('不存在的物料')
   await summary.getByRole('button', { name: '导出台账', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '导出台账', exact: true })
-  await expect(dialog.getByText('冻货 16 条，干货 1 条。', { exact: false })).toBeVisible()
+  await expect(dialog.getByText(/每个工作表最多/)).toHaveCount(0)
   await expect(dialog.getByText('有 2 条明细缺少可用的保存条件，未计入台账。')).toBeVisible()
   await dialog.getByText('查看未分类物料', { exact: true }).click()
   await expect(dialog.getByText('待分类物料（物料 ID 22） · 2 条')).toBeVisible()
@@ -625,30 +631,30 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
   await expect(dialog.getByRole('menuitem', { name: '冻货.xlsx', exact: true })).toBeEnabled()
   const dryDownload = page.waitForEvent('download')
   await dialog.getByRole('menuitem', { name: '干货.xlsx', exact: true }).click()
-  expect((await dryDownload).suggestedFilename()).toBe('干货.xlsx')
+  expect((await dryDownload).suggestedFilename()).toBe('260928-261028干货.xlsx')
 
   await download.click()
   const zipDownload = page.waitForEvent('download')
   await dialog.getByRole('menuitem', { name: '打包下载 ZIP', exact: true }).click()
   const zipFile = await zipDownload
-  expect(zipFile.suggestedFilename()).toBe('进货台账.zip')
+  expect(zipFile.suggestedFilename()).toBe('260928-261028进货台账.zip')
   const zipPath = testInfo.outputPath('ledger.zip')
   await zipFile.saveAs(zipPath)
   const zip = await JSZip.loadAsync(await readFile(zipPath), { checkCRC32: true })
-  expect(Object.keys(zip.files).sort()).toEqual(['冻货.xlsx', '干货.xlsx'])
+  expect(Object.keys(zip.files).sort()).toEqual(['260928-261028冻货.xlsx', '260928-261028干货.xlsx'])
   const workbook = new ExcelJS.Workbook()
-  await workbook.xlsx.load(await zip.file('冻货.xlsx')!.async('arraybuffer'))
+  await workbook.xlsx.load(await zip.file('260928-261028冻货.xlsx')!.async('arraybuffer'))
   expect(workbook.worksheets.map(sheet => [sheet.name, sheet.rowCount]))
     .toEqual([['26.7.3', 14], ['26.7.3_2', 4]])
   const first = workbook.worksheets[0]!
   expect(first.getRow(1).values).toEqual([, '进货日期', '产品名称', '规格', '数量', '供应商', '联系电话',
     '生产日期或批号', '保质期限', '保存条件', '验收情况', '验收人'])
-  expect(first.getRow(2).values).toEqual([, '26.7.3', '腿肉', '25片/包', 6.5, '测试供应商', '0539-0000000',
+  expect(first.getRow(2).values).toEqual([, '26.7.3', '腿肉', '25片/包', '6.50包', '测试供应商', '0539-0000000',
     '0006001', '1年', '冷冻', '正常'])
-  expect(first.getCell('D2').numFmt).toBe('0.0"包"')
+  expect(first.getCell('D2').numFmt).toBe('@')
   expect(first.getCell('D3').value).toBe('12345678.12345678包')
-  expect(first.getCell('D4').value).toBe(0)
-  expect(first.getCell('D4').numFmt).toBe('0"包"')
+  expect(first.getCell('D4').value).toBe('0包')
+  expect(first.getCell('D5').value).toBe(6.5)
   expect(first.getCell('K2').value).toBeNull()
   expect(first.getRow(1).height).toBe(38.25)
   expect(first.getRow(2).height).toBe(32)
@@ -657,28 +663,33 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
   expect(first.getCell('B2').font.color?.argb).toBe('FFFF0000')
 
   const dryBook = new ExcelJS.Workbook()
-  await dryBook.xlsx.load(await zip.file('干货.xlsx')!.async('arraybuffer'))
+  await dryBook.xlsx.load(await zip.file('260928-261028干货.xlsx')!.async('arraybuffer'))
   expect(dryBook.worksheets[0]!.getCell('D2').value).toBeNull()
   expect(dryBook.worksheets[0]!.getCell('G2').value).toBeNull()
   expect(dryBook.worksheets[0]!.getCell('I2').value).toBe('常温')
   expect(dryBook.worksheets[0]!.getCell('K2').value).toBeNull()
 
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await summary.getByRole('button', { name: '关闭', exact: true }).click()
   ledger.dry = []
-  await summary.getByRole('button', { name: '导出台账', exact: true }).click()
-  await expect(dialog.getByText('冻货 16 条，干货 0 条。', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+  const singleOrder = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
+  await singleOrder.getByRole('button', { name: '导出台账', exact: true }).click()
   await inspector.fill('测试验收人')
   await download.click()
   await expect(dialog.getByRole('menuitem', { name: '干货.xlsx', exact: true })).toHaveAttribute('aria-disabled', 'true')
   const secondDownload = page.waitForEvent('download')
   await dialog.getByRole('menuitem', { name: '打包下载 ZIP', exact: true }).click()
   const secondFile = await secondDownload
+  expect(secondFile.suggestedFilename()).toBe('261028进货台账.zip')
   const secondZip = await JSZip.loadAsync(await readFile((await secondFile.path())!))
   const emptyBook = new ExcelJS.Workbook()
-  await emptyBook.xlsx.load(await secondZip.file('干货.xlsx')!.async('arraybuffer'))
+  await emptyBook.xlsx.load(await secondZip.file('261028干货.xlsx')!.async('arraybuffer'))
   expect(emptyBook.worksheets[0]!.rowCount).toBe(1)
   expect(emptyBook.worksheets[0]!.getCell('K1').value).toBe('验收人')
-  await workbook.xlsx.load(await secondZip.file('冻货.xlsx')!.async('arraybuffer'))
+  await workbook.xlsx.load(await secondZip.file('261028冻货.xlsx')!.async('arraybuffer'))
   expect(workbook.worksheets[0]!.getCell('K2').value).toBe('测试验收人')
-  expect(ledgers).toEqual(Array.from({ length: 2 }, () => ({ account: 11, ids: ['9000', '9001', '9030'] })))
+  expect(ledgers.map(request => request.account)).toEqual([11, 11])
+  expect(ledgers[0]!.ids.sort()).toEqual(['9000', '9001', '9002', '9030'])
+  expect(ledgers[1]!.ids).toEqual(['9000', '9001', '9030'])
 })
