@@ -26,6 +26,7 @@ let ratesGeneration = 0, alive = true
 let autoSaveTimer: ReturnType<typeof setTimeout> | undefined
 let saveTask: Promise<void> | null = null
 const selectedEmployees = ref<string[]>([])
+const selectedDepartments = ref<string[]>([])
 const calculation = computed(() => props.report.calculation)
 const hasTriple = computed(() => calculation.value.tripleDates.length > 0)
 const tabs = computed(() => [
@@ -39,7 +40,7 @@ const primaryTabs = computed(() => tabs.value.filter(item => !advancedIds.has(it
 const advancedTabs = computed(() => tabs.value.filter(item => advancedIds.has(item.id)))
 const dateTime = (value: string) => value.replace('T', ' ')
 const personKey = (person: WorkHoursPerson) => JSON.stringify([person.name, person.userId, person.department])
-const identity = (person: WorkHoursPerson): DisplayRow => ({ employeeKey: personKey(person), name: person.name, userId: person.userId, department: person.department || '—' })
+const identity = (person: WorkHoursPerson): DisplayRow => ({ employeeKey: personKey(person), name: person.name, userId: person.userId, department: person.department || '' })
 const managerPay = computed(() => {
   const daily = new Map<string, number[]>()
   for (const row of calculation.value.daily) {
@@ -81,7 +82,23 @@ const rows = computed<DisplayRow[]>(() => {
   }
 })
 const employeeOptions = computed(() => [...new Map(calculation.value.employees.map(({ employee }) => [personKey(employee), employee])).entries()])
-const filteredRows = computed(() => rows.value.filter(row => !selectedEmployees.value.length || selectedEmployees.value.includes(String(row.employeeKey))))
+const departmentOptions = computed(() => [...new Set(calculation.value.employees.map(({ employee }) => employee.department || ''))])
+const departmentLabel = (department: string) => department || '未填写部门'
+const matchesDepartment = (department: string) => !selectedDepartments.value.length || selectedDepartments.value.includes(department)
+const availableEmployees = computed(() => employeeOptions.value.filter(([, employee]) => matchesDepartment(employee.department || '')))
+watch(availableEmployees, options => {
+  if (!selectedEmployees.value.length) return
+  const availableKeys = new Set(options.map(([key]) => key))
+  selectedEmployees.value = selectedEmployees.value.filter(key => availableKeys.has(key))
+})
+const filteredRows = computed(() => rows.value.filter(row =>
+  matchesDepartment(String(row.department))
+  && (!selectedEmployees.value.length || selectedEmployees.value.includes(String(row.employeeKey))),
+))
+function resetFilters() {
+  selectedDepartments.value = []
+  selectedEmployees.value = []
+}
 const totalHours = computed(() => sumWorkHours(filteredRows.value.map(row => Number(row.hours))))
 function rowWage(row: DisplayRow) {
   const key = String(row.employeeKey)
@@ -175,8 +192,8 @@ const beforeUnload = (event: BeforeUnloadEvent) => {
 window.addEventListener('beforeunload', beforeUnload)
 onBeforeUnmount(() => { alive = false; ratesGeneration++; clearAutoSave(); window.removeEventListener('beforeunload', beforeUnload) })
 const visibleRows = computed(() => filteredRows.value.slice((page.value - 1) * 50, page.value * 50))
-watch([tab, selectedEmployees], () => { page.value = 1 }, { deep: true })
-watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.value = false; selectedEmployees.value = []; page.value = 1 })
+watch([tab, selectedEmployees, selectedDepartments], () => { page.value = 1 }, { deep: true })
+watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.value = false; resetFilters(); page.value = 1 })
 </script>
 
 <template>
@@ -194,12 +211,17 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
     </ElDropdown>
   </div>
   <div class="hours-result-toolbar">
-    <div class="hours-employee-filter"><span>筛选员工</span>
-      <ElSelect v-model="selectedEmployees" aria-label="筛选员工" multiple filterable clearable collapse-tags placeholder="全部员工">
-        <ElOption v-for="[key, employee] in employeeOptions" :key="key" :value="key" :label="employee.name" />
+    <div class="hours-filter"><span>筛选部门</span>
+      <ElSelect v-model="selectedDepartments" aria-label="筛选部门" multiple filterable clearable collapse-tags placeholder="全部部门">
+        <ElOption v-for="department in departmentOptions" :key="department" :value="department" :label="departmentLabel(department)" />
       </ElSelect>
     </div>
-    <ElButton v-if="selectedEmployees.length" text @click="selectedEmployees = []">重置筛选</ElButton>
+    <div class="hours-filter"><span>筛选员工</span>
+      <ElSelect v-model="selectedEmployees" aria-label="筛选员工" multiple filterable clearable collapse-tags placeholder="全部员工">
+        <ElOption v-for="[key, employee] in availableEmployees" :key="key" :value="key" :label="employee.name" />
+      </ElSelect>
+    </div>
+    <ElButton v-if="selectedDepartments.length || selectedEmployees.length" text @click="resetFilters">重置筛选</ElButton>
     <label v-if="tab === 'subsidy'" class="hours-subsidy-setting">补贴标准（元/天）
       <ElTooltip :visible="normalizeHourlyRate(subsidyStandard) === null" placement="top" popper-class="hours-validation-bubble" content="补贴标准请输入0至1000000之间、最多两位小数的金额。">
       <input v-model="subsidyStandard" class="hours-rate-input" aria-label="统一补贴标准" inputmode="decimal" maxlength="12" :aria-invalid="normalizeHourlyRate(subsidyStandard) === null" @blur="saveRates" @keydown.enter.prevent="saveRates" />
@@ -225,12 +247,12 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
             <template #content><div class="hours-subsidy-dates">补贴日期：{{ row.subsidyDates === '—' ? '暂无' : row.subsidyDates }}</div></template>
             <span class="hours-subsidy-count" tabindex="0" :aria-label="`${row.name}补贴${row.subsidyDays}天，补贴日期：${row.subsidyDates}`">{{ row[column.key] }}</span>
           </ElTooltip>
-          <template v-else>{{ row[column.key] }}</template>
+          <template v-else>{{ column.key === 'department' ? row.department || '—' : row[column.key] }}</template>
         </td></tr></tbody>
         <tfoot v-if="tab === 'summary'"><tr><th scope="row" colspan="2">总工时</th><td>{{ totalHours }}</td><th scope="row">总工资</th><td :aria-label="`总工资 ${totalWage} 元`">{{ totalWage }}</td><td></td><td></td></tr></tfoot>
       </table>
     </div>
-    <p v-else class="hours-result-empty">{{ tab === 'anomalies' && !selectedEmployees.length ? '没有未成对的异常打卡。' : '没有匹配的记录。' }}</p>
+    <p v-else class="hours-result-empty">{{ tab === 'anomalies' && !selectedDepartments.length && !selectedEmployees.length ? '没有未成对的异常打卡。' : '没有匹配的记录。' }}</p>
     <ElPagination v-if="filteredRows.length > 50" layout="total, prev, pager, next" :total="filteredRows.length" :page-size="50" v-model:current-page="page" />
 
   </div>
@@ -245,8 +267,8 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
 .hours-result-tabs button { flex-shrink: 0; padding: 10px 16px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #6b7d73; font: inherit; font-size: 14px; cursor: pointer; }
 .hours-result-tabs button.active { background: #eaf3ed; color: #25675a; border-color: #c7dccd; font-weight: 600; }
 .hours-result-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin: 22px 0 16px; }
-.hours-employee-filter { display:flex; align-items:center; gap:12px; font-size:14px; max-width:100%; }
-.hours-employee-filter :deep(.el-select) { width:290px; max-width:calc(100vw - 140px); }
+.hours-filter { display:flex; align-items:center; gap:12px; font-size:14px; max-width:100%; }
+.hours-filter :deep(.el-select) { width:290px; max-width:calc(100vw - 140px); }
 .hours-subsidy-count { cursor:help; border-bottom:1px dotted #7e9c88; }
 .hours-subsidy-dates { max-width:min(420px, calc(100vw - 40px)); white-space:normal; overflow-wrap:anywhere; line-height:1.8; }
 .hours-result-count { margin-left:auto; }

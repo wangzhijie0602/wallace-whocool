@@ -266,9 +266,14 @@ test('时薪自动保存且工资同步，离开前提交，刷新恢复，清�
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('0.00')
 })
 
-test('总工时和总工资覆盖所有分页并随姓名筛选更新，不再显示每日展开箭头', async ({ page }) => {
+test('总工时和总工资跨页汇总，并随部门和员工筛选更新', async ({ page }) => {
   const state = await setup(page, 1), value = state.reports.get(firstId)!
-  value.calculation.employees = Array.from({ length: 55 }, (_, i) => ({ ...value.calculation.employees[0]!, employee: { name: `员工${i}`, userId: String(i), department: '门店' } }))
+  const employees = Array.from({ length: 55 }, (_, i) => ({
+    ...value.calculation.employees[0]!,
+    employee: { name: `员工${i}`, userId: String(i), department: i < 52 ? '一店' : '二店' },
+  }))
+  employees[54]!.employee.department = ''
+  value.calculation.employees = employees
   value.hourlyRates = value.calculation.employees.map(row => ({ employee: row.employee, rate: '10' }))
   await page.goto(`/work-hours/${firstId}`)
   const table = page.getByRole('table', { name: '工时汇总', exact: true })
@@ -277,13 +282,48 @@ test('总工时和总工资覆盖所有分页并随姓名筛选更新，不再�
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('2475.00')
   await expect(page.getByRole('button', { name: '展开每日计薪工时', exact: true })).toHaveCount(0)
   await expect(page.getByRole('table', { name: '每日计薪工时矩阵', exact: true })).toHaveCount(0)
-  const filter = page.getByRole('combobox', { name: '筛选员工', exact: true })
-  await filter.fill('员工54')
-  await page.getByRole('option', { name: '员工54', exact: true }).click()
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(table.locator('tbody tr')).toHaveCount(5)
+  const departmentFilter = page.getByRole('combobox', { name: '筛选部门', exact: true })
+  await departmentFilter.focus()
+  await departmentFilter.press('ArrowDown')
+  await page.getByRole('option', { name: '二店', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(table.locator('tbody tr')).toHaveCount(2)
+  await expect(table.locator('tfoot')).toContainText('9')
+  await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('90.00')
+
+  const employeeFilter = page.getByRole('combobox', { name: '筛选员工', exact: true })
+  await employeeFilter.focus()
+  await employeeFilter.press('ArrowDown')
+  await expect(page.getByRole('option')).toHaveText(['员工52', '员工53'])
+  await page.getByRole('option', { name: '员工53', exact: true }).click()
   await page.keyboard.press('Escape')
   await expect(table.locator('tbody tr')).toHaveCount(1)
   await expect(table.locator('tfoot')).toContainText('4.5')
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('45.00')
+
+  await departmentFilter.focus()
+  await departmentFilter.press('ArrowDown')
+  await page.getByRole('option', { name: '未填写部门', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(table.locator('tbody tr')).toHaveCount(1)
+  await expect(table.getByRole('cell', { name: '员工53', exact: true })).toBeVisible()
+
+  await departmentFilter.focus()
+  await departmentFilter.press('ArrowDown')
+  await page.getByRole('option', { name: '二店', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(table.locator('tbody tr')).toHaveCount(1)
+  await expect(table.getByRole('cell', { name: '员工54', exact: true })).toBeVisible()
+  await employeeFilter.focus()
+  await employeeFilter.press('ArrowDown')
+  await expect(page.getByRole('option')).toHaveText(['员工54'])
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: '重置筛选', exact: true }).click()
+  await expect(table.locator('tbody tr')).toHaveCount(50)
+  await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('2475.00')
 })
 
 test('无效时薪不自动保存，失败保留输入且可重试', async ({ page }) => {
