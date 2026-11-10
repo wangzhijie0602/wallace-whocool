@@ -124,7 +124,7 @@ public class ManyibaoResponseParser {
         try { quantity=number(row.get("deliveNum")); }
         catch (ApiException ignored) { quantity=null; }
         return new DemandModels.LedgerFields(key,row.path("createTime").asString("").strip(),
-            quantity,row.path("thirdBatchNo").asString("").strip());
+            quantity,row.path("sendUnitName").asString("").strip(),row.path("thirdBatchNo").asString("").strip());
     }
 
     public ScrapModels.Catalog scrapCatalog(String raw) {

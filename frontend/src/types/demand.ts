@@ -33,6 +33,7 @@ export interface DemandLedgerRow {
   productName: string
   specification: string
   quantity: string | null
+  quantityUnit: string
   supplier: string
   phone: string
   batchNumber: string

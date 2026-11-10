@@ -5,11 +5,14 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
 public class DemandLedgerService {
+    private static final Pattern SPECIFICATION_PARTS = Pattern.compile("[＊*×,，、;；:：\\r\\n]+|(?i:\\s*x\\s*)(?=\\d)");
+    private static final Pattern PER_UNIT = Pattern.compile(".*\\d.*[/／]\\s*(\\p{L}+)");
     private record Material(String name, String supplier, String phone, String storage) { }
     private record Missing(String materialId, String name) { }
     private record Entry(DemandModels.Line line, LocalDateTime time) { }
@@ -44,13 +47,30 @@ public class DemandLedgerService {
             }
             var fields=line.ledger();
             String date=entry.time()!=null ? entry.time().toLocalDate().toString() : fields==null ? "" : fields.createTime();
-            var row=new DemandModels.LedgerRow(date,name,line.specification(),fields==null?null:fields.quantity(),
-                material.supplier(),material.phone(),fields==null?"":fields.batchNumber(),storage);
+            String unit = fields == null || fields.quantityUnit().isEmpty() ? line.unit() : fields.quantityUnit();
+            var row=new DemandModels.LedgerRow(date,name,specificationForUnit(line.specification(),unit),
+                fields==null?null:fields.quantity(),unit,material.supplier(),material.phone(),
+                fields==null?"":fields.batchNumber(),storage);
             ("常温".equals(storage)?dry:frozen).add(row);
         }
         var missing=unclassified.entrySet().stream().map(entry->new DemandModels.LedgerMissing(
             entry.getKey().materialId(),entry.getKey().name(),entry.getValue())).toList();
         return new DemandModels.Ledger(frozen,dry,missing);
+    }
+
+    private String specificationForUnit(String specification, String unit) {
+        if (unit.isBlank()) return specification;
+        var matching = new LinkedHashSet<String>();
+        boolean hasPackagingUnit = false;
+        for (String part : SPECIFICATION_PARTS.split(specification)) {
+            String text = part.strip();
+            var perUnit = PER_UNIT.matcher(text);
+            if (perUnit.matches()) {
+                hasPackagingUnit = true;
+                if (perUnit.group(1).equalsIgnoreCase(unit)) matching.add(text);
+            }
+        }
+        return hasPackagingUnit ? String.join("；", matching) : specification;
     }
 
     private Map<String,Material> materials() {

@@ -15,10 +15,10 @@ public final class DemandModels {
             return upBillNo.startsWith("YH") || upBillNo.startsWith("YS");
         }
     }
-    public record LedgerFields(List<String> key, String createTime, BigDecimal quantity, String batchNumber) { }
+    public record LedgerFields(List<String> key, String createTime, BigDecimal quantity, String quantityUnit, String batchNumber) { }
     public record LedgerRow(String purchaseDate, String productName, String specification,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
-            String supplier, String phone, String batchNumber, String storageCondition) { }
+            String quantityUnit, String supplier, String phone, String batchNumber, String storageCondition) { }
     public record LedgerMissing(String materialId, String productName, int count) { }
     public record Ledger(List<LedgerRow> frozen, List<LedgerRow> dry, List<LedgerMissing> unclassified) { }
     public record Line(String id, String code, String name, String specification, String unit,

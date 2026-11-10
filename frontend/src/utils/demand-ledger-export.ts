@@ -36,9 +36,19 @@ async function ledgerWorkbook(rows: DemandLedgerRow[], category: '冻货' | '干
     const title = page[0] ? dateLabel(page[0].purchaseDate) : category
     const sheet = workbook.addWorksheet(sheetName(title, usedNames))
     sheet.columns = headers.map((header, index) => ({ header, width: widths[index] }))
-    sheet.addRows(page.map(row => [dateLabel(row.purchaseDate), row.productName, row.specification,
-      row.quantity === null ? null : excelQuantity(row.quantity), row.supplier, row.phone, row.batchNumber,
-      '1年', row.storageCondition, '正常', inspector].map(value => value === '' ? null : value)))
+    for (const entry of page) {
+      const quantity = entry.quantity === null ? null : excelQuantity(entry.quantity)
+      const unit = entry.quantityUnit
+      const numericWithUnit = typeof quantity === 'number' && unit && !/["\\\\]/.test(unit)
+      const displayedQuantity = quantity !== null && unit && !numericWithUnit ? `${entry.quantity}${unit}` : quantity
+      const row = sheet.addRow([dateLabel(entry.purchaseDate), entry.productName, entry.specification,
+        displayedQuantity, entry.supplier, entry.phone, entry.batchNumber,
+        '1年', entry.storageCondition, '正常', inspector].map(value => value === '' ? null : value))
+      if (numericWithUnit) {
+        const decimals = entry.quantity?.split('.')[1]?.replace(/0+$/, '').length ?? 0
+        row.getCell(4).numFmt = `0${decimals ? '.' + '0'.repeat(decimals) : ''}"${unit}"`
+      }
+    }
     sheet.eachRow((row, index) => {
       row.height = index === 1 ? 38.25 : 32
       row.eachCell({ includeEmpty: true }, cell => {

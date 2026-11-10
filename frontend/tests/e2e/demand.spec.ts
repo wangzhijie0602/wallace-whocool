@@ -560,10 +560,11 @@ test('exports complete goods and details despite search and aligns actions to th
 })
 
 test('downloads ledgers from one menu as individual workbooks or a ZIP', async ({ page }, testInfo) => {
-  const base = { purchaseDate: '2026-07-03', productName: '腿肉', specification: '25片/包', quantity: '6.5',
+  const base = { purchaseDate: '2026-07-03', productName: '腿肉', specification: '25片/包', quantity: '6.50', quantityUnit: '包',
     supplier: '测试供应商', phone: '0539-0000000', batchNumber: '0006001', storageCondition: '冷冻' }
   const ledger: DemandLedger = {
-    frozen: Array.from({ length: 16 }, () => base),
+    frozen: [base, { ...base, quantity: '12345678.12345678' }, { ...base, quantity: '0' },
+      ...Array.from({ length: 13 }, () => base)],
     dry: [{ ...base, productName: '干货物料', quantity: null, batchNumber: '', storageCondition: '常温' }],
     unclassified: [{ materialId: '22', productName: '待分类物料', count: 2 }],
   }
@@ -608,6 +609,10 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
     '生产日期或批号', '保质期限', '保存条件', '验收情况', '验收人'])
   expect(first.getRow(2).values).toEqual([, '26.7.3', '腿肉', '25片/包', 6.5, '测试供应商', '0539-0000000',
     '0006001', '1年', '冷冻', '正常'])
+  expect(first.getCell('D2').numFmt).toBe('0.0"包"')
+  expect(first.getCell('D3').value).toBe('12345678.12345678包')
+  expect(first.getCell('D4').value).toBe(0)
+  expect(first.getCell('D4').numFmt).toBe('0"包"')
   expect(first.getCell('K2').value).toBeNull()
   expect(first.getRow(1).height).toBe(38.25)
   expect(first.getRow(2).height).toBe(32)

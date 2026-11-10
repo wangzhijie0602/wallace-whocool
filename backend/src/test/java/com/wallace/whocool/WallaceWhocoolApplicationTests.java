@@ -1563,7 +1563,7 @@ class WallaceWhocoolApplicationTests {
     private com.wallace.whocool.vo.DemandModels.Detail ledgerDetail(
             com.wallace.whocool.vo.DemandModels.Delivery delivery,List<LedgerFixture> rows) {
         var lines=rows.stream().map(row->new com.wallace.whocool.vo.DemandModels.Line(
-            row.id(),"LD-"+row.materialId(),"原始物料","25片/包","箱",new BigDecimal("88"),
+            row.id(),"LD-"+row.materialId(),"原始物料","25片/包；6包/箱；1.875kg/包","箱",new BigDecimal("88"),
             null,null,null,row.materialId(),"原始供应商")).toList();
         var detail=NativeReplies.demand(delivery,lines);
         var raw=JSON.readTree(detail.rawResponseJson());
@@ -1573,6 +1573,7 @@ class WallaceWhocoolApplicationTests {
             item.put("tenancyId","ledger-fixture");
             item.put("createTime",fixture.createdAt());
             item.put("deliveNum",fixture.quantity());
+            if ("000302".equals(fixture.batch())) item.put("sendUnitName","包");
             item.put("thirdBatchNo",fixture.batch());
         }
         return new com.wallace.whocool.vo.DemandModels.Detail(delivery,lines,JSON.writeValueAsString(raw));
@@ -1620,6 +1621,10 @@ class WallaceWhocoolApplicationTests {
             assertThat(cold.get(1).path("productName").asString()).isEqualTo("台账腿肉");
             assertThat(cold.get(1).path("purchaseDate").asString()).isEqualTo("2026-08-04");
             assertThat(cold.get(1).path("quantity").asString()).isEqualTo("2.25");
+            assertThat(cold.get(0).path("quantityUnit").asString()).isEqualTo("箱");
+            assertThat(cold.get(0).path("specification").asString()).isEqualTo("6包/箱");
+            assertThat(cold.get(1).path("quantityUnit").asString()).isEqualTo("包");
+            assertThat(cold.get(1).path("specification").asString()).isEqualTo("25片/包；1.875kg/包");
             assertThat(cold.get(1).path("batchNumber").asString()).isEqualTo("000302");
             assertThat(cold.get(1).path("phone").asString()).isEqualTo("0539-0000000");
             assertThat(result.body().path("dry").get(0).path("quantity").isNull()).isTrue();
