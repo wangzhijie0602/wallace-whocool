@@ -861,14 +861,21 @@ class WallaceWhocoolApplicationTests {
                 assertThat(denied.request("GET","/admin/catalog/tables",null,false).status()).isEqualTo(403);
                 assertThat(denied.request("GET","/admin/catalog/recipes/010100001",null,false).status()).isEqualTo(403);
                 assertThat(denied.request("PUT","/admin/catalog/recipes/010100001",Map.of("version","x","lines",List.of()),true).status()).isEqualTo(403);
-                for (String table:List.of("catalog_products","catalog_materials","catalog_recipe_lines","catalog_delivery_options","catalog_supplier_materials","catalog_imports","catalog_source_rows","catalog_import_issues")) {
+                assertThat(denied.request("GET","/admin/catalog/pending",null,false).status()).isEqualTo(403);
+                for (String table:List.of("catalog_products","catalog_materials","catalog_recipe_lines","catalog_delivery_options",
+                        "catalog_delivery_suppliers","catalog_supplier_materials","catalog_imports","catalog_source_rows","catalog_import_issues")) {
                     assertThat(denied.request("GET","/admin/catalog/"+table,null,false).status()).isEqualTo(403);
                 }
                 for (String method:List.of("POST","PUT","DELETE"))
                     assertThat(denied.request(method,"/admin/catalog/catalog_products",payload,true).status()).isEqualTo(403);
             }
             assertThat(admin.login("admin").status()).isEqualTo(200);
-            assertThat(admin.request("GET","/admin/catalog/tables",null,false).body().size()).isEqualTo(6);
+            var tables=admin.request("GET","/admin/catalog/tables",null,false);
+            assertThat(tables.status()).isEqualTo(200);
+            var tableNames=new java.util.ArrayList<String>();
+            tables.body().forEach(table -> tableNames.add(table.path("name").asString()));
+            assertThat(tableNames).containsExactlyInAnyOrder("catalog_pending_items","catalog_products","catalog_materials",
+                    "catalog_recipe_lines","catalog_delivery_options","catalog_delivery_suppliers","catalog_supplier_materials");
             assertThat(admin.request("GET","/admin/catalog/app_users",null,false).status()).isEqualTo(404);
             assertThat(admin.request("GET","/admin/catalog/catalog_products?page=0",null,false).status()).isEqualTo(400);
             assertThat(admin.request("POST","/admin/catalog/catalog_products",payload,false).status()).isEqualTo(403);
