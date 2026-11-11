@@ -6,6 +6,7 @@ export interface CurrentUser {
   enabled: boolean
   createdAt: string
   roles: string[]
+  roleNames?: Record<string, string>
   permissions: string[]
   directPermissions: string[]
   superAdmin: boolean
@@ -22,6 +23,11 @@ export interface Role {
   code: string
   name: string
   permissions: Permission[]
+}
+
+export interface RoleInput {
+  name: string
+  permissionIds: number[]
 }
 
 export interface Page<T> {

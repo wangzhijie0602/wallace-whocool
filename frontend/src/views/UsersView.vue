@@ -18,6 +18,7 @@ import { administrationApi } from '../api/administration'
 import { errorMessage } from '../api/errors'
 import { useAuthStore } from '../stores/auth'
 import type { CurrentUser, Role } from '../types/auth'
+import { canAssignRole, canManageUser, roleName } from '../utils/roles'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -47,21 +48,9 @@ const dialogOpen = computed({
 })
 const canEdit = computed(() => auth.can('users:write'))
 const assignableRoles = computed(() =>
-  roles.value.filter(
-    (role) =>
-      role.code !== 'SUPER_ADMIN' &&
-      (auth.user?.superAdmin || role.code !== 'ADMIN'),
-  ),
+  roles.value.filter(role => canAssignRole(auth.user, role)),
 )
-const roleLabel = (code: string) =>
-  roles.value.find((role) => role.code === code)?.name ||
-  { SUPER_ADMIN: '超级管理员', ADMIN: '管理员', USER: '普通用户' }[code] ||
-  code
-const manageable = (user: CurrentUser) =>
-  canEdit.value &&
-  !user.superAdmin &&
-  !user.roles.includes('SUPER_ADMIN') &&
-  (auth.user?.superAdmin || !user.roles.includes('ADMIN'))
+const manageable = (user: CurrentUser) => canManageUser(auth.user, user)
 
 async function load() {
   loading.value = true
@@ -93,7 +82,7 @@ function open(
   form.displayName = ''
   form.password = ''
   form.confirmation = ''
-  form.roleIds = roles.value
+  form.roleIds = assignableRoles.value
     .filter((role) => role.code === 'USER')
     .map((role) => role.id)
   mode.value = kind
@@ -190,7 +179,7 @@ onMounted(load)
       <p class="eyebrow">账号与访问</p>
       <h1>用户管理</h1>
       <p class="description">
-        创建用户、维护授权与登录安全。内置 admin 负责管理其他管理员。
+        创建用户、维护授权与登录安全。超级管理员负责管理其他管理员。
       </p>
     </section>
     <ElAlert
@@ -245,9 +234,8 @@ onMounted(load)
             <tr v-for="user in users" :key="user.id">
               <td>
                 <div class="user-cell">
-                  <strong>{{ user.displayName }}</strong
-                  ><small>{{ user.email || user.username }}</small
-                  ><small v-if="user.superAdmin">固定登录名：admin</small>
+                  <strong>{{ user.displayName }}</strong>
+                  <small>{{ user.email || user.username }}</small>
                 </div>
               </td>
               <td>
@@ -256,7 +244,7 @@ onMounted(load)
                     v-for="role in user.roles"
                     :key="role"
                     effect="plain"
-                    >{{ roleLabel(role) }}</ElTag
+                    >{{ roleName(user, role) }}</ElTag
                   >
                 </div>
               </td>
@@ -302,7 +290,7 @@ onMounted(load)
                   >
                 </div>
                 <span v-else class="muted">{{
-                  user.superAdmin ? '内置账号，受保护' : '仅超级管理员可管理'
+                  user.superAdmin ? '内置账号，受保护' : '超出当前管理权限'
                 }}</span>
               </td>
             </tr>

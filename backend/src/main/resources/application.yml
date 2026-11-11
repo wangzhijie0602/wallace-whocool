@@ -53,10 +53,6 @@ app:
     proxy:
       # 提取接口不接收业务凭据；满意堡业务流量只允许经代理建立 HTTPS CONNECT 隧道。
       api-url: ${MANYIBAO_PROXY_API_URL:}
-  bootstrap-admin:
-    username: ${APP_BOOTSTRAP_ADMIN_USERNAME:admin}
-    password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
-    display-name: ${APP_BOOTSTRAP_ADMIN_DISPLAY_NAME:admin}
 
 management:
   endpoints:

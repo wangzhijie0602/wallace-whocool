@@ -36,7 +36,7 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
   const gate = new Promise<void>(resolve => { release = resolve })
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '普通成员', roles: ['USER'], permissions: [], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '普通成员', roles: ['USER'], permissions: ['scrap:access'], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
     const query = path.match(/^\/manyibao-accounts\/(\d+)\/scrap\/query$/)

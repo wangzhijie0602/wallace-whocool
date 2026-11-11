@@ -1,6 +1,5 @@
 package com.wallace.whocool.service;
 
-import com.wallace.whocool.common.AccountPolicy;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.dto.ChangePasswordRequest;
 import com.wallace.whocool.dto.UpdateProfileRequest;
@@ -30,11 +29,24 @@ public class ProfileService {
 
     @Transactional
     public void update(SessionPrincipal principal, UpdateProfileRequest request) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         var user = verify(principal, request.currentPassword());
-        // 邮箱账号继续以新邮箱登录；内置及历史用户名账号保留原登录名。
-        String username = !AccountPolicy.isSuper(user) && user.username().equals(user.email())
-                ? request.email() : user.username();
+        boolean superAdmin = access.isSuperAdmin(user.id());
+        if (!superAdmin && request.email() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "请填写邮箱");
+        }
+        if (!superAdmin && request.username() != null) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "只有超级管理员可以直接修改登录用户名");
+        }
+        String username = user.username();
+        if (superAdmin && request.username() != null) {
+            username = request.username();
+            if (!username.equals(user.username()) && users.findByUsername(username) != null) {
+                throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "该用户名已被使用");
+            }
+        } else if (!superAdmin && username.equals(user.email())) {
+            username = request.email();
+        }
         try {
             users.updateProfile(user.id(), request.email(), username, request.displayName());
         } catch (DuplicateKeyException error) {
@@ -45,7 +57,7 @@ public class ProfileService {
 
     @Transactional
     public void changePassword(SessionPrincipal principal, ChangePasswordRequest request) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         var user = verify(principal, request.currentPassword());
         users.updatePassword(user.id(), passwords.encode(request.newPassword()));
         users.deleteSessions(user.username());

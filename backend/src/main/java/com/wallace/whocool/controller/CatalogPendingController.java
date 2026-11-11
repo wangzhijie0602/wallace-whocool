@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/admin/catalog/pending")
-@PreAuthorize("principal.username == 'admin'")
+@PreAuthorize("hasAuthority('catalog:manage')")
 public class CatalogPendingController {
     private final CatalogPendingService pending;
     public CatalogPendingController(CatalogPendingService pending) {this.pending=pending;}

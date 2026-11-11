@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   ElAlert,
@@ -36,6 +36,9 @@ import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf, rawHeaders } f
 import InventoryCalculator from './InventoryCalculator.vue'
 import InventoryImportDrawer from './InventoryImportDrawer.vue'
 import type { InventoryImportKind, InventoryImportPayload } from '../utils/inventory-import'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
 const props = defineProps<{
   account: ManyibaoAccount
   document?: InventoryDocument
@@ -62,6 +65,15 @@ const mobileCards = ref(!!props.ledgerId && mobileQuery.matches)
 const updateMobileCards = () => { mobileCards.value = mobileQuery.matches }
 const exporting = ref(false)
 const importKind = ref<InventoryImportKind | null>(null)
+const importOptions = [
+  { kind: 'purchase', label: '导入进货信息', permission: 'demand:access' },
+  { kind: 'sales', label: '导入销售信息', permission: 'sales:access' },
+  { kind: 'scrap', label: '导入报废信息', permission: 'scrap:access' },
+] as const
+const availableImports = computed(() => importOptions.filter(option => auth.can(option.permission)))
+watch(availableImports, options => {
+  if (!options.some(option => option.kind === importKind.value)) importKind.value = null
+})
 let generation = 0
 const controller = new AbortController()
 const current = (token: number, id: number) =>
@@ -282,8 +294,8 @@ function edit(index: number, column: string, event: Event) {
   dirty.value = true
 }
 function openImport(kind: unknown) {
-  if (kind !== 'purchase' && kind !== 'sales' && kind !== 'scrap') return
-  if (ledger.value && !busy.value && !exporting.value) importKind.value = kind
+  const option = availableImports.value.find(option => option.kind === kind)
+  if (option && ledger.value && !busy.value && !exporting.value) importKind.value = option.kind
 }
 function applyImport(value: InventoryImportPayload) {
   const target = ledger.value
@@ -432,9 +444,15 @@ defineExpose({ confirmClose: discard })
         </p>
       </div>
       <div class="inventory-actions">
-        <ElDropdown v-if="ledger && activeTab === 'ledger'" trigger="click" :disabled="!!busy || exporting" @command="openImport">
+        <ElDropdown v-if="ledger && activeTab === 'ledger' && availableImports.length" trigger="click" :disabled="!!busy || exporting" @command="openImport">
           <ElButton :disabled="!!busy || exporting" aria-label="导入台账信息">导入 <span aria-hidden="true">▾</span></ElButton>
-          <template #dropdown><ElDropdownMenu><ElDropdownItem command="purchase">导入进货信息</ElDropdownItem><ElDropdownItem command="sales">导入销售信息</ElDropdownItem><ElDropdownItem command="scrap">导入报废信息</ElDropdownItem></ElDropdownMenu></template>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem v-for="option in availableImports" :key="option.kind" :command="option.kind">
+                {{ option.label }}
+              </ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
         </ElDropdown>
         <ElButton
           v-if="ledger"

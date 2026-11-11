@@ -15,7 +15,7 @@ V7/V8 增加并导入共享货物资料，涵盖商品、物料、配方、配�
 默认在 `backend/` 目录启动，配置文件也从该目录读取。
 
 1. 将 `application-local.example.yml` 复制为 `application-local.yml`。
-2. 填写数据源和首次管理员密码，或通过下表中的环境变量注入。
+2. 填写数据源，或通过下表中的环境变量注入。
 3. 在 `backend/` 执行：
 
 ```powershell
@@ -39,17 +39,10 @@ bash ./gradlew bootRun
 
 ## 初始管理员
 
-内置超级管理员登录名固定为 `admin`，每次启动确认其存在且启用。全新环境必须显式提供初始密码，否则拒绝启动；已有账号不会被重置。
-
-```powershell
-$env:APP_BOOTSTRAP_ADMIN_USERNAME = 'admin'
-$env:APP_BOOTSTRAP_ADMIN_DISPLAY_NAME = 'admin'
-$env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
-.\start.bat
-```
+全新数据库首次启动时，后端创建超级管理员 `admin`，并在启动终端一次性打印用户名和随机密码。Docker 部署通过 `docker compose logs backend` 查看这段输出。
 
 密码长度为 12–128 字符。普通账号由具备 `users:write` 权限的账号通过用户管理创建，使用邮箱登录；角色分配继续遵循管理员层级和授权范围。
-管理员创建后可移除初始密码配置；重启不会覆盖已有密码，也不会提升同名普通账号。V3 将现有内置 ADMIN 账号升级为 SUPER_ADMIN，保留原密码。只有 admin 可以管理其他管理员，账号本身不可被删除、封禁、改名或更改授权；自己的资料和密码通过个人主页维护。
+后续启动沿用已有的超级管理员账号和密码。超级管理员可以在个人主页修改自己的用户名、邮箱和密码，只有该角色可以管理其他管理员。
 
 ## 环境配置
 
@@ -60,9 +53,6 @@ $env:APP_BOOTSTRAP_ADMIN_PASSWORD = 'replace-with-a-random-password'
 | `SPRING_PROFILES_ACTIVE` | 默认 dev，生产使用 prod |
 | `SERVER_PORT` | 默认 8080 |
 | `SESSION_COOKIE_SECURE` | 开发默认 false；prod 默认 true，可设为 false 用于 HTTP 联调 |
-| `APP_BOOTSTRAP_ADMIN_USERNAME` | 内置超级管理员登录名，仅允许 admin |
-| `APP_BOOTSTRAP_ADMIN_PASSWORD` | 显式设置后才创建管理员 |
-| `APP_BOOTSTRAP_ADMIN_DISPLAY_NAME` | 管理员显示名称，默认 admin |
 | `MANYIBAO_ENCRYPTION_KEY` | 满意堡密码加密密钥，Base64 编码的 32 字节；可使用独立密钥文件替代 |
 | `MANYIBAO_KEY_FILE` | 默认 `./manyibao-accounts.key`，首次启动生成，后续复用；备份数据库时一并备份 |
 | `MANYIBAO_PROXY_API_URL` | 快代理 getdps 的完整私有 HTTPS 链接，要求 `num=1&format=json&f_auth=1&f_loc=1`；无默认密钥，每账号持久绑定，仅故障时更换 |
@@ -119,9 +109,9 @@ Windows 的 `start.bat` 和 `test.bat` 支持额外 Gradle 参数并保留退出
 完整接口见 [认证与权限 API](../docs/api/identity-and-access.md)，数据模型、边界和 审查顺序见 [设计说明](../docs/architecture/identity-and-access.md)。
 
 参数长度、分页默认值与上下限、角色和权限数量上限统一在 `common/ValidationLimits.java` 中维护，
-请求校验注解与管理员初始化校验均引用这些编译期常量。普通用户的 `username` 使用邮箱，
+请求校验注解引用这些编译期常量。普通用户的 `username` 使用邮箱，
 最大长度与邮箱一致；管理员登录名使用独立的长度与格式限制。登录密码仅校验最大长度，
-最小长度用于新建账号、修改/重置密码和管理员初始化。调整字段长度时需要核对数据库列容量，
+最小长度用于新建账号、修改和重置密码。调整字段长度时需要核对数据库列容量，
 必要时新增 Flyway 迁移，不修改已应用的迁移文件。
 
 当前不包含邮箱验证、密码找回、第三方登录、自定义角色创建或应用内限流。公网发布前应配置网关限流和加密数据库连接。

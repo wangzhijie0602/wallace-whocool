@@ -396,14 +396,6 @@ h2 {
   justify-content: flex-end;
   padding: 20px 24px;
 }
-.role-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-}
-.role-card .description {
-  min-height: 54px;
-}
 .checkbox-stack {
   display: flex;
   flex-direction: column;
@@ -460,9 +452,6 @@ h2 {
   }
   .table-surface {
     padding: 0;
-  }
-  .role-grid {
-    grid-template-columns: 1fr;
   }
 }
 

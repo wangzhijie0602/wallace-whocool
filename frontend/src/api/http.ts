@@ -29,6 +29,9 @@ http.interceptors.response.use(
       // /auth/me 的未登录响应由路由守卫处理，此处再发事件会重复启动同一次导航。
       window.dispatchEvent(new Event('auth:expired'))
     }
+    if (axios.isAxiosError(error) && error.response?.status === 403 && error.response.data?.code === 'FORBIDDEN') {
+      window.dispatchEvent(new Event('auth:forbidden'))
+    }
     return Promise.reject(error)
   },
 )

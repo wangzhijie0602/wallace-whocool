@@ -1,6 +1,5 @@
 package com.wallace.whocool.service;
 
-import com.wallace.whocool.common.AccountPolicy;
 import com.wallace.whocool.common.ApiException;
 import java.math.BigDecimal;
 import java.util.*;
@@ -16,11 +15,10 @@ public class CatalogRecipeService {
     public record Save(String version,List<LineInput> lines) {}
     public record Snapshot(String productCode,String productName,String version,List<Map<String,String>> lines) {}
     private final JdbcTemplate jdbc;
-    private final AccessService access;
-    public CatalogRecipeService(JdbcTemplate jdbc,AccessService access) {this.jdbc=jdbc;this.access=access;}
+    private final AccountAuthorization authorization;
+    public CatalogRecipeService(JdbcTemplate jdbc,AccountAuthorization authorization) {this.jdbc=jdbc;this.authorization=authorization;}
     private void admin(long actor) {
-        var user=access.requireUser(actor);
-        if (!user.enabled() || !AccountPolicy.isSuper(user)) throw error(HttpStatus.FORBIDDEN,"FORBIDDEN","仅 admin 可管理配方");
+        authorization.requireAuthority(actor, "catalog:manage");
     }
     static ApiException error(HttpStatus status,String code,String message) {return new ApiException(status,code,message);}
     static void lockProducts(JdbcTemplate jdbc,Collection<String> codes) {

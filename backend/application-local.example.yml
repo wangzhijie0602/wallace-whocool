@@ -5,11 +5,3 @@ spring:
     url: jdbc:postgresql://localhost:5432/wallace-whocool
     username: wallace-whocool
     password: replace-with-database-password
-
-# 初始管理员创建完成后，可以移除此配置块。
-# 重启服务不会覆盖已有管理员的密码。
-app:
-  bootstrap-admin:
-    username: admin
-    display-name: admin
-    password: replace-with-a-random-password-at-least-12-characters

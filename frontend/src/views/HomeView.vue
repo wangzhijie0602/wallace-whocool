@@ -1,18 +1,14 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { ElTag } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import { useAuthStore } from '../stores/auth'
+import { canAccessRoute } from '../router'
+import { roleName } from '../utils/roles'
 
 const auth = useAuthStore()
-const roleLabel = (role: string) =>
-  role === 'SUPER_ADMIN'
-    ? '超级管理员'
-    : role === 'ADMIN'
-      ? '管理员'
-      : role === 'USER'
-        ? '普通用户'
-        : role
+const router = useRouter()
+const canOpen = (path: string) => canAccessRoute(router.resolve(path).meta)
 </script>
 
 <template>
@@ -23,43 +19,43 @@ const roleLabel = (role: string) =>
       <p class="description">欢迎回来。你的账号已准备就绪。</p>
     </section>
     <section class="overview-grid">
-      <RouterLink class="surface action-card" to="/inventory">
+      <RouterLink v-if="canOpen('/inventory')" class="surface action-card" to="/inventory">
         <span class="card-number">盘点工作区</span>
         <h2>盘点与台账</h2>
         <p class="description">按满意堡账号获取盘点单，在线填写和计算台账。</p>
         <span class="text-link">进入盘点工作区 →</span>
       </RouterLink>
-      <RouterLink class="surface action-card" to="/demand">
+      <RouterLink v-if="canOpen('/demand')" class="surface action-card" to="/demand">
         <span class="card-number">要货工作区</span>
         <h2>要货货单</h2>
         <p class="description">实时获取配送货单，按类型筛选和多选。</p>
         <span class="text-link">进入要货工作区 →</span>
       </RouterLink>
-      <RouterLink class="surface action-card" to="/scrap">
+      <RouterLink v-if="canOpen('/scrap')" class="surface action-card" to="/scrap">
         <span class="card-number">报废工作区</span>
         <h2>报废单据</h2>
         <p class="description">按满意堡账号获取报废单，查看明细与品类汇总。</p>
         <span class="text-link">进入报废工作区 →</span>
       </RouterLink>
-      <RouterLink class="surface action-card" to="/sales">
+      <RouterLink v-if="canOpen('/sales')" class="surface action-card" to="/sales">
         <span class="card-number">门店经营</span>
         <h2>销售</h2>
         <p class="description">选择日期范围，实时获取菜品销量。</p>
         <span class="text-link">查看销售 →</span>
       </RouterLink>
-      <RouterLink class="surface action-card" to="/marinade">
+      <RouterLink v-if="canOpen('/marinade')" class="surface action-card" to="/marinade">
         <span class="card-number">门店经营</span>
         <h2>腌制消耗</h2>
         <p class="description">按每日销量和配方计算半成品用量。</p>
         <span class="text-link">查看腌制消耗 →</span>
       </RouterLink>
-      <RouterLink class="surface action-card" to="/work-hours">
+      <RouterLink v-if="canOpen('/work-hours')" class="surface action-card" to="/work-hours">
         <span class="card-number">考勤工作区</span>
         <h2>工时计算</h2>
         <p class="description">上传考勤 Excel，计算工时、补贴并保存到我的工时。</p>
         <span class="text-link">进入工时工作区 →</span>
       </RouterLink>
-      <RouterLink class="surface action-card" to="/schedules">
+      <RouterLink v-if="canOpen('/schedules')" class="surface action-card" to="/schedules">
         <span class="card-number">员工工作安排</span>
         <h2>排班管理</h2>
         <p class="description">创建排班表，维护员工与班次，按日期安排工作和休息。</p>
@@ -77,14 +73,14 @@ const roleLabel = (role: string) =>
         <p class="description">{{ auth.user?.email || auth.user?.username }}</p>
         <div class="tag-list">
           <ElTag v-for="role in auth.user?.roles" :key="role" effect="plain">
-            {{ roleLabel(role) }}
+            {{ auth.user && roleName(auth.user, role) }}
           </ElTag>
           <ElTag type="success" effect="plain">账号正常</ElTag>
         </div>
         <RouterLink class="text-link" to="/profile">管理我的账号 →</RouterLink>
       </article>
       <RouterLink
-        v-if="auth.can('users:read')"
+        v-if="canOpen('/users')"
         class="surface action-card"
         to="/users"
       >
@@ -94,7 +90,7 @@ const roleLabel = (role: string) =>
         <span class="text-link">进入用户管理 →</span>
       </RouterLink>
       <RouterLink
-        v-if="auth.can('roles:read')"
+        v-if="canOpen('/roles')"
         class="surface action-card"
         to="/roles"
       >

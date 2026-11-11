@@ -27,7 +27,7 @@ const user = {
   email: 'member@example.com',
   displayName: '普通成员',
   roles: ['USER'],
-  permissions: [],
+  permissions: ['inventory:access', 'demand:access', 'sales:access', 'scrap:access'],
   directPermissions: [],
   superAdmin: false,
   enabled: true,

@@ -39,7 +39,7 @@ public class UserAdministrationService {
 
     @Transactional
     public UserView create(long actorId, CreateUserRequest request) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         authorization.validateRoles(actorId, request.roleIds());
         try {
             var user = users.create(request.email(), request.email(), request.displayName(), passwords.encode(request.password()));
@@ -52,7 +52,7 @@ public class UserAdministrationService {
 
     @Transactional
     public UserView updateRoles(long actorId, long userId, Set<Long> roleIds) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         authorization.manage(actorId, profiles.requireUser(userId));
         authorization.validateRoles(actorId, roleIds);
         access.clearUserRoles(userId);
@@ -62,7 +62,7 @@ public class UserAdministrationService {
 
     @Transactional
     public UserView updatePermissions(long actorId, long userId, Set<Long> permissionIds) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         authorization.manage(actorId, profiles.requireUser(userId));
         authorization.validatePermissions(actorId, permissionIds);
         access.clearUserPermissions(userId);
@@ -72,7 +72,7 @@ public class UserAdministrationService {
 
     @Transactional
     public UserView updateStatus(long actorId, long userId, boolean enabled) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         var user = profiles.requireUser(userId);
         authorization.manage(actorId, user);
         users.setEnabled(userId, enabled);
@@ -82,7 +82,7 @@ public class UserAdministrationService {
 
     @Transactional
     public void resetPassword(long actorId, long userId, String newPassword) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         var user = profiles.requireUser(userId);
         authorization.manage(actorId, user);
         users.updatePassword(userId, passwords.encode(newPassword));
@@ -91,7 +91,7 @@ public class UserAdministrationService {
 
     @Transactional
     public void delete(long actorId, long userId) {
-        access.lockAdminRole();
+        access.lockAccessChanges();
         var user = profiles.requireUser(userId);
         authorization.manage(actorId, user);
         users.deleteSessions(user.username());

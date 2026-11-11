@@ -329,14 +329,14 @@ test('超级管理员能创建用户、重置密码、封禁和删除，内置�
   ])
 })
 
-test('管理员仅管理普通用户，创建时不能选择管理员或超级管理员', async ({
+test('管理员可以管理同权限用户并分配管理员角色', async ({
   page,
 }) => {
   await setup(page, manager)
   await page.goto('/users')
   await expect(
-    page.getByRole('row').filter({ hasText: '其他管理员' }).getByRole('button'),
-  ).toHaveCount(0)
+    page.getByRole('row').filter({ hasText: '其他管理员' }).getByRole('button', { name: '重置密码' }),
+  ).toBeVisible()
   await expect(
     page
       .getByRole('row')
@@ -348,7 +348,8 @@ test('管理员仅管理普通用户，创建时不能选择管理员或超级�
     page
       .getByRole('dialog')
       .getByRole('checkbox', { name: '管理员', exact: true }),
-  ).toHaveCount(0)
+  ).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('checkbox', { name: '超级管理员', exact: true })).toHaveCount(0)
   await expect(
     page
       .getByRole('dialog')
@@ -378,15 +379,19 @@ test('单用户授权可以分别修改角色与额外权限并展示有效权�
   await expect(dialog.getByText('查看用户', { exact: true })).toHaveCount(2)
 })
 
-test('超级管理员个人主页显示固定用户名与不可更改的授权', async ({ page }) => {
-  await setup(page)
+test('超级管理员可在个人主页修改用户名并重新登录', async ({ page }) => {
+  const mutations = await setup(page)
   await page.goto('/profile')
-  await expect(page.getByText('登录用户名固定为 admin')).toBeVisible()
-  await expect(page.getByText('内置 admin 始终拥有全部权限')).toBeVisible()
+  await expect(page.getByText('超级管理员始终拥有全部权限')).toBeVisible()
   await expect(
     page.getByRole('button', { name: '保存角色', exact: true }),
   ).toHaveCount(0)
-  await expect(
-    page.getByRole('textbox', { name: '用户名', exact: true }),
-  ).toHaveCount(0)
+  const form = page.getByRole('form', { name: '个人资料' })
+  const username = form.getByLabel('登录用户名', { exact: true })
+  await expect(username).toHaveValue('admin')
+  await username.fill('renamed-owner')
+  await form.getByLabel('当前密码', { exact: true }).fill('Current-password-42!')
+  await form.getByRole('button', { name: '保存资料' }).click()
+  await expect(page).toHaveURL('/login')
+  expect(mutations[0]?.body).toMatchObject({ username: 'renamed-owner', email: '' })
 })

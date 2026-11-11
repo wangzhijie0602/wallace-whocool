@@ -10,6 +10,7 @@ export const authApi = {
     email: string
     displayName: string
     currentPassword: string
+    username?: string
   }) => http.put<void>('/account/profile', profile),
   changePassword: (password: {
     currentPassword: string

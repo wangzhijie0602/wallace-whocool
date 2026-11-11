@@ -82,6 +82,13 @@ public class SecurityConfig {
                     // 公开注册已关闭，旧地址及其子路径对所有身份、所有方法均禁止。
                     .requestMatchers("/auth/register", "/auth/register/**").denyAll()
                     .requestMatchers("/auth/csrf", "/auth/login", "/actuator/health", "/error").permitAll()
+                    .requestMatchers("/manyibao-accounts/*/inventory/**").hasAuthority("inventory:access")
+                    .requestMatchers("/manyibao-accounts/*/demand/**").hasAuthority("demand:access")
+                    .requestMatchers("/manyibao-accounts/*/sales/marinade/**").hasAuthority("marinade:access")
+                    .requestMatchers("/manyibao-accounts/*/sales/**").hasAuthority("sales:access")
+                    .requestMatchers("/manyibao-accounts/*/scrap/**").hasAuthority("scrap:access")
+                    .requestMatchers("/work-hours/**").hasAuthority("work-hours:access")
+                    .requestMatchers("/schedules/**").hasAuthority("schedules:access")
                     .anyRequest().authenticated())
             .exceptionHandling(config -> config
                     .authenticationEntryPoint((request, response, error) -> {

@@ -11,7 +11,7 @@ async function setup(page: Page) {
   const calls: { module: string; account: number }[] = []
   let listings = 0
   const user = () => ({ id: userId, username: `member${userId}`, displayName: `用户${userId}`,
-    roles: ['USER'], permissions: [], directPermissions: [], enabled: true, superAdmin: false })
+    roles: ['USER'], permissions: ['inventory:access', 'demand:access', 'sales:access', 'scrap:access', 'marinade:access', 'work-hours:access', 'schedules:access'], directPermissions: [], enabled: true, superAdmin: false })
   await page.context().route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
     if (path === '/auth/me') return route.fulfill(userId ? { json: user() } : { status: 401 })

@@ -9,6 +9,7 @@ import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
 import HomeIcon from '../components/HomeIcon.vue'
 import { errorMessage } from '../api/errors'
+import { canAccessRoute } from '../router'
 
 const auth = useAuthStore()
 const stores = useManyibaoStore()
@@ -30,11 +31,14 @@ const navigationGroups = computed(() => [
     { label: '排班', name: 'schedules' },
   ] },
   { label: '网站管理', items: [
-    { label: '用户管理', name: 'users', allowed: auth.can('users:read') },
-    { label: '权限管理', name: 'roles', allowed: auth.can('roles:read') },
-    { label: '货物资料', name: 'catalog', allowed: auth.catalogAdmin },
-  ].filter(item => item.allowed) },
-].filter(group => group.items.length))
+    { label: '用户管理', name: 'users' },
+    { label: '权限管理', name: 'roles' },
+    { label: '货物资料', name: 'catalog' },
+  ] },
+].map(group => ({
+  ...group,
+  items: group.items.filter(item => canAccessRoute(router.resolve({ name: item.name }).meta)),
+})).filter(group => group.items.length))
 const leaving = ref(false)
 const error = ref('')
 const storeDropdown = ref<InstanceType<typeof ElDropdown>>()

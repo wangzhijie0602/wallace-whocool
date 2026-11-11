@@ -85,7 +85,7 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
   const otherAccount = { ...account, id: 22, username: 'store-b', storeName: '门店B' }
   await page.context().route(/^https?:\/\/[^/]+\/api\//, async route => {
     const request = route.request(), url = new URL(request.url()), endpoint = url.pathname.replace('/api', '')
-    if (endpoint === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member@example.com', email: null, displayName: '成员', roles: ['USER'], permissions: [], directPermissions: [], superAdmin: false, enabled: true, createdAt: now } })
+    if (endpoint === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member@example.com', email: null, displayName: '成员', roles: ['USER'], permissions: ['inventory:access', 'demand:access', 'sales:access', 'scrap:access'], directPermissions: [], superAdmin: false, enabled: true, createdAt: now } })
     if (endpoint === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (endpoint === '/manyibao-accounts/11') return route.fulfill({ json: account })
     if (endpoint === '/manyibao-accounts') return route.fulfill({ json: { items: [account, otherAccount], total: 2 } })

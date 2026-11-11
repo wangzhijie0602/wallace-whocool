@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { openNavigationMenu } from './helpers/main-navigation'
 import path from 'node:path'
 
-const owner = { id: 1, username: 'admin', displayName: '超级管理员', email: null, enabled: true, superAdmin: true, createdAt: '2026-10-27T00:00:00Z', roles: ['SUPER_ADMIN'], permissions: ['users:read','users:write','roles:read','roles:write'], directPermissions: [] }
+const owner = { id: 1, username: 'renamed-owner', displayName: '超级管理员', email: null, enabled: true, superAdmin: true, createdAt: '2026-10-27T00:00:00Z', roles: ['SUPER_ADMIN'], permissions: ['users:read','users:write','roles:read','roles:write','catalog:manage'], directPermissions: [] }
 const field = (name: string, label: string, required = false, editable = true, type = 'text') => ({ name, label, required, editable, type })
 const tables = [
   { name:'catalog_pending_items',label:'待完善',description:'待补齐资料',editable:false,keys:['id'],generatedKey:true,fields:[field('target_label','资料类型',false,false),field('record_code','编码',false,false),field('record_name','名称',false,false),field('missing_labels','待补内容',false,false),field('created_at','上报时间',false,false)] },
@@ -107,7 +107,7 @@ test('物料显示系统单价，编辑窗口不允许填写单价', async ({ pa
 
 for (const identity of ['普通用户','其他管理员']) {
   test(`${identity}看不到菜单，直接地址被移回首页且不请求货物接口`, async ({page}) => {
-    const state = await setup(page, {...owner,username:'someone@example.com',superAdmin:false,roles:[identity === '普通用户' ? 'USER' : 'ADMIN']})
+    const state = await setup(page, {...owner,username:'someone@example.com',superAdmin:false,roles:[identity === '普通用户' ? 'USER' : 'ADMIN'],permissions:owner.permissions.filter(code => code !== 'catalog:manage')})
     await page.goto('/catalog')
     await expect(page).toHaveURL('/')
     const administration = await openNavigationMenu(page, '网站管理')

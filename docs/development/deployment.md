@@ -11,14 +11,14 @@ Compose 只运行两个服务：`backend` 是 Java 21 / Spring Boot，`frontend`
 ```sh
 cp .env.example .env
 chmod 600 .env
-# 编辑 .env，填写数据库连接和首次管理员密码。
+# 编辑 .env，填写数据库连接信息。
 docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
 curl --fail http://127.0.0.1:3000/api/actuator/health
 ```
 
-数据库需提前创建。`.env.example` 有意留空数据库密码与首次管理员密码：前者为空时 Compose 校验失败；全新数据库的管理员密码为空时，后端拒绝启动。管理员登录名固定为 `admin`，首次密码须为 12–128 字符，初始化后可清空 `APP_BOOTSTRAP_ADMIN_PASSWORD`，重启不会重置已有密码。
+数据库需提前创建，并在 `.env` 中填写数据库连接信息。全新数据库首次启动时，后端会创建超级管理员 `admin` 并生成随机密码。用 `docker compose logs backend` 查看首次启动输出。后续启动沿用已有账号和密码。
 
 启动时 Flyway 自动执行未应用的迁移。`frontend` 等待 `backend` 健康后启动。`/healthz` 检查前端服务，`/api/actuator/health` 同时经过前端代理并检查后端与数据库。
 

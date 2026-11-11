@@ -2,7 +2,6 @@ package com.wallace.whocool.service;
 
 import java.util.Set;
 import java.util.stream.Collectors;
-import com.wallace.whocool.common.AccountPolicy;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.Permission;
 import com.wallace.whocool.entity.Role;
@@ -30,11 +29,11 @@ public class AccountAuthorization {
 
     public void manage(long actorId, UserAccount target) {
         UserAccount actor = requireAuthority(actorId, "users:write");
-        if (AccountPolicy.isSuper(target)) {
+        if (access.isSuperAdmin(target.id())) {
             throw new ApiException(HttpStatus.CONFLICT, "PROTECTED_SUPER_ADMIN", "内置超级管理员不可删除、封禁、重置密码或更改授权，请通过个人主页维护资料和密码");
         }
-        if (!AccountPolicy.isSuper(actor) && access.findUserRoles(target.id()).stream()
-                .anyMatch(role -> role.code().equals("ADMIN") || role.code().equals("SUPER_ADMIN"))) forbidden();
+        if (!access.isSuperAdmin(actor.id())
+                && !access.findUserPermissions(actorId).containsAll(access.findUserPermissions(target.id()))) forbidden();
     }
 
     public void validateRoles(long actorId, Set<Long> ids) {
@@ -44,9 +43,14 @@ public class AccountAuthorization {
             throw new ApiException(HttpStatus.BAD_REQUEST, "UNKNOWN_ROLE", "包含不存在的角色");
         }
         if (known.stream().anyMatch(role -> ids.contains(role.id()) && role.code().equals("SUPER_ADMIN"))) {
-            throw new ApiException(HttpStatus.CONFLICT, "RESERVED_ROLE", "超级管理员角色仅属于内置 admin");
+            throw new ApiException(HttpStatus.CONFLICT, "RESERVED_ROLE", "超级管理员角色仅属于内置超级管理员账号");
         }
-        if (!AccountPolicy.isSuper(actor) && known.stream().anyMatch(role -> ids.contains(role.id()) && role.code().equals("ADMIN"))) forbidden();
+        if (access.isSuperAdmin(actor.id())) return;
+        var available = access.findUserPermissions(actorId);
+        for (long id : ids) {
+            if (access.findRolePermissions(id).stream()
+                    .anyMatch(permission -> !available.contains(permission.code()))) forbidden();
+        }
     }
 
     public void validatePermissions(long actorId, Set<Long> ids) {

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus'
 import CatalogRecipeEditor from '../components/CatalogRecipeEditor.vue'
@@ -11,7 +10,7 @@ import { formatUnitPrice } from '../utils/demand-price'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
-const router = useRouter()
+const canManageCatalog = computed(() => auth.can('catalog:manage'))
 const tables = ref<(CatalogTable & { typeLabel: string })[]>([])
 const activeName = ref('catalog_products')
 const isPending = computed(() => activeName.value === 'catalog_pending_items')
@@ -104,7 +103,7 @@ async function createDeliveryMaterial() {
   busy.value = true; materialError.value = ''
   try {
     await catalogApi.create('catalog_materials', { values })
-    if (dialog.value && form.value === parentForm && auth.catalogAdmin) {
+    if (dialog.value && form.value === parentForm && canManageCatalog.value) {
       materialSearchId++
       form.value.material_code = values.code
       chosenDeliveryMaterial.value = { code: values.code, name: values.name, unit: values.standard_unit }
@@ -161,8 +160,6 @@ async function failure(cause: unknown) {
   if (axios.isAxiosError(cause) && cause.response?.status === 403) {
     rows.value = []
     dialog.value = false
-    await auth.refresh().catch(() => undefined)
-    await router.replace({ name: 'home' })
   }
   return errorMessage(cause)
 }
@@ -176,7 +173,7 @@ async function load() {
   try {
     const filters = tableFilter.value ? (isPending.value ? { targetTable: tableFilter.value } : { status: tableFilter.value }) : {}
     const result = await catalogApi.list(name, page.value, appliedSearch.value, filters)
-    if (id !== requestId || !auth.catalogAdmin) return
+    if (id !== requestId || !canManageCatalog.value) return
     rows.value = result.data.items
     total.value = result.data.total
     if (page.value > 1 && rows.value.length === 0) {
@@ -277,9 +274,9 @@ function formatted(value: string | null | undefined, type: string) {
   if (type === 'json') { try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value } }
   return value
 }
-watch(() => auth.catalogAdmin, allowed => { if (!allowed) { requestId++; rows.value = []; dialog.value = false; recipeDialog.value = false; void router.replace({ name: 'home' }) } })
+watch(canManageCatalog, allowed => { if (!allowed) { requestId++; rows.value = []; dialog.value = false; recipeDialog.value = false } })
 async function initialize() {
-  if (!auth.catalogAdmin) return
+  if (!canManageCatalog.value) return
   loading.value = true
   try {
     const [tableResult, statusResult] = await Promise.all([catalogApi.tables(), catalogApi.statuses()])
@@ -299,7 +296,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
 
 <template>
   <AppShell>
-    <template v-if="auth.catalogAdmin">
+    <template v-if="canManageCatalog">
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
       <nav class="catalog-tabs" aria-label="资料分类">
         <button v-for="table in tables" :key="table.name" :class="{ selected: activeName === table.name }" :aria-current="activeName === table.name ? 'page' : undefined" :disabled="busy" @click="switchTable(table)">{{ table.label }}</button>

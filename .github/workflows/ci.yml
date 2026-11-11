@@ -101,10 +101,9 @@ jobs:
           DATABASE_URL: jdbc:postgresql://host.docker.internal:5432/wallace_test
           DATABASE_USERNAME: wallace_test
           DATABASE_PASSWORD: integration-only-password
-          APP_BOOTSTRAP_ADMIN_PASSWORD: compose-integration-admin-password
           SESSION_COOKIE_SECURE: 'false'
         run: |
-          trap 'docker compose --env-file .env.example logs --tail=100; docker compose --env-file .env.example down' EXIT
+          trap 'docker compose --env-file .env.example logs --tail=100 | sed -E "s/Password: [A-Za-z0-9_-]+/Password: [redacted]/"; docker compose --env-file .env.example down' EXIT
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.example up -d --build --wait --wait-timeout 180
           curl --fail --silent http://127.0.0.1:3000/healthz
@@ -112,9 +111,11 @@ jobs:
           curl --fail --silent http://127.0.0.1:3000/api/actuator/health | python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "UP"'
           curl --fail --silent --cookie-jar /tmp/compose-cookies.txt http://127.0.0.1:3000/api/auth/csrf > /tmp/compose-csrf.json
           csrf_token=$(python3 -c 'import json; print(json.load(open("/tmp/compose-csrf.json"))["token"])')
+          admin_password=$(docker compose --env-file .env.example logs --no-color backend | sed -nE 's/^.*Password: ([A-Za-z0-9_-]{32})\r?$/\1/p')
+          test -n "$admin_password"
           curl --fail --silent --cookie /tmp/compose-cookies.txt --cookie-jar /tmp/compose-cookies.txt \
             -H "X-CSRF-TOKEN: $csrf_token" -H 'Content-Type: application/json' \
-            --data '{"account":"admin","password":"compose-integration-admin-password"}' \
+            --data "{\"account\":\"admin\",\"password\":\"$admin_password\"}" \
             http://127.0.0.1:3000/api/auth/login > /tmp/compose-login.json
           curl --fail --silent --cookie /tmp/compose-cookies.txt http://127.0.0.1:3000/api/auth/me \
             | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'

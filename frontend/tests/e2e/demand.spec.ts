@@ -20,7 +20,7 @@ test('unit prices adapt precision for small values without floating point loss',
   expect(formatAmount('2.5')).toBe('2.50')
   expect(formatAmount('1.005')).toBe('1.01')
 })
-const user = { id: 3, username: 'member@example.com', displayName: '普通成员', roles: ['USER'], permissions: [], directPermissions: [], enabled: true }
+const user = { id: 3, username: 'member@example.com', displayName: '普通成员', roles: ['USER'], permissions: ['demand:access'], directPermissions: [], enabled: true }
 function delivery(index: number, account = 11): DemandDelivery {
   return { id: String(9000 + index), storeId: String(account), storeName: '门店' + account,
     billNo: 'PS' + index, upBillNo: index < 2 || index === 30 ? 'YH-MERGED' : '',

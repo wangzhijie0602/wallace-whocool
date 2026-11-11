@@ -1,5 +1,5 @@
 import { http } from './http'
-import type { CurrentUser, Page, Permission, Role } from '../types/auth'
+import type { CurrentUser, Page, Permission, Role, RoleInput } from '../types/auth'
 
 export const administrationApi = {
   users: (page: number, query: string) =>
@@ -23,6 +23,7 @@ export const administrationApi = {
   deleteUser: (id: number) => http.delete<void>(`/admin/users/${id}`),
   updateUserPermissions: (id: number, permissionIds: number[]) =>
     http.put<CurrentUser>(`/admin/users/${id}/permissions`, { permissionIds }),
-  updateRolePermissions: (id: number, permissionIds: number[]) =>
-    http.put<Role>(`/admin/roles/${id}/permissions`, { permissionIds }),
+  createRole: (role: RoleInput) => http.post<Role>('/admin/roles', role),
+  updateRole: (id: number, role: RoleInput) => http.put<Role>(`/admin/roles/${id}`, role),
+  deleteRole: (id: number) => http.delete<void>(`/admin/roles/${id}`),
 }

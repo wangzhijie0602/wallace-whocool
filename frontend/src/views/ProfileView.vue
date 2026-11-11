@@ -11,6 +11,7 @@ import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 const router = useRouter()
 const profile = reactive({
+  username: auth.user?.username || '',
   email: auth.user?.email || '',
   displayName: auth.user?.displayName || '',
   currentPassword: '',
@@ -24,7 +25,8 @@ async function saveProfile() {
   error.value = ''
   saving.value = true
   try {
-    await authApi.updateProfile(profile)
+    const { username, ...details } = profile
+    await authApi.updateProfile(auth.user?.superAdmin ? { ...details, username } : details)
     profile.currentPassword = ''
     auth.clear()
     ElMessage.success('修改成功，已有登录已退出，请重新登录')
@@ -72,7 +74,7 @@ async function saveProfile() {
           <p class="description">
             {{
               auth.user.superAdmin
-                ? '登录用户名固定为 admin，邮箱可以绑定或修改。'
+                ? '可以修改登录用户名，邮箱可选。'
                 : '邮箱账号修改邮箱后，使用新邮箱登录。'
             }}保存后需要重新登录。
           </p>
@@ -81,6 +83,17 @@ async function saveProfile() {
             aria-label="个人资料"
             @submit.prevent="saveProfile"
           >
+            <label v-if="auth.user.superAdmin"
+              >登录用户名<input
+                v-model.trim="profile.username"
+                required
+                minlength="3"
+                maxlength="40"
+                pattern="[A-Za-z][A-Za-z0-9._\-]{2,39}"
+                title="使用 3–40 个字符，以字母开头，可包含字母、数字、点、下划线和连字符"
+                autocomplete="username"
+                :disabled="saving || accessBusy"
+            /></label>
             <label
               >显示名称<input
                 v-model="profile.displayName"
@@ -94,7 +107,7 @@ async function saveProfile() {
               >邮箱<input
                 v-model="profile.email"
                 type="email"
-                required
+                :required="!auth.user.superAdmin"
                 maxlength="254"
                 autocomplete="email"
                 :disabled="saving || accessBusy"

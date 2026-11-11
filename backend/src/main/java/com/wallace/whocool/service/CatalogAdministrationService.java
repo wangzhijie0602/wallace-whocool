@@ -1,6 +1,5 @@
 package com.wallace.whocool.service;
 
-import com.wallace.whocool.common.AccountPolicy;
 import com.wallace.whocool.common.ApiException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -20,14 +19,12 @@ public class CatalogAdministrationService {
     public record Page(List<Map<String,String>> items, long total, int page, int size) {}
     public record Mutation(Map<String,String> keys, Map<String,String> values, String version) {}
     private final JdbcTemplate jdbc;
-    private final AccessService access;
+    private final AccountAuthorization authorization;
     private final CatalogRecipeService recipes;
-    public CatalogAdministrationService(JdbcTemplate jdbc, AccessService access,CatalogRecipeService recipes) { this.jdbc=jdbc; this.access=access;this.recipes=recipes; }
+    public CatalogAdministrationService(JdbcTemplate jdbc, AccountAuthorization authorization,CatalogRecipeService recipes) { this.jdbc=jdbc; this.authorization=authorization;this.recipes=recipes; }
 
     private void requireAdmin(long actor) {
-        var user=access.requireUser(actor);
-        if (!user.enabled() || !AccountPolicy.isSuper(user))
-            throw new ApiException(HttpStatus.FORBIDDEN,"FORBIDDEN","仅内置 admin 可以管理货物资料");
+        authorization.requireAuthority(actor, "catalog:manage");
     }
 
     public List<CatalogTables.Table> tables(long actor) { requireAdmin(actor); return CatalogTables.ALL; }

@@ -29,7 +29,7 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   let queries = 0, opened = 0, deleted = false
   await page.context().route(/^https?:\/\/[^/]+\/api\//, route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '测试用户', roles: ['USER'], permissions: [], enabled: true } })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '测试用户', roles: ['USER'], permissions: ['marinade:access'], enabled: true } })
     if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/api/manyibao-accounts') return route.fulfill({ json: { items: [{ id: 11, username: 'store', remark: '测试门店' }], total: 1 } })
     if (path === '/api/manyibao-accounts/11/sales/marinade') {

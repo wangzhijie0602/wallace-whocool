@@ -5,6 +5,7 @@ import { administrationApi } from '../api/administration'
 import { errorMessage } from '../api/errors'
 import { useAuthStore } from '../stores/auth'
 import type { CurrentUser, Permission, Role } from '../types/auth'
+import { canAssignRole, canManageUser, roleName } from '../utils/roles'
 
 const props = defineProps<{ user: CurrentUser }>()
 const emit = defineEmits<{
@@ -19,26 +20,10 @@ const permissionIds = ref<number[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const manageable = computed(
-  () =>
-    auth.can('users:write') &&
-    !props.user.superAdmin &&
-    (auth.user?.superAdmin ||
-      !props.user.roles.some((role) =>
-        ['ADMIN', 'SUPER_ADMIN'].includes(role),
-      )),
-)
+const manageable = computed(() => canManageUser(auth.user, props.user))
 const assignableRoles = computed(() =>
-  roles.value.filter(
-    (role) =>
-      role.code !== 'SUPER_ADMIN' &&
-      (auth.user?.superAdmin || role.code !== 'ADMIN'),
-  ),
+  roles.value.filter(role => canAssignRole(auth.user, role)),
 )
-const roleLabel = (code: string) =>
-  ({ SUPER_ADMIN: '超级管理员', ADMIN: '管理员', USER: '普通用户' })[code] ||
-  code
-
 async function load() {
   if (!manageable.value) return
   loading.value = true
@@ -95,18 +80,14 @@ onMounted(load)
   <div class="access-editor" :aria-busy="loading">
     <div class="tag-list">
       <ElTag v-for="role in user.roles" :key="role" effect="plain">{{
-        roleLabel(role)
+        roleName(user, role)
       }}</ElTag>
     </div>
     <p v-if="user.superAdmin" class="description">
-      内置 admin 始终拥有全部权限，身份与授权不可更改。
+      超级管理员始终拥有全部权限。
     </p>
     <p v-else-if="!manageable" class="description">
-      {{
-        user.roles.includes('ADMIN')
-          ? '管理员的角色和权限由超级管理员维护。'
-          : '角色与权限由具有用户管理权限的人员维护，无法自行提升权限。'
-      }}
+      角色与权限由具有用户管理权限的人员维护，无法自行提升权限。
     </p>
     <ElAlert
       v-if="error"

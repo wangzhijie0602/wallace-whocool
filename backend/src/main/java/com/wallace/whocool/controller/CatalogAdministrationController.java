@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/admin/catalog")
-@PreAuthorize("principal.username == 'admin'")
+@PreAuthorize("hasAuthority('catalog:manage')")
 public class CatalogAdministrationController {
     private final CatalogAdministrationService catalog;
     private final com.wallace.whocool.service.CatalogRecipeService recipes;

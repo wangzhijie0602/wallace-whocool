@@ -32,7 +32,7 @@
 }
 ```
 
-内置超级管理员可以没有邮箱，此时 `email` 为 null，`username` 固定为 `admin`，`roles` 为 `["SUPER_ADMIN"]`。`directPermissions` 表示额外授予此用户的权限，`permissions` 是其与角色权限合并后的有效权限。
+超级管理员的 `email` 可为 null，`roles` 为 `["SUPER_ADMIN"]`。`username` 是当前登录名。`directPermissions` 表示额外授予此用户的权限，`permissions` 是其与角色权限合并后的有效权限。
 响应从不包含密码、密码哈希或会话标识。
 
 ## 认证接口
@@ -68,11 +68,16 @@
 | `GET /admin/roles` | roles:read 或 users:write | 角色数组，每项含 id、code、name、permissions |
 | `GET /admin/permissions` | roles:read 或 users:write | 权限数组，每项含 id、code、name |
 | `PUT /admin/roles/{id}/permissions` | roles:write | `{"permissionIds":[1,2]}`；200，更新后的角色 |
+| `POST /admin/roles` | roles:create | `{"name":"盘点员","permissionIds":[1,2]}`，201，创建的角色 |
+| `PUT /admin/roles/{id}` | roles:write | `{"name":"盘点主管","permissionIds":[1,2]}`，200，更新后的角色 |
+| `DELETE /admin/roles/{id}` | roles:delete | 204 |
 
 用户分页从 1 开始，每页 1–100 条；query 最长 100 字符，按登录名、邮箱或显示名称不区分大小写进行字面子串匹配。
 `%`、`_` 和反斜杠作为普通搜索字符处理，SQL 始终使用参数绑定。
 用户角色替换必须非空；角色权限替换允许空数组。不存在的角色/权限 ID 会使整个操作失败，不部分保存。
-ADMIN 与 SUPER_ADMIN 角色的权限固定；只有内置 admin 可以分配 ADMIN 或管理其他管理员账号。SUPER_ADMIN 不可分配给任何其他用户。内置 admin 不可删除、改名、封禁、重置密码或更改角色/个人权限；其本人通过下方自助接口维护资料和密码。已移除最后管理员计数逻辑。没有创建/删除角色接口。
+SUPER_ADMIN 固定分配给唯一的超级管理员账号，该账号受删除、封禁、密码重置和授权变更保护。ADMIN 和 USER 是数据库初始化提供的角色，适用同样的角色编辑、删除和授权规则。
+
+角色名称最长 80 个字符，去除首尾空白后按不区分大小写校验唯一性。SUPER_ADMIN 和已分配给用户的角色受删除保护。用户响应中的 `roleNames` 将角色代码映射到当前显示名称。
 
 授予角色权限或个人额外权限时，只能授予操作者自己当前拥有的权限。普通用户不能通过这些接口自行提升权限。
 
@@ -82,10 +87,10 @@ ADMIN 与 SUPER_ADMIN 角色的权限固定；只有内置 admin 可以分配 AD
 
 | 方法和路径 | 请求 | 成功响应 |
 | --- | --- | --- |
-| `PUT /account/profile` | `email`、`displayName`、`currentPassword` | 204，已有登录全部失效 |
+| `PUT /account/profile` | `email`、`displayName`、`currentPassword`。超级管理员可传 `username`，`email` 可空 | 204，已有登录全部失效 |
 | `PUT /account/password` | `currentPassword`、`newPassword` | 204，已有登录全部失效 |
 
-邮箱最长 254 字符，去首尾空白并转小写；显示名称去首尾空白后 2–40 字符，新密码为 12–128 字符。邮箱账号的 username 随邮箱一起更新；内置 admin 和历史独立用户名账号的登录名保持原样。客户端传入额外的 username、roles 或 permissions 不会修改这些字段。
+邮箱最长 254 字符，去首尾空白并转小写。显示名称去首尾空白后为 2–40 字符，新密码为 12–128 字符。邮箱账号的用户名随邮箱更新。超级管理员用户名以字母开头，允许 3–40 个字母、数字、点、下划线和连字符，保存为小写。
 
 修改资料与密码前验证当前密码，错误时返回 400 `CURRENT_PASSWORD_INVALID`，不清除会话、不写入资料。重复邮箱返回 409，整个事务回滚。
 凭据版本在资料、密码、密码重置和状态修改时递增，即使并发请求保留了旧会话记录，也会在下一次访问被拒绝。
@@ -107,9 +112,12 @@ ADMIN 与 SUPER_ADMIN 角色的权限固定；只有内置 admin 可以分配 AD
 | 403 | FORBIDDEN | 已登录但权限不足 |
 | 404 | USER_NOT_FOUND / ROLE_NOT_FOUND | 目标记录不存在 |
 | 409 | EMAIL_EXISTS | 邮箱已注册 |
-| 409 | PROTECTED_SUPER_ADMIN | 尝试管理受保护的内置 admin |
+| 409 | USERNAME_EXISTS | 超级管理员修改的用户名已被占用 |
+| 409 | PROTECTED_SUPER_ADMIN | 尝试管理受保护的超级管理员 |
 | 409 | RESERVED_ROLE | 尝试分配 SUPER_ADMIN 给其他账号 |
-| 409 | BUILTIN_ADMIN | 尝试修改内置管理员权限 |
+| 409 | BUILTIN_ADMIN | 尝试修改超级管理员角色 |
+| 409 | BUILTIN_ROLE / ROLE_IN_USE | 尝试删除超级管理员角色或仍有用户使用的角色 |
+| 409 | ROLE_NAME_EXISTS | 角色名称已被占用 |
 | 500 | INTERNAL_ERROR | 未预期服务异常，详情只记录在服务端 |
 
 CSRF 在业务授权前执行，因此未登录的写请求缺少令牌时会先返回 403。
