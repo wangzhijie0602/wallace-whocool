@@ -172,7 +172,7 @@ async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap') {
 test('其他标签切换门店后，台账导入及刷新仍使用台账所属门店', async ({ page, context }) => {
   const state = await setup(page)
   await expect(storeSelector(page)).toHaveCount(0)
-  await expect(page.getByRole('link', { name: '概览', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '首页', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '账号菜单', exact: true })).toBeVisible()
 
   const purchase = await openImport(page, 'purchase')

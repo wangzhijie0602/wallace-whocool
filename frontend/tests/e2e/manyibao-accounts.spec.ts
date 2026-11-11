@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { navigationGroup } from './helpers/main-navigation'
 
 const currentUser = {
   id: 31,
@@ -135,7 +136,7 @@ test('普通用户可从首页进入，添加多个账号、保留或更新密�
     page.getByRole('heading', { name: '满意堡账号', exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByRole('link', { name: '用户管理', exact: true }),
+    navigationGroup(page, '网站管理'),
   ).toHaveCount(0)
   for (const name of ['第一门店', '第二门店']) {
     await page

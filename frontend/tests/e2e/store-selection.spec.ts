@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 import { storeSelector as selector, storeMenu, selectStore } from './helpers/store-selection'
 import { accountAction } from './helpers/account-menu'
+import { navigateFromHeader } from './helpers/main-navigation'
 const storageKey = (id: number) => `wallace-whocool:store:${id}`
 
 async function setup(page: Page) {
@@ -49,7 +50,7 @@ test('顶部选择在各页面共用，刷新和新标签页恢复同一门店',
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
   await selectStore(page, '22')
   for (const [name, module] of [['要货', 'demand/query'], ['报废', 'scrap/query'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name, exact: true }).click()
+    await navigateFromHeader(page, '店铺运营', name)
     await expect(selector(page)).toHaveAttribute('data-store-id', '22')
     await expect.poll(() => fixture.calls.at(-1)).toEqual({ module, account: 22 })
     await expect(page.locator('main select')).toHaveCount(0)
@@ -130,7 +131,7 @@ test('禁用本地存储仍可跨页面共享门店', async ({ page }) => {
   await page.goto('/inventory')
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
   await selectStore(page, '22')
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '要货', exact: true }).click()
+  await navigateFromHeader(page, '店铺运营', '要货')
   await expect(selector(page)).toHaveAttribute('data-store-id', '22')
 })
 

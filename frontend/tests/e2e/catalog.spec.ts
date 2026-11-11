@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openNavigationMenu } from './helpers/main-navigation'
 import path from 'node:path'
 
 const owner = { id: 1, username: 'admin', displayName: '超级管理员', email: null, enabled: true, superAdmin: true, createdAt: '2026-10-27T00:00:00Z', roles: ['SUPER_ADMIN'], permissions: ['users:read','users:write','roles:read','roles:write'], directPermissions: [] }
@@ -105,11 +106,12 @@ test('物料显示系统单价，编辑窗口不允许填写单价', async ({ pa
 })
 
 for (const identity of ['普通用户','其他管理员']) {
-  test(`${identity}看不到菜单，直接地址被移回概览且不请求货物接口`, async ({page}) => {
+  test(`${identity}看不到菜单，直接地址被移回首页且不请求货物接口`, async ({page}) => {
     const state = await setup(page, {...owner,username:'someone@example.com',superAdmin:false,roles:[identity === '普通用户' ? 'USER' : 'ADMIN']})
     await page.goto('/catalog')
     await expect(page).toHaveURL('/')
-    await expect(page.getByRole('navigation').getByRole('link',{name:'货物资料'})).toHaveCount(0)
+    const administration = await openNavigationMenu(page, '网站管理')
+    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '权限管理'])
     expect(state.calls()).toBe(0)
   })
 }
@@ -118,7 +120,10 @@ test('未登录直接访问进入登录页', async ({page}) => {
 })
 test('admin 可以搜索、翻页和增删改，编辑不会改变编码', async ({page}) => {
   await setup(page)
-  await page.goto('/catalog')
+  await page.goto('/')
+  const administration = await openNavigationMenu(page, '网站管理')
+  await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '权限管理', '货物资料'])
+  await administration.getByRole('menuitem', { name: '货物资料', exact: true }).click()
   await expect(page.getByRole('navigation',{name:'资料分类'})).toBeVisible()
   await expect(page.getByText('共 21 条')).toBeVisible()
   await page.getByRole('button',{name:'下一页',exact:true}).click()

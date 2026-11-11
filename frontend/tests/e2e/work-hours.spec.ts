@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openNavigationMenu } from './helpers/main-navigation'
 import ExcelJS from 'exceljs'
 import { managerWorkHoursPay, normalizeHourlyRate, sumWorkHours, sumWorkHoursWages, workHoursWage } from '../../src/utils/work-hours-pay'
 import type { WorkHoursDetail } from '../../src/types/work-hours'
@@ -84,10 +85,12 @@ async function workbook() {
   return { name: '八月考勤.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(await workbook.xlsx.writeBuffer()) }
 }
 
-test('概览和主导航可进入工时，上传计算后自动保存并可刷新重新打开', async ({ page }) => {
+test('首页和主导航可进入工时，上传计算后自动保存并可刷新重新打开', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('link', { name: '工时', exact: true }).click()
+  const dailyOperations = await openNavigationMenu(page, '日常运营')
+  await expect(dailyOperations.getByRole('menuitem')).toHaveText(['腌制', '工时', '排班'])
+  await dailyOperations.getByRole('menuitem', { name: '工时', exact: true }).click()
   await expect(page.getByRole('heading', { name: '还没有工时记录' })).toBeVisible()
   await page.getByRole('button', { name: '开始计算', exact: true }).click()
   await expect(page.getByRole('button', { name: '计算并保存工时', exact: true })).toBeDisabled()

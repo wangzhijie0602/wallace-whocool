@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test'
+import { navigateFromHeader } from './helpers/main-navigation'
 import { setup, summarize, planId, employeeId, dayId, nightId } from './helpers/schedule-fixture'
 
 test('从导航创建排班、添加员工、安排班次，刷新后可继续查看', async ({ page }) => {
   const state = await setup(page, false)
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('link', { name: '排班', exact: true }).click()
+  await navigateFromHeader(page, '日常运营', '排班')
   await page.getByRole('button', { name: '创建第一张排班表' }).click()
   const dialog = page.getByRole('dialog', { name: '新建排班', exact: true })
   await dialog.getByLabel('排班名称', { exact: true }).fill('十一月排班')

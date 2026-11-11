@@ -1,4 +1,5 @@
 import { storeSelector, selectStore, storeMenu } from './helpers/store-selection'
+import { openNavigationMenu } from './helpers/main-navigation'
 import { expect, test, type Page } from '@playwright/test'
 import ExcelJS from 'exceljs'
 import { readFile } from 'node:fs/promises'
@@ -402,8 +403,10 @@ test('默认我的台账显示四列、每页10条，并使用所选门店的全
   expect(await table.locator('thead th').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign))).toEqual(['left','center','center','right'])
   expect(await table.locator('tbody tr').first().locator('td').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign))).toEqual(['left','center','center','right'])
   const navigation=page.getByRole('navigation',{name:'主导航'})
-  await expect(navigation.getByRole('link',{name:'盘点',exact:true})).toBeVisible()
-  await expect(navigation.getByRole('link',{name:'满意堡账号',exact:true})).toHaveCount(0)
+  const storeOperations = await openNavigationMenu(page, '店铺运营')
+  await expect(storeOperations.getByRole('menuitem')).toHaveText(['盘点', '要货', '销售', '报废'])
+  await expect(storeOperations.getByRole('menuitem', { name: '盘点', exact: true })).toHaveAttribute('aria-current', 'page')
+  await navigation.getByRole('button', { name: '店铺运营', exact: true }).click()
   await page.screenshot({path:'../tmp/inventory-ledger-alignment.png',fullPage:true})
   await expect(table.getByText('A台账 01', { exact: true })).toBeVisible()
   await expect(table.getByRole('row').nth(1)).toContainText('2026-09-30')
@@ -768,7 +771,7 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
 })
 
 const ledgerPage = '/inventory/accounts/11/ledgers/00000000-0000-4000-8000-000000001100'
-test('独立台账离开前确认未保存修改，返回概览后保留工作区门店', async ({ page }) => {
+test('独立台账离开前确认未保存修改，返回首页后保留工作区门店', async ({ page }) => {
   await setup(page)
   const stores = storeSelector(page)
   await page.goto('/inventory?accountId=22')
@@ -777,14 +780,14 @@ test('独立台账离开前确认未保存修改，返回概览后保留工作�
   await expect(stores).toHaveCount(0)
   const input = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
   await input.fill('8')
-  const overview = page.getByRole('link', { name: '概览', exact: true })
-  await overview.click()
+  const homeLink = page.getByRole('link', { name: '首页', exact: true })
+  await homeLink.click()
   const confirmation = page.getByRole('dialog', { name: '未保存的台账', exact: true })
   await confirmation.getByRole('button', { name: '继续编辑', exact: true }).click()
   await expect(confirmation).toBeHidden()
   await expect(page).toHaveURL(ledgerPage)
   await expect(input).toHaveValue('8')
-  await overview.click()
+  await homeLink.click()
   await confirmation.getByRole('button', { name: '放弃修改', exact: true }).click()
   await expect(page).toHaveURL('/')
   await expect(stores).toHaveAttribute('data-store-id', '22')

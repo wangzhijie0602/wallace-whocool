@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { accountAction } from './helpers/account-menu'
+import { navigateFromHeader, navigationGroup, openNavigationMenu } from './helpers/main-navigation'
 
 const permissions = ['users:read', 'users:write', 'roles:read', 'roles:write']
 const admin = {
@@ -58,10 +59,6 @@ async function mockAdministration(page: Page) {
   })
 }
 
-function menu(page: Page, name: string) {
-  return page.getByRole('navigation').getByRole('link', { name, exact: true })
-}
-
 test.beforeEach(async ({ page }) => {
   await mockAdministration(page)
 })
@@ -79,12 +76,14 @@ test('会话查询缓慢时仍能切换两个管理页面，并合并重复查�
     await expect(
       page.getByRole('heading', { name: '你好，测试管理员。' }),
     ).toBeVisible()
-    await menu(page, '用户管理').click()
+    const administration = await openNavigationMenu(page, '网站管理')
+    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '权限管理'])
+    await administration.getByRole('menuitem', { name: '用户管理', exact: true }).press('Enter')
     await expect(page).toHaveURL('/users', { timeout: 1500 })
     await expect(
       page.getByRole('heading', { name: '用户管理', exact: true }),
     ).toBeVisible()
-    await menu(page, '权限管理').click()
+    await navigateFromHeader(page, '网站管理', '权限管理')
     await expect(page).toHaveURL('/roles', { timeout: 1500 })
     await expect(
       page.getByRole('heading', { name: '权限管理', exact: true }),
@@ -107,11 +106,10 @@ test('后台会话查询失败时保留已登录页面并显示可恢复错误',
       })
   })
   await page.goto('/')
-  await menu(page, '用户管理').click()
+  await navigateFromHeader(page, '网站管理', '用户管理')
   await expect(page).toHaveURL('/users')
   await expect(page.getByRole('alert')).toContainText('服务暂时不可用')
-  await expect(menu(page, '权限管理')).toBeVisible()
-  await menu(page, '权限管理').click()
+  await navigateFromHeader(page, '网站管理', '权限管理')
   await expect(page).toHaveURL('/roles')
 })
 
@@ -125,10 +123,9 @@ test('权限撤销后移除管理菜单并离开不再允许访问的页面', as
     })
   })
   await page.goto('/')
-  await menu(page, '用户管理').click()
+  await navigateFromHeader(page, '网站管理', '用户管理')
   await expect(page).toHaveURL('/')
-  await expect(menu(page, '用户管理')).toHaveCount(0)
-  await expect(menu(page, '权限管理')).toHaveCount(0)
+  await expect(navigationGroup(page, '网站管理')).toHaveCount(0)
 })
 
 test('后台确认会话过期后进入登录页且不产生循环跳转', async ({ page }) => {
@@ -143,7 +140,7 @@ test('后台确认会话过期后进入登录页且不产生循环跳转', async
       })
   })
   await page.goto('/')
-  await menu(page, '权限管理').click()
+  await navigateFromHeader(page, '网站管理', '权限管理')
   await expect(page).toHaveURL('/login')
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible()
   expect(queries).toBe(2)
@@ -173,7 +170,7 @@ test('退出后的迟到会话响应不能恢复旧登录状态', async ({ page 
   })
   try {
     await page.goto('/')
-    await menu(page, '用户管理').click()
+    await navigateFromHeader(page, '网站管理', '用户管理')
     await expect(page).toHaveURL('/users', { timeout: 1500 })
     await expect.poll(() => queries).toBe(2)
     await accountAction(page, '退出登录')

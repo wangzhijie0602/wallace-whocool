@@ -343,7 +343,7 @@ test('leaving page during first request cancels pagination', async ({ page }) =>
   const { calls, release } = await setup(page, { delayed: true })
   await page.goto('/demand')
   await expect.poll(() => calls.length).toBe(1)
-  await page.getByRole('link', { name: '概览', exact: true }).click()
+  await page.getByRole('link', { name: '首页', exact: true }).click()
   release()
   await expect(page).toHaveURL(/\/$/)
   await settledFrames(page)
