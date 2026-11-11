@@ -131,7 +131,7 @@ public class ManyibaoResponseParser {
             sentQuantity == null ? deliveryQuantity : sentQuantity,sentUnit,batch);
     }
 
-    public PageView<DemandModels.Delivery> driverPage(String raw,String storeId,int page,java.time.YearMonth month) {
+    public PageView<DemandModels.Delivery> driverPage(String raw,String storeId,int page,LocalDate startDate,LocalDate endDate) {
         try {
             JsonNode data = reply(raw).path("data");
             JsonNode rows = data.path("records");
@@ -143,7 +143,7 @@ public class ManyibaoResponseParser {
             var ids = new HashSet<String>();
             for (var row : rows) {
                 var item = driverInfo(row,storeId);
-                if (!ids.add(item.id()) || (month != null && !month.equals(java.time.YearMonth.from(item.deliverDate()))))
+                if (!ids.add(item.id()) || (startDate != null && (item.deliverDate().isBefore(startDate) || item.deliverDate().isAfter(endDate))))
                     throw malformedDemand();
                 items.add(item);
             }

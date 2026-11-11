@@ -1,5 +1,6 @@
 package com.wallace.whocool.controller;
 
+import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.DemandService;
 import com.wallace.whocool.service.DemandReportService;
@@ -11,6 +12,10 @@ import com.wallace.whocool.vo.PageView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -44,7 +49,20 @@ public class DemandController {
     public PageView<DemandModels.Delivery> query(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @RequestParam(defaultValue="1") @Min(1) @Max(500) int page,
             @RequestParam(defaultValue="legacy") @jakarta.validation.constraints.Pattern(regexp="driver|legacy") String source,
-            @RequestParam(required=false) @jakarta.validation.constraints.Pattern(regexp="[0-9]{4}-(0[1-9]|1[0-2])") String month) {
-        return demand.query(user.id(),accountId,page,source.equals("driver"),month==null?null:java.time.YearMonth.parse(month));
+            @RequestParam(required=false) @jakarta.validation.constraints.Pattern(regexp="[0-9]{4}-(0[1-9]|1[0-2])") String month,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        boolean driver = source.equals("driver");
+        YearMonth requestedMonth = month == null ? null : YearMonth.parse(month);
+        if (startDate != null || endDate != null) {
+            if (!driver || startDate == null || endDate == null || startDate.isAfter(endDate))
+                throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_DEMAND_DATE_FILTER","请为司机货单选择有效的配送日期范围");
+            if (requestedMonth != null && (startDate.isBefore(requestedMonth.atDay(1)) || endDate.isAfter(requestedMonth.atEndOfMonth())))
+                throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_DEMAND_DATE_FILTER","配送日期范围须在所选月份内");
+        } else if (requestedMonth != null) {
+            startDate = requestedMonth.atDay(1);
+            endDate = requestedMonth.atEndOfMonth();
+        }
+        return demand.query(user.id(),accountId,page,driver,startDate,endDate);
     }
 }

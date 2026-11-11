@@ -1,0 +1,7 @@
+.marinade-table-wrap { min-width: 0; overflow: auto; border: 1px solid #e7ede8; border-radius: 8px; }
+.marinade-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 14px; }
+.marinade-table th, .marinade-table td { padding: 8px 12px; border-bottom: 1px solid #e7ede8; text-align: right; }
+.marinade-table th:first-child { text-align: left; }
+.marinade-table th { background: #fafbf9; color: #51685c; font-weight: 500; }
+.marinade-table td { min-width: 66px; font-variant-numeric: tabular-nums; }
+.marinade-table tbody tr:last-child > * { border-bottom: 0; }

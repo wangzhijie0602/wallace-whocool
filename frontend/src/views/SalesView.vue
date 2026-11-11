@@ -3,7 +3,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElDatePicker, ElPagination, ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
-import SalesRecordName from '../components/SalesRecordName.vue'
+import SavedRecordName from '../components/SavedRecordName.vue'
 import SalesSummaryDialog from '../components/SalesSummaryDialog.vue'
 import { useManyibaoStore } from '../stores/manyibao'
 import { salesApi, type SalesReport, type SalesRecord } from '../api/sales'
@@ -38,6 +38,9 @@ async function loadRecords(page = recordPage.value) {
 function renamed(value: SalesRecord) {
   records.value = records.value.map(item => item.id === value.id ? value : item)
   if (report.value?.record.id === value.id) report.value = { ...report.value, record: value }
+}
+function renameRecord(id: string, version: number, name: string) {
+  return salesApi.rename(accountId.value!, id, version, name)
 }
 async function deleteRecord(item: SalesRecord) {
   const account = accountId.value, token = deleteGeneration
@@ -128,7 +131,7 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
       <div v-if="records.length" class="table-wrap" :aria-busy="recordsLoading">
         <table class="data-table" aria-label="我的销售">
           <thead><tr><th>销售名称</th><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="item in records" :key="item.id"><td class="sales-record-name"><SalesRecordName :key="`${accountId}-${item.id}`" :record="item" :account-id="accountId!" :disabled="!!deletingId" @renamed="renamed" /></td><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton><ElButton text type="danger" :aria-label="`删除销售 ${item.id}`" :loading="deletingId === item.id" :disabled="!!deletingId || recordsLoading" @click="deleteRecord(item)">删除</ElButton></td></tr></tbody>
+          <tbody><tr v-for="item in records" :key="item.id"><td class="sales-record-name"><SavedRecordName :key="`${accountId}-${item.id}`" :record="item" :rename="renameRecord" :disabled="!!deletingId" @renamed="renamed" /></td><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton><ElButton text type="danger" :aria-label="`删除销售 ${item.id}`" :loading="deletingId === item.id" :disabled="!!deletingId || recordsLoading" @click="deleteRecord(item)">删除</ElButton></td></tr></tbody>
         </table>
       </div>
       <p v-else-if="accountId && !recordsLoading && !recordsError" class="sales-empty">暂无销售记录，选择日期后点击“获取销售”。</p>
@@ -154,12 +157,5 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
 .data-table tbody tr:hover { background: #f5f8f5; }
 .sales-record-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .sales-record-header h2 { margin:0; font-size:20px; }
-.sales-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
-.sales-range { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
-.sales-range > span { font-size: 14px; }
 .sales-empty { padding: 32px 0; text-align: center; color: var(--text-secondary, #64748b); }
-@media (max-width: 600px) {
-  .sales-range { width: 100%; }
-  .sales-range :deep(.el-date-editor) { width: 100%; box-sizing: border-box; }
-}
 </style>

@@ -21,13 +21,25 @@ const router = createRouter({
       path: '/work-hours/:recordId([a-f0-9-]{36})',
       name: 'work-hours-detail',
       component: () => import('../views/WorkHoursDetailView.vue'),
-      meta: { requiresAuth: true, fullWidth: true },
+      meta: { requiresAuth: true, fullWidth: true, standaloneDetail: true },
     },
     {
       path: '/sales',
       name: 'sales',
       component: () => import('../views/SalesView.vue'),
       meta: { requiresAuth: true },
+    },
+    {
+      path: '/marinade',
+      name: 'marinade',
+      component: () => import('../views/MarinadeView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/marinade/accounts/:accountId(\\d+)/records/:recordId([a-f0-9-]{36})',
+      name: 'marinade-detail',
+      component: () => import('../views/MarinadeDetailView.vue'),
+      meta: { requiresAuth: true, standaloneDetail: true },
     },
     {
       path: '/scrap',
@@ -51,7 +63,7 @@ const router = createRouter({
       path: '/inventory/accounts/:accountId(\\d+)/ledgers/:ledgerId([a-f0-9-]{36})',
       name: 'inventory-ledger',
       component: () => import('../views/InventoryLedgerView.vue'),
-      meta: { requiresAuth: true, fullWidth: true },
+      meta: { requiresAuth: true, fullWidth: true, standaloneDetail: true },
     },
     {
       path: '/inventory',
@@ -118,7 +130,7 @@ router.beforeEach(async (to) => {
   if (typeof to.meta.permission === 'string' && !auth.can(to.meta.permission))
     return { name: 'home' }
   if (to.meta.guestOnly && auth.loggedIn) return { name: 'home' }
-  if (to.meta.requiresAuth)
+  if (to.meta.requiresAuth && !to.meta.standaloneDetail)
     void useManyibaoStore().initialize(to.params.accountId ?? to.query.accountId)
   return true
 })

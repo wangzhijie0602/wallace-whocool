@@ -1,0 +1,243 @@
+import { expect, test } from '@playwright/test'
+import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
+import { readFile } from 'node:fs/promises'
+
+test('腌制消耗可重新打开已保存的查询，并导出周表、趋势图和明细', async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date('2026-10-27T04:00:00Z'))
+  const report = {
+    items: ['辣肉', '香肉', '原味鸡排', '鸿运热辣鸡排', '伴翅', '西装鸡', '九块鸡', '翅中',
+      '翅根', '鸡米花', '烤翅', '鸡腿', '荆楚翅根', '新奥腿排', '面包'].map(name => {
+      if (name === '烤翅') return { name, unit: '对', rule: '按对计数' }
+      if (name === '鸡腿') return { name, unit: '个', rule: '按个计数' }
+      if (name === '面包') return { name, unit: '包', rule: '20 个 / 包' }
+      return { name, unit: '包', rule: '25 片 / 包' }
+    }),
+    days: [
+      { date: '2026-10-24', cached: true, quantities: ['1.2', '2.4', '10.3', '5.8', ...Array<string>(10).fill('1.2'), '1.3'] },
+      { date: '2026-10-25', cached: true, quantities: null },
+      { date: '2026-10-26', cached: true, quantities: ['0.0', '0.0', '14.6', '5.9', ...Array<string>(10).fill('0.0'), '2.0'] },
+      { date: '2026-10-27', cached: false, quantities: ['-0.5', '-0.5', '16.6', '6.2', ...Array<string>(10).fill('-0.5'), '2.5'] },
+    ],
+    issues: [{ date: '2026-10-24', sale: { code: '0007', name: '测试菜品', quantity: '-2', reason: '未填写原料配方' } }],
+    details: [{ date: '2026-10-24', ingredient: { productCode: '0008', productName: '香辣堡', salesQuantity: '30',
+      materialCode: '011003', materialName: '腿肉', recipeQuantity: '1', unit: '片', quantity: '30' },
+      preparation: '辣肉', quantity: '1.2', unit: '包' }],
+  }
+  const record = { id: 'd11fec2a-3b30-4345-a281-6ceff3374f2d', startDate: '2026-10-24', endDate: '2026-10-27',
+    savedAt: '2026-10-27T12:00:00+08:00', lineCount: 2, name: '十月腌制消耗', version: 0 }
+  let queries = 0, opened = 0, deleted = false
+  await page.context().route(/^https?:\/\/[^/]+\/api\//, route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '测试用户', roles: ['USER'], permissions: [], enabled: true } })
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
+    if (path === '/api/manyibao-accounts') return route.fulfill({ json: { items: [{ id: 11, username: 'store', remark: '测试门店' }], total: 1 } })
+    if (path === '/api/manyibao-accounts/11/sales/marinade') {
+      const items = queries && !deleted ? [record] : []
+      return route.fulfill({ json: { items, total: items.length, page: 1, size: 10 } })
+    }
+    if (path === `/api/manyibao-accounts/11/sales/marinade/${record.id}/name`) {
+      expect(route.request().method()).toBe('PATCH')
+      const name = record.version === 0 ? '十月末复核' : '十月末腌制复核'
+      expect(route.request().postDataJSON()).toEqual({ version: record.version, name })
+      record.name = name
+      record.version++
+      return route.fulfill({ json: record })
+    }
+    if (path === `/api/manyibao-accounts/11/sales/marinade/${record.id}/open`) {
+      expect(route.request().method()).toBe('POST')
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      opened++
+      return route.fulfill({ json: { record, report } })
+    }
+    if (path === `/api/manyibao-accounts/11/sales/marinade/${record.id}` && route.request().method() === 'DELETE') {
+      deleted = true
+      return route.fulfill({ status: 204 })
+    }
+    if (path === '/api/manyibao-accounts/11/sales/marinade/query') {
+      queries++
+      expect(route.request().postDataJSON()).toEqual({ startDate: '2026-10-24', endDate: '2026-10-27' })
+      return route.fulfill({ json: { record, report } })
+    }
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/marinade')
+  await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toHaveCount(0)
+  await page.getByPlaceholder('开始日期').fill('2026年10月24日')
+  await page.getByPlaceholder('结束日期').fill('2026年10月27日')
+  await page.getByPlaceholder('结束日期').press('Enter')
+  await page.getByText('销售日期', { exact: true }).click()
+  await page.getByRole('button', { name: '获取腌制消耗', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '每日腌制消耗', exact: true })
+  await expect(dialog.getByRole('table', { name: '腌制消耗 2026-10-19 至 2026-10-25' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '导出 Excel', exact: true })).toBeEnabled()
+  await dialog.getByRole('tab', { name: '待核对销售（1）' }).click()
+  await expect(dialog.getByRole('tabpanel', { name: '待核对销售（1）' })).toContainText('未填写原料配方')
+  await dialog.getByRole('tab', { name: '换算说明' }).click()
+  await expect(dialog.getByRole('table', { name: '腌制品换算规则' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '我的腌制消耗', exact: true })).toBeVisible()
+  const saved = page.getByRole('table', { name: '我的腌制消耗', exact: true })
+  await expect(saved.getByRole('cell', { name: '2026-10-24 至 2026-10-27', exact: true })).toBeVisible()
+  await saved.getByRole('button', { name: '重命名腌制消耗 十月腌制消耗', exact: true }).click()
+  await saved.getByRole('textbox', { name: '腌制消耗名称', exact: true }).fill('十月末复核')
+  await saved.getByRole('button', { name: '保存名称', exact: true }).click()
+  await expect(saved.getByRole('button', { name: '重命名腌制消耗 十月末复核', exact: true })).toBeVisible()
+  const view = saved.getByRole('link', { name: '查看 十月末复核', exact: true })
+  await expect(view.locator('svg')).toBeVisible()
+  const openedPage = page.waitForEvent('popup')
+  await view.click()
+  const detail = await openedPage
+  await expect(detail).toHaveURL(new RegExp(`/marinade/accounts/11/records/${record.id}$`))
+  await expect(detail.getByRole('button', { name: /^当前门店：/ })).toHaveCount(0)
+  await expect(detail.getByRole('link', { name: /我的腌制消耗/ })).toHaveAttribute('href', '/marinade?accountId=11')
+  await expect(detail.getByRole('heading', { name: /十月末复核/ })).toBeVisible()
+  await expect(detail.getByText('已保存', { exact: true })).toHaveCount(0)
+  await expect(detail.getByText(/2026-10-24 至 2026-10-27 · 保存于/)).toBeVisible()
+  await detail.getByRole('button', { name: '重命名腌制消耗 十月末复核', exact: true }).click()
+  await detail.getByRole('textbox', { name: '腌制消耗名称', exact: true }).fill('十月末腌制复核')
+  await detail.getByRole('button', { name: '保存名称', exact: true }).click()
+  await expect(detail.getByRole('heading', { name: /十月末腌制复核/ })).toBeVisible()
+  await expect(dialog).toBeHidden()
+  await expect(saved).toBeVisible()
+  const consumptionTab = detail.getByRole('tab', { name: '每日消耗' })
+  const trendTab = detail.getByRole('tab', { name: '消耗趋势' })
+  const issuesTab = detail.getByRole('tab', { name: '待核对销售（1）' })
+  const consumptionPanel = detail.getByRole('tabpanel', { name: '每日消耗' })
+  const issuesPanel = detail.getByRole('tabpanel', { name: '待核对销售（1）' })
+  await expect(consumptionTab).toHaveAttribute('aria-selected', 'true')
+  await expect(consumptionPanel.getByRole('table')).toHaveCount(2)
+  await expect(consumptionPanel.getByRole('row', { name: /面包（包）/ }).first()).toContainText('1.3')
+  await expect(issuesPanel).toBeHidden()
+  await consumptionTab.press('ArrowRight')
+  await expect(trendTab).toBeFocused()
+  await trendTab.press('ArrowRight')
+  await expect(issuesTab).toBeFocused()
+  await expect(consumptionPanel).toBeHidden()
+  await expect(issuesPanel.getByRole('cell', { name: '0007', exact: true })).toBeVisible()
+  await issuesTab.press('ArrowRight')
+  await expect(detail.getByRole('tab', { name: '换算说明' })).toBeFocused()
+  const conversionTable = detail.getByRole('table', { name: '腌制品换算规则' })
+  await expect(conversionTable.getByRole('row')).toHaveCount(report.items.filter(item => item.unit === '包').length + 1)
+  await expect(conversionTable.getByRole('row', { name: /辣肉/ })).toContainText('25 片 / 包')
+  await expect(conversionTable.getByRole('row', { name: /面包/ })).toContainText('20 个 / 包')
+  await expect(conversionTable.getByRole('row', { name: /烤翅|鸡腿/ })).toHaveCount(0)
+  await trendTab.click()
+  const trend = detail.getByRole('tabpanel', { name: '消耗趋势' })
+  const selector = trend.getByRole('combobox', { name: '腌制品' })
+  const spicyChart = trend.getByRole('img', { name: /^辣肉每日消耗折线图/ })
+  await expect(selector).toHaveValue('辣肉')
+  await expect(spicyChart).toBeVisible()
+  await expect(spicyChart.locator('circle')).toHaveCount(3)
+  await expect(spicyChart.locator('.point-value')).toHaveText(['1.2', '0.0', '-0.5'])
+  const minorLines = spicyChart.locator('.minor-line')
+  await expect(spicyChart.locator('text[dominant-baseline]')).toHaveText(['-1', '-0.5', '0', '0.5', '1', '1.5'])
+  await expect(minorLines).toHaveCount(5)
+  await expect(minorLines.first()).toHaveCSS('stroke-dasharray', '4px, 4px')
+  await expect(spicyChart.locator('g:has(> .minor-line) > text')).toHaveCount(0)
+  await expect(trend.getByRole('status')).toHaveClass('sr-only')
+  await expect(trend.getByRole('status')).toContainText('-0.5 包')
+  await spicyChart.press('ArrowLeft')
+  await expect(trend.getByRole('status')).toContainText('0.0 包')
+  await spicyChart.press('ArrowLeft')
+  await expect(trend.getByRole('status')).toContainText('无数据')
+  await selector.selectOption('香肉')
+  const otherChart = trend.getByRole('img', { name: /^香肉每日消耗折线图/ })
+  await otherChart.press('ArrowLeft')
+  await otherChart.press('ArrowLeft')
+  await otherChart.press('ArrowLeft')
+  await expect(trend.getByRole('status')).toContainText('2.4 包')
+  await selector.selectOption('原味鸡排')
+  const chickenChart = trend.getByRole('img', { name: /^原味鸡排每日消耗折线图/ })
+  await expect(chickenChart.locator('text[dominant-baseline]')).toHaveText(['10', '11', '12', '13', '14', '15', '16', '17'])
+  await selector.selectOption('鸿运热辣鸡排')
+  const narrowChart = trend.getByRole('img', { name: /^鸿运热辣鸡排每日消耗折线图/ })
+  await expect(narrowChart.locator('text[dominant-baseline]')).toHaveText(['5.7', '5.8', '5.9', '6', '6.1', '6.2', '6.3'])
+  const dayFilter = trend.getByRole('radiogroup', { name: '星期筛选' })
+  const dateTicks = narrowChart.locator('.date-tick')
+  await expect(dayFilter.getByRole('radio', { name: '全部' })).toBeChecked()
+  await expect(dateTicks).toHaveText(['10-24', '10-25', '10-26', '10-27'])
+  await dayFilter.getByText('周一到周四', { exact: true }).click()
+  await expect(dateTicks).toHaveText(['10-26', '10-27'])
+  await expect(narrowChart.locator('.point-value')).toHaveText(['5.9', '6.2'])
+  await dayFilter.getByText('仅五六日', { exact: true }).click()
+  await expect(dateTicks).toHaveText(['10-24', '10-25'])
+  await expect(narrowChart.locator('.point-value')).toHaveText(['5.8'])
+  await dayFilter.getByText('全部', { exact: true }).click()
+  await expect(dateTicks).toHaveCount(4)
+  await selector.selectOption('面包')
+  const breadChart = trend.getByRole('img', { name: /^面包每日消耗折线图/ })
+  await expect(breadChart.locator('.point-value')).toHaveText(['1.3', '2.0', '2.5'])
+  await consumptionTab.click()
+  await expect(consumptionPanel).toBeVisible()
+
+  const downloadPromise = detail.waitForEvent('download')
+  await detail.getByRole('button', { name: '导出 Excel', exact: true }).click()
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toBe('腌制消耗_2026-10-24_2026-10-27.xlsx')
+  const path = info.outputPath(download.suggestedFilename())
+  await download.saveAs(path)
+  expect(queries).toBe(1)
+  expect(opened).toBe(1)
+
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.readFile(path)
+  expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['每日腌制消耗', '消耗趋势图', '耗用明细', '待核对', '换算说明', '图表数据'])
+  const weekly = workbook.getWorksheet('每日腌制消耗')!
+  expect(weekly.getCell('A1').value).toBe('2026-10-19 至 2026-10-25')
+  expect(weekly.getCell('G2').value).toBe('周六')
+  expect(weekly.getCell('B4').value).toBeNull()
+  expect(weekly.getCell('G4').value).toBe(1.2)
+  expect(weekly.getCell('G4').numFmt).toBe('0.0')
+  expect(weekly.getCell('H4').value).toBeNull()
+  expect(weekly.getCell('A18').value).toBe('面包（包）')
+  expect(weekly.getCell('G18').value).toBe(1.3)
+  expect(weekly.getCell('A20').value).toBe('2026-10-26 至 2026-11-01')
+  expect(weekly.getCell('B23').value).toBe(0)
+  expect(weekly.getCell('C23').value).toBe(-0.5)
+  expect(workbook.getWorksheet('待核对')!.getCell('B2').value).toBe('0007')
+  expect(workbook.getWorksheet('待核对')!.getCell('E2').value).toBe('未填写原料配方')
+  const details = workbook.getWorksheet('耗用明细')!
+  expect(details.getCell('B2').value).toBe('0008')
+  expect(details.getCell('E2').value).toBe('011003')
+  expect(details.getCell('I2').value).toBe(30)
+  expect(details.getCell('K2').value).toBe(1.2)
+  expect(workbook.getWorksheet('换算说明')!.getCell('C2').value).toBe('25 片 / 包')
+  expect(workbook.getWorksheet('换算说明')!.getCell('C16').value).toBe('20 个 / 包')
+  const chartData = workbook.getWorksheet('图表数据')!
+  expect(chartData.state).toBe('hidden')
+  expect(chartData.rowCount).toBe(5)
+  expect(chartData.getCell('B3').value).toBeNull()
+
+  const packageZip = await JSZip.loadAsync(await readFile(path))
+  expect(packageZip.file(/^xl\/charts\/chart\d+\.xml$/)).toHaveLength(15)
+  expect(await packageZip.file('xl/charts/chart15.xml')!.async('string')).toContain("'图表数据'!$P$2:$P$5")
+  const chart = await packageZip.file('xl/charts/chart1.xml')!.async('string')
+  expect(chart).toContain("'图表数据'!$B$2:$B$5")
+  expect(chart).toContain('<c:dispBlanksAs val="gap"/>')
+  expect(chart).toContain('<c:plotVisOnly val="0"/>')
+  const valueCache = chart.match(/<c:val>(.*?)<\/c:val>/s)?.[1]
+  expect(valueCache).not.toContain('<c:pt idx="1">')
+  expect(valueCache).toContain('<c:pt idx="2"><c:v>0</c:v></c:pt>')
+
+  await detail.reload()
+  await expect(detail.getByRole('heading', { name: /十月末腌制复核/ })).toBeVisible()
+  expect(opened).toBe(2)
+  await detail.close()
+  await page.reload()
+  await expect(saved).toBeVisible()
+  const remove = saved.getByRole('button', { name: '删除腌制消耗 十月末腌制复核', exact: true })
+  await remove.click()
+  const confirmation = page.getByRole('dialog', { name: '删除腌制消耗记录', exact: true })
+  await expect(confirmation).toContainText('每日缓存会保留')
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
+  expect(deleted).toBe(false)
+  await expect(remove).toBeEnabled()
+  await remove.click()
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByText('暂无腌制消耗记录。', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toHaveCount(0)
+  expect(deleted).toBe(true)
+})

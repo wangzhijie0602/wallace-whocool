@@ -20,7 +20,7 @@ export interface ManyibaoAccountInput {
 }
 
 export const manyibaoApi = {
-  get: (id: number) => http.get<ManyibaoAccount>(`/manyibao-accounts/${id}`),
+  get: (id: number, signal?: AbortSignal) => http.get<ManyibaoAccount>(`/manyibao-accounts/${id}`, { signal }),
   list: (page: number, query: string) =>
     http.get<{ items: ManyibaoAccount[]; total: number }>(
       '/manyibao-accounts',

@@ -11,9 +11,10 @@ import { errorMessage } from '../api/errors'
 
 const auth = useAuthStore()
 const stores = useManyibaoStore()
-const props = defineProps<{ beforeStoreChange?: () => Promise<boolean>; hideNavigation?: boolean }>()
+const props = defineProps<{ beforeStoreChange?: () => Promise<boolean> }>()
 const router = useRouter()
 const route = useRoute()
+const standaloneDetail = computed(() => route.meta.standaloneDetail === true)
 const leaving = ref(false)
 const error = ref('')
 const storeDropdown = ref<InstanceType<typeof ElDropdown>>()
@@ -27,11 +28,6 @@ async function changeStore(value: number | string) {
   if (value === 'manage') { stores.managerOpen = true; return }
   const id = Number(value)
   if (!id || id === stores.selectedId) return
-  // 独立台账绑定 URL 中的门店，切换时返回列表，由编辑器的离开守卫确认未保存内容。
-  if (route.name === 'inventory-ledger') {
-    await router.push({ name: 'inventory', query: { accountId: id } })
-    return
-  }
   if (props.beforeStoreChange && !(await props.beforeStoreChange())) return
   stores.select(id)
   if (route.query.accountId !== undefined)
@@ -63,18 +59,12 @@ async function accountAction(command: string) {
 <template>
   <div class="app-frame" :class="{ 'app-frame-full': route.meta.fullWidth === true }">
     <header class="app-header">
-      <RouterLink class="brand" to="/">
-        <span class="brand-mark">W</span>
-        <span>
-          华莱士弧酷
-          <small>Wallace WhoCool</small>
-        </span>
-      </RouterLink>
-      <nav v-if="!props.hideNavigation" class="main-nav" aria-label="主导航">
+      <nav v-if="!standaloneDetail" class="main-nav" aria-label="主导航">
         <RouterLink to="/" exact-active-class="active">概览</RouterLink>
         <RouterLink to="/inventory" :class="{ active: route.path.startsWith('/inventory') }" active-class="active">盘点</RouterLink>
         <RouterLink to="/demand" active-class="active">要货</RouterLink>
         <RouterLink to="/sales" active-class="active">销售</RouterLink>
+        <RouterLink to="/marinade" active-class="active">腌制消耗</RouterLink>
         <RouterLink to="/scrap" active-class="active">报废</RouterLink>
         <RouterLink to="/work-hours" :class="{ active: route.path.startsWith('/work-hours') }" active-class="active">工时</RouterLink>
         <RouterLink to="/schedules" active-class="active">排班</RouterLink>
@@ -94,8 +84,9 @@ async function accountAction(command: string) {
         </RouterLink>
         <RouterLink v-if="auth.catalogAdmin" to="/catalog" active-class="active">货物资料</RouterLink>
       </nav>
+      <RouterLink v-else class="text-link" to="/">概览</RouterLink>
       <div class="header-account">
-        <ElDropdown ref="storeDropdown" class="header-store-dropdown" trigger="click" placement="bottom-end" popper-class="header-store-popper" :show-arrow="false" :disabled="stores.loading" @command="changeStore">
+        <ElDropdown v-if="!standaloneDetail" ref="storeDropdown" class="header-store-dropdown" trigger="click" placement="bottom-end" popper-class="header-store-popper" :show-arrow="false" :disabled="stores.loading" @command="changeStore">
           <ElButton class="header-store-select" :aria-label="`当前门店：${currentStoreLabel}`" :data-store-id="stores.selectedId ?? ''" :title="stores.selectedAccount ? `${currentStoreLabel} · ${stores.selectedAccount.username}` : currentStoreLabel" :loading="stores.loading" :disabled="stores.loading" @keydown.esc.stop="storeDropdown?.handleClose()">
             <span class="header-store-name">{{ currentStoreLabel }}</span>
             <svg class="header-store-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
@@ -125,10 +116,10 @@ async function accountAction(command: string) {
         </ElDropdown>
       </div>
     </header>
-    <ManyibaoAccountDialog v-model="stores.managerOpen" />
+    <ManyibaoAccountDialog v-if="!standaloneDetail" v-model="stores.managerOpen" />
     <ChangePasswordDialog v-model="passwordOpen" />
     <main class="workspace">
-      <ElAlert v-if="stores.error" :title="stores.error" type="error" :closable="false" show-icon class="page-alert">
+      <ElAlert v-if="!standaloneDetail && stores.error" :title="stores.error" type="error" :closable="false" show-icon class="page-alert">
         <ElButton link type="primary" :loading="stores.loading" @click="stores.refresh">重新加载门店</ElButton>
       </ElAlert>
       <ElAlert

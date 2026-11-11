@@ -8,7 +8,15 @@ import org.apache.ibatis.annotations.*;
 public interface ManyibaoAccountMapper {
     @Select("SELECT EXISTS(SELECT 1 FROM scrap_documents WHERE owner_id=#{owner} AND account_id=#{id})")
     boolean hasScrap(@Param("owner") long owner,@Param("id") long id);
-    @Select("SELECT EXISTS(SELECT 1 FROM sales_records WHERE owner_id=#{owner} AND account_id=#{id})")
+    @Select("""
+        SELECT EXISTS(
+            SELECT 1 FROM sales_records WHERE owner_id=#{owner} AND account_id=#{id}
+            UNION ALL
+            SELECT 1 FROM daily_sales_cache WHERE owner_id=#{owner} AND account_id=#{id}
+            UNION ALL
+            SELECT 1 FROM marinade_sales_records WHERE owner_id=#{owner} AND account_id=#{id}
+        )
+        """)
     boolean hasSales(@Param("owner") long owner,@Param("id") long id);
     String COLUMNS = "id, owner_id, username, password_ciphertext, remark, created_at, updated_at, province_code, city_code";
 

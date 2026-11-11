@@ -107,16 +107,21 @@ class DemandDetailClientTests {
     @Test void driverListMatchesNativePaginationRequests() throws Exception {
         try (var server = new Upstream()) {
             var client = server.client();
-            client.driverPage(account(), "password", 1, null);
-            client.driverPage(account(), "password", 2, null);
-            client.driverPage(account(), "password", 1, YearMonth.of(2026, 10));
+            var month = YearMonth.of(2026, 10);
+            var start = month.atDay(27);
+            var end = month.plusMonths(1).atDay(2);
+            client.driverPage(account(), "password", 1, null, null);
+            client.driverPage(account(), "password", 2, null, null);
+            client.driverPage(account(), "password", 1, month.atDay(1), month.atEndOfMonth());
+            client.driverPage(account(), "password", 1, start, end);
 
             assertThat(server.paths).containsExactly(ManyibaoClient.LOGIN, ManyibaoClient.PROFILE,
-                    ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST);
+                    ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST, ManyibaoClient.DRIVER_LIST);
             assertThat(server.detailBodies).containsExactly(
                     "{\"page\":{\"pageSize\":30,\"currentPage\":1},\"evaluationStatus\":\"\"}",
                     "{\"page\":{\"pageSize\":30,\"currentPage\":2},\"evaluationStatus\":\"\"}",
-                    "{\"page\":{\"pageSize\":30,\"currentPage\":1},\"deliveryDateBegin\":\"2026-10-01\",\"deliveryDateEnd\":\"2026-10-31\",\"evaluationStatus\":\"\"}");
+                    "{\"page\":{\"pageSize\":30,\"currentPage\":1},\"deliveryDateBegin\":\"2026-10-01\",\"deliveryDateEnd\":\"2026-10-31\",\"evaluationStatus\":\"\"}",
+                    "{\"page\":{\"pageSize\":30,\"currentPage\":1},\"deliveryDateBegin\":\"2026-10-27\",\"deliveryDateEnd\":\"2026-11-02\",\"evaluationStatus\":\"\"}");
         }
     }
 

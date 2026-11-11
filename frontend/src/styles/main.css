@@ -44,33 +44,6 @@ h2 {
   font-size: 21px;
   font-weight: 600;
 }
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 18px;
-  font-weight: 700;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.brand small {
-  display: block;
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 400;
-  letter-spacing: 1px;
-  opacity: 0.7;
-}
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: #25675a;
-  color: white;
-  font-size: 23px;
-}
 .eyebrow {
   margin: 0 0 14px;
   color: #6d8175;
@@ -258,7 +231,6 @@ h2 {
   background: #fff;
   border-bottom: 1px solid #e0e7df;
 }
-.app-header > .brand { height: var(--header-control-size); }
 .main-nav {
   display: flex;
   flex: 1;
@@ -282,6 +254,13 @@ h2 {
   padding: 0 10px;
   color: #75827b;
   border-bottom: 2px solid transparent;
+}
+.sales-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
+.sales-range { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
+.sales-range > span { font-size: 14px; }
+@media (max-width: 600px) {
+  .sales-range { width: 100%; }
+  .sales-range .el-date-editor { width: 100%; box-sizing: border-box; }
 }
 .main-nav a.active {
   color: #25675a;
@@ -1128,9 +1107,6 @@ fieldset.checkbox-stack {
   .header-account {
     flex-wrap: nowrap;
   }
-}
-@media (max-width: 1100px) {
-  .app-header .brand > span:last-child { display: none; }
 }
 @media (max-width: 600px) {
   .header-store-select { width: 128px; }

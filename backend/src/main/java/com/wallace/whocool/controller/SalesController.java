@@ -1,8 +1,13 @@
 package com.wallace.whocool.controller;
 
 import java.time.LocalDate;
+import java.util.UUID;
+import com.wallace.whocool.dto.RenameSalesRecordRequest;
 import com.wallace.whocool.security.SessionPrincipal;
+import com.wallace.whocool.service.MarinadeService;
 import com.wallace.whocool.service.SalesService;
+import com.wallace.whocool.vo.MarinadeModels;
+import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.SalesModels;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -17,7 +22,10 @@ import org.springframework.web.bind.annotation.*;
 public class SalesController {
     private final SalesService sales;
     private final com.wallace.whocool.service.SalesRecordService records;
-    public SalesController(SalesService sales,com.wallace.whocool.service.SalesRecordService records) { this.sales=sales;this.records=records; }
+    private final MarinadeService marinade;
+    public SalesController(SalesService sales,com.wallace.whocool.service.SalesRecordService records,MarinadeService marinade) {
+        this.sales=sales;this.records=records;this.marinade=marinade;
+    }
     @GetMapping
     public ResponseEntity<com.wallace.whocool.vo.PageView<SalesModels.Record>> list(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId,@RequestParam(defaultValue="1") int page) {
@@ -30,7 +38,7 @@ public class SalesController {
     @PatchMapping("/{id}/name")
     public ResponseEntity<SalesModels.Record> rename(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId,@PathVariable String id,
-            @Valid @RequestBody com.wallace.whocool.dto.RenameSalesRecordRequest body) {
+            @Valid @RequestBody RenameSalesRecordRequest body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.rename(user.id(),accountId,id,body));
     }
     @DeleteMapping("/{id}")
@@ -45,5 +53,43 @@ public class SalesController {
             @PathVariable @Positive long accountId, @Valid @RequestBody Query body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(sales.query(user.id(),accountId,body.startDate(),body.endDate()));
+    }
+
+    @PostMapping("/marinade/query")
+    public ResponseEntity<MarinadeModels.SavedReport> marinade(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @Valid @RequestBody Query body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(marinade.query(user.id(),accountId,body.startDate(),body.endDate()));
+    }
+
+    @GetMapping("/marinade")
+    public ResponseEntity<PageView<MarinadeModels.Record>> marinadeRecords(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @RequestParam(defaultValue="1") int page) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(marinade.list(user.id(),accountId,page));
+    }
+
+    @GetMapping("/marinade/{id}")
+    public ResponseEntity<MarinadeModels.SavedReport> marinadeRecord(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(marinade.get(user.id(),accountId,id));
+    }
+
+    @PostMapping("/marinade/{id}/open")
+    public ResponseEntity<MarinadeModels.SavedReport> openMarinadeRecord(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(marinade.open(user.id(),accountId,id));
+    }
+
+    @PatchMapping("/marinade/{id}/name")
+    public ResponseEntity<MarinadeModels.Record> renameMarinadeRecord(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable UUID id, @Valid @RequestBody RenameSalesRecordRequest body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(marinade.rename(user.id(),accountId,id,body));
+    }
+
+    @DeleteMapping("/marinade/{id}")
+    public ResponseEntity<Void> deleteMarinadeRecord(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable UUID id) {
+        marinade.delete(user.id(),accountId,id);
+        return ResponseEntity.noContent().build();
     }
 }

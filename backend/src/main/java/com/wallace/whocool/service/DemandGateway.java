@@ -1,6 +1,7 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.entity.ManyibaoAccount;
+import java.time.LocalDate;
 import java.util.List;
 import com.wallace.whocool.vo.DemandModels;
 import com.wallace.whocool.vo.PageView;
@@ -8,5 +9,5 @@ import com.wallace.whocool.vo.PageView;
 public interface DemandGateway {
     List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested);
     PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page);
-    PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,java.time.YearMonth month);
+    PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,LocalDate startDate,LocalDate endDate);
 }

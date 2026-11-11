@@ -768,23 +768,25 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
 })
 
 const ledgerPage = '/inventory/accounts/11/ledgers/00000000-0000-4000-8000-000000001100'
-test('独立台账切换顶部门店先确认未保存修改，取消后保留原门店', async ({ page }) => {
+test('独立台账离开前确认未保存修改，返回概览后保留工作区门店', async ({ page }) => {
   await setup(page)
+  const stores = storeSelector(page)
+  await page.goto('/inventory?accountId=22')
+  await expect(stores).toHaveAttribute('data-store-id', '22')
   await page.goto(ledgerPage)
+  await expect(stores).toHaveCount(0)
   const input = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
   await input.fill('8')
-  const stores = storeSelector(page)
-  await selectStore(page, '22')
+  const overview = page.getByRole('link', { name: '概览', exact: true })
+  await overview.click()
   const confirmation = page.getByRole('dialog', { name: '未保存的台账', exact: true })
   await confirmation.getByRole('button', { name: '继续编辑', exact: true }).click()
   await expect(confirmation).toBeHidden()
-  await expect(stores).toHaveAttribute('data-store-id', '11')
+  await expect(page).toHaveURL(ledgerPage)
   await expect(input).toHaveValue('8')
-  expect(await page.evaluate(() => localStorage.getItem('wallace-whocool:store:3'))).toBe('11')
-  await selectStore(page, '22')
+  await overview.click()
   await confirmation.getByRole('button', { name: '放弃修改', exact: true }).click()
-  await expect(page).toHaveURL(/\/inventory\?accountId=22/)
-  await expect(page.getByRole('table', { name: '我的台账列表' })).toContainText('B台账 01')
+  await expect(page).toHaveURL('/')
   await expect(stores).toHaveAttribute('data-store-id', '22')
 })
 

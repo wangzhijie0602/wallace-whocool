@@ -40,6 +40,7 @@ import com.wallace.whocool.service.ManyibaoPasswordCipher;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.ScheduleModels;
+import com.wallace.whocool.vo.SalesModels;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -1690,7 +1691,10 @@ class WallaceWhocoolApplicationTests {
                 "vbatchCode","000315")))));
         var parsed=new com.wallace.whocool.service.ManyibaoResponseParser(JSON).driverDetail(raw,driver);
         var month=java.time.YearMonth.from(old.deliverDate());
-        when(demandGateway.driverPage(any(),anyString(),eq(1),eq(month))).thenReturn(
+        when(demandGateway.driverPage(any(),anyString(),eq(1),eq(month.atDay(1)),eq(month.atEndOfMonth()))).thenReturn(
+            new com.wallace.whocool.vo.PageView<>(List.of(driver),1,1,30));
+        var endDate=month.plusMonths(1).atDay(2);
+        when(demandGateway.driverPage(any(),anyString(),eq(1),eq(driver.deliverDate()),eq(endDate))).thenReturn(
             new com.wallace.whocool.vo.PageView<>(List.of(driver),1,1,30));
         when(demandGateway.demandPage(any(),anyString(),eq(1))).thenReturn(
             new com.wallace.whocool.vo.PageView<>(List.of(old),1,1,30));
@@ -1706,6 +1710,13 @@ class WallaceWhocoolApplicationTests {
             var listed=owner.request("POST",base+"/query?source=driver&month="+month,null,true);
             assertThat(listed.status()).isEqualTo(200);
             assertThat(listed.body().path("items").get(0).path("id").asString()).isEqualTo(driver.id());
+            String range="&startDate="+driver.deliverDate()+"&endDate="+endDate;
+            var ranged=owner.request("POST",base+"/query?source=driver"+range,null,true);
+            assertThat(ranged.status()).isEqualTo(200);
+            assertThat(ranged.body().path("items").get(0).path("id").asString()).isEqualTo(driver.id());
+            assertThat(owner.request("POST",base+"/query?source=driver&startDate=2026-02-30&endDate="+endDate,null,true).status()).isEqualTo(400);
+            assertThat(owner.request("POST",base+"/query?source=driver&startDate="+endDate+"&endDate="+driver.deliverDate(),null,true).status()).isEqualTo(400);
+            assertThat(owner.request("POST",base+"/query?source=driver&month="+month+range,null,true).status()).isEqualTo(400);
             assertThat(owner.request("POST",base+"/query",null,true).status()).isEqualTo(200);
             var oldLedger=owner.request("POST",base+"/ledger",Map.of("deliveryIds",List.of(old.id())),true);
             assertThat(oldLedger.body().path("dry").get(0).path("productName").asString()).isEqualTo("配送表名称");
@@ -1751,7 +1762,7 @@ class WallaceWhocoolApplicationTests {
                 "info",Map.of("id",9821,"storeId",driver.storeId(),"storeName",driver.storeName(),"billNo",driver.billNo(),
                         "billType",driver.billType(),"deliveryDate",driver.deliverDate().toString()),"list",lines)));
         var detail=new com.wallace.whocool.service.ManyibaoResponseParser(JSON).driverDetail(raw,driver);
-        when(demandGateway.driverPage(any(),anyString(),eq(1),isNull())).thenReturn(
+        when(demandGateway.driverPage(any(),anyString(),eq(1),isNull(),isNull())).thenReturn(
                 new com.wallace.whocool.vo.PageView<>(List.of(driver),1,1,30));
         when(demandGateway.demandDetails(any(),anyString(),eq(driver))).thenReturn(List.of(detail));
 
@@ -1822,6 +1833,131 @@ class WallaceWhocoolApplicationTests {
         var user = users.create(username, username.contains("@") ? username : null, "测试用户", passwords.encode(PASSWORD));
         access.assignRole(user.id(), roleId);
         return user.id();
+    }
+
+    @Test
+    void marinadeUsesHistoricalDailyCacheAndAlwaysRefetchesTodayAndFuture() throws Exception {
+        createAccount("marinade-owner@example.com", userRoleId);
+        createAccount("marinade-other@example.com", userRoleId);
+        String product = "MARINADE-" + UUID.randomUUID();
+        String newProduct = "000" + UUID.randomUUID();
+        jdbc.update("INSERT INTO catalog_products(code,name) VALUES(?,?)", product, "测试鸡腿堡");
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,'11003',1)", product);
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,'21003',1)", product);
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        LocalDate first = today.minusDays(2), empty = today.minusDays(1), tomorrow = today.plusDays(1);
+        when(salesClient.sales(any(), anyString(), any(), any())).thenAnswer(call -> {
+            LocalDate start = call.getArgument(2), end = call.getArgument(3);
+            assertThat(start).isEqualTo(end);
+            var rows = new java.util.ArrayList<SalesModels.Row>();
+            if (!start.equals(empty)) rows.add(new SalesModels.Row(product, "香辣鸡腿堡", BigDecimal.valueOf(25)));
+            if (start.equals(first)) {
+                rows.add(new SalesModels.Row(newProduct, "腌制新商品", BigDecimal.ONE));
+                rows.add(new SalesModels.Row(newProduct, "同编码的其他名称", BigDecimal.ONE));
+            }
+            return new SalesModels.Report(start, end, java.time.OffsetDateTime.now(), rows);
+        });
+        try (Browser owner = new Browser(); Browser other = new Browser()) {
+            owner.login("marinade-owner@example.com");
+            other.login("marinade-other@example.com");
+            var created = owner.request("POST", "/manyibao-accounts", Map.of("username", "marinade-store",
+                "password", "private-password", "remark", ""), true);
+            assertThat(created.status()).isEqualTo(201);
+            long account = created.body().path("id").asLong();
+            String endpoint = "/manyibao-accounts/" + account + "/sales/marinade/query";
+            var range = Map.of("startDate", first.toString(), "endDate", tomorrow.toString());
+            assertThat(other.request("POST", endpoint, range, true).status()).isEqualTo(404);
+            assertThat(owner.request("POST", endpoint, range, false).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+
+            var initial = owner.request("POST", endpoint, range, true);
+            assertThat(initial.status()).isEqualTo(200);
+            String firstRecord = initial.body().path("record").path("id").asString();
+            var items = initial.body().path("report").path("items");
+            assertThat(items.size()).isEqualTo(15);
+            assertThat(items.get(14).path("name").asString()).isEqualTo("面包");
+            var initialDays = initial.body().path("report").path("days");
+            assertThat(initialDays.get(0).path("quantities").get(0).asString()).isEqualTo("1.0");
+            assertThat(initialDays.get(0).path("quantities").get(14).asString()).isEqualTo("1.3");
+            assertThat(initialDays.get(1).path("quantities").isNull()).isTrue();
+            var issue = initial.body().path("report").path("issues").get(0).path("sale");
+            assertThat(issue.path("code").asString()).isEqualTo(newProduct);
+            assertThat(issue.path("reason").asString()).isEqualTo("未填写原料配方");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?", String.class, newProduct)).isEqualTo("腌制新商品");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?", String.class, product)).isEqualTo("测试鸡腿堡");
+            assertThat(jdbc.queryForList("SELECT sales_date FROM daily_sales_cache WHERE account_id=? ORDER BY sales_date",
+                java.sql.Date.class, account)).containsExactly(java.sql.Date.valueOf(first), java.sql.Date.valueOf(empty));
+
+            jdbc.update("UPDATE catalog_recipe_lines SET quantity=2 WHERE product_code=? AND material_code='11003'", product);
+            jdbc.update("DELETE FROM catalog_products WHERE code=?", newProduct);
+            var again = owner.request("POST", endpoint, range, true);
+            assertThat(again.status()).isEqualTo(200);
+            String secondRecord = again.body().path("record").path("id").asString();
+            assertThat(secondRecord).isNotEqualTo(firstRecord);
+            var days = again.body().path("report").path("days");
+            assertThat(days.get(0).path("cached").asBoolean()).isTrue();
+            assertThat(days.get(0).path("quantities").get(0).asString()).isEqualTo("2.0");
+            assertThat(days.get(1).path("cached").asBoolean()).isTrue();
+            assertThat(days.get(1).path("quantities").isNull()).isTrue();
+            assertThat(days.get(2).path("cached").asBoolean()).isFalse();
+            assertThat(days.get(3).path("cached").asBoolean()).isFalse();
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?", String.class, newProduct)).isEqualTo("腌制新商品");
+            verify(salesClient).sales(any(), anyString(), eq(first), eq(first));
+            verify(salesClient).sales(any(), anyString(), eq(empty), eq(empty));
+            verify(salesClient, times(2)).sales(any(), anyString(), eq(today), eq(today));
+            verify(salesClient, times(2)).sales(any(), anyString(), eq(tomorrow), eq(tomorrow));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM daily_sales_cache WHERE account_id=?", Integer.class, account)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE account_id=?", Integer.class, account)).isZero();
+
+            String historyPath = "/manyibao-accounts/" + account + "/sales/marinade";
+            var history = owner.request("GET", historyPath, null, false);
+            assertThat(history.status()).isEqualTo(200);
+            assertThat(history.body().path("total").asInt()).isEqualTo(2);
+            assertThat(history.body().path("items").get(0).path("id").asString()).isEqualTo(secondRecord);
+            assertThat(jdbc.queryForObject("SELECT jsonb_array_length(daily_sales_json) FROM marinade_sales_records WHERE id=?",
+                Integer.class, UUID.fromString(firstRecord))).isEqualTo(4);
+            jdbc.update("UPDATE daily_sales_cache SET rows_json='[]'::jsonb WHERE account_id=? AND sales_date=?", account, first);
+            jdbc.update("DELETE FROM catalog_products WHERE code=?", newProduct);
+            String recordPath = historyPath + "/" + firstRecord;
+            String openPath = recordPath + "/open";
+            assertThat(other.request("POST", openPath, null, true).status()).isEqualTo(404);
+            assertThat(owner.request("POST", openPath, null, false).status()).isEqualTo(403);
+            assertThat(owner.request("GET", recordPath, null, false).status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_products WHERE code=?", Integer.class, newProduct)).isZero();
+
+            var reopened = owner.request("POST", openPath, null, true);
+            assertThat(reopened.status()).isEqualTo(200);
+            assertThat(reopened.body().path("report").path("days").get(0).path("quantities").get(0).asString()).isEqualTo("2.0");
+            assertThat(reopened.body().path("report").path("days").get(0).path("quantities").get(14).asString()).isEqualTo("1.3");
+            var reopenedIssue = reopened.body().path("report").path("issues").get(0).path("sale");
+            assertThat(reopenedIssue.path("code").asString()).isEqualTo(newProduct);
+            assertThat(reopenedIssue.path("reason").asString()).isEqualTo("未填写原料配方");
+            assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?", String.class, newProduct)).isEqualTo("腌制新商品");
+            assertThat(jdbc.queryForObject("SELECT rows_json::text FROM daily_sales_cache WHERE account_id=? AND sales_date=?",
+                String.class, account, first)).isEqualTo("[]");
+            assertThat(other.request("GET", recordPath, null, false).status()).isEqualTo(404);
+
+            var name = Map.of("name", " 腌制消耗复核 ", "version", 0);
+            assertThat(other.request("PATCH", recordPath + "/name", name, true).status()).isEqualTo(404);
+            var renamed = owner.request("PATCH", recordPath + "/name", name, true);
+            assertThat(renamed.status()).isEqualTo(200);
+            assertThat(renamed.body().path("name").asString()).isEqualTo("腌制消耗复核");
+            assertThat(renamed.body().path("version").asInt()).isEqualTo(1);
+            assertThat(owner.request("PATCH", recordPath + "/name", name, true).status()).isEqualTo(409);
+            assertThat(owner.request("GET", recordPath, null, false).body().path("record").path("name").asString())
+                .isEqualTo("腌制消耗复核");
+            assertThat(other.request("DELETE", recordPath, null, true).status()).isEqualTo(404);
+            assertThat(owner.request("DELETE", recordPath, null, false).status()).isEqualTo(403);
+            var cachedBefore = jdbc.queryForList("SELECT rows_json::text FROM daily_sales_cache WHERE account_id=? ORDER BY sales_date",
+                String.class, account);
+            assertThat(owner.request("DELETE", recordPath, null, true).status()).isEqualTo(204);
+            assertThat(owner.request("GET", recordPath, null, false).status()).isEqualTo(404);
+            assertThat(owner.request("POST", openPath, null, true).status()).isEqualTo(404);
+            assertThat(owner.request("GET", historyPath, null, false).body().path("total").asInt()).isEqualTo(1);
+            assertThat(jdbc.queryForList("SELECT rows_json::text FROM daily_sales_cache WHERE account_id=? ORDER BY sales_date",
+                String.class, account)).isEqualTo(cachedBefore);
+            verifyNoMoreInteractions(salesClient);
+        }
     }
 
     @Test

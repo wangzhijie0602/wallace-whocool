@@ -202,18 +202,18 @@ public class ManyibaoClient {
     }
 
     public synchronized PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,
-            java.time.YearMonth month) {
+            LocalDate startDate,LocalDate endDate) {
         return withProxy(account,() -> {
             if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid driver page");
             Session session = session(account,password);
             var body = ordered("page",ordered("pageSize",30,"currentPage",page));
-            if (month != null) {
-                body.put("deliveryDateBegin",month.atDay(1).toString());
-                body.put("deliveryDateEnd",month.atEndOfMonth().toString());
+            if (startDate != null) {
+                body.put("deliveryDateBegin",startDate.toString());
+                body.put("deliveryDateEnd",endDate.toString());
             }
             body.put("evaluationStatus","");
             authenticated(account,session,password,DRIVER_LIST,body);
-            return parser.driverPage(lastRawResponseJson,session.storeId(),page,month);
+            return parser.driverPage(lastRawResponseJson,session.storeId(),page,startDate,endDate);
         });
     }
 

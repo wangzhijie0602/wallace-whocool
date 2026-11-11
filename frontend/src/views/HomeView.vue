@@ -47,6 +47,12 @@ const roleLabel = (role: string) =>
         <p class="description">选择日期范围，实时获取菜品销量。</p>
         <span class="text-link">查看销售 →</span>
       </RouterLink>
+      <RouterLink class="surface action-card" to="/marinade">
+        <span class="card-number">门店经营</span>
+        <h2>腌制消耗</h2>
+        <p class="description">按每日销量和配方计算半成品用量。</p>
+        <span class="text-link">查看腌制消耗 →</span>
+      </RouterLink>
       <RouterLink class="surface action-card" to="/work-hours">
         <span class="card-number">考勤工作区</span>
         <h2>工时计算</h2>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -375,6 +375,10 @@ function beforeUnload(event: BeforeUnloadEvent) {
   }
 }
 onBeforeRouteLeave(discard)
+onBeforeRouteUpdate((to, from) => {
+  if (props.ledgerId && (to.params.accountId !== from.params.accountId || to.params.ledgerId !== from.params.ledgerId))
+    return discard()
+})
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
   if (props.ledgerId) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
@@ -10,28 +10,33 @@ import { errorMessage } from '../api/errors'
 
 const route = useRoute()
 const account = ref<ManyibaoAccount | null>(null), error = ref(''), loading = ref(false)
-let disposed = false
+const retry = ref(0)
 const originalTitle = document.title
-async function load() {
+
+watch(() => [route.params.accountId, retry.value] as const, async ([accountId], _, onCleanup) => {
+  if (route.name !== 'inventory-ledger') return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  account.value = null
   loading.value = true
   error.value = ''
   try {
-    const { data } = await manyibaoApi.get(Number(route.params.accountId))
-    if (!disposed) account.value = data
+    const { data } = await manyibaoApi.get(Number(accountId), request.signal)
+    if (!request.signal.aborted) account.value = data
   } catch (cause) {
-    if (!disposed) error.value = errorMessage(cause)
-  } finally { if (!disposed) loading.value = false }
-}
+    if (!request.signal.aborted) error.value = errorMessage(cause)
+  } finally { if (!request.signal.aborted) loading.value = false }
+}, { immediate: true })
+
 function changed(ledger: InventoryLedger) { document.title = ledger.name + ' · 盘点台账' }
-onMounted(load)
-onBeforeUnmount(() => { disposed = true; document.title = originalTitle })
+onBeforeUnmount(() => { document.title = originalTitle })
 </script>
 
 <template>
-  <AppShell hide-navigation>
+  <AppShell>
     <p v-if="loading" role="status">正在加载台账…</p>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" class="page-alert" />
-    <ElButton v-if="error" @click="load">重新加载</ElButton>
-    <InventoryEditor v-if="account" :key="String(route.params.ledgerId)" :account="account" :ledger-id="String(route.params.ledgerId)" @changed="changed" />
+    <ElButton v-if="error" @click="retry++">重新加载</ElButton>
+    <InventoryEditor v-if="account" :key="`${account.id}-${route.params.ledgerId}`" :account="account" :ledger-id="String(route.params.ledgerId)" @changed="changed" />
   </AppShell>
 </template>

@@ -49,7 +49,7 @@ public class ManyibaoAccountService {
         if (previous != null && !previous.username().equals(body.username()) && accounts.hasScrap(owner,id))
             throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_SCRAP","此账号已有报废数据，请另添加满意堡账号，不能修改登录账号");
         if (previous != null && !previous.username().equals(body.username()) && accounts.hasSales(owner,id))
-            throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_SALES","此账号已有销售记录，请另添加满意堡账号，不能修改登录账号");
+            throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_HAS_SALES","此账号已有销售数据，请另添加满意堡账号，不能修改登录账号");
         String province = body.provinceCode(), city = body.cityCode();
         province = province == null || province.isEmpty() ? null : province;
         city = city == null || city.isEmpty() ? null : city;

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { selectStore, storeSelector } from './helpers/store-selection'
 import ExcelJS from 'exceljs'
 import { calculateInventoryRow } from '../../src/utils/inventory-calculator'
 import { evaluateLedgerExpression } from '../../src/utils/ledger-calculator'
@@ -70,7 +71,7 @@ const scrapSummary: ScrapSummary = {
 function scrapBill(index: number): ScrapBill {
   return { id: String(900 + index), storeId: '11', storeName: '门店A', billNo: 'BF-' + String(index).padStart(3, '0'), billDate: '2026-10-02', status: index === 0 ? 'approving' : 'approved', reason: '原料损耗', amount: null }
 }
-async function setup(page: Page, options: { historyCount?: number; failHistoryOnce?: boolean; failHistoryDetailOnce?: boolean; delayHistoryDetail?: boolean; orderCount?: number; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
+async function setup(page: Page, options: { historyCount?: number; failHistoryOnce?: boolean; failHistoryDetailOnce?: boolean; delayHistoryDetail?: boolean; orderCount?: number; deliveryDates?: string[]; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
   let ledger = ledgerFixture(), failSummary = options.failSummaryOnce
   let failScrap = options.failScrapOnce
   let failHistory = options.failHistoryOnce, failHistoryDetail = options.failHistoryDetailOnce
@@ -81,12 +82,13 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
   const scrapQueries: number[] = [], scrapSelections: string[][] = []
   const saves: unknown[] = []
   const account = { id: 11, username: 'store-a', storeName: '门店A', remark: '', createdAt: now, updatedAt: now }
+  const otherAccount = { ...account, id: 22, username: 'store-b', storeName: '门店B' }
   await page.context().route(/^https?:\/\/[^/]+\/api\//, async route => {
     const request = route.request(), url = new URL(request.url()), endpoint = url.pathname.replace('/api', '')
     if (endpoint === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member@example.com', email: null, displayName: '成员', roles: ['USER'], permissions: [], directPermissions: [], superAdmin: false, enabled: true, createdAt: now } })
     if (endpoint === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (endpoint === '/manyibao-accounts/11') return route.fulfill({ json: account })
-    if (endpoint === '/manyibao-accounts') return route.fulfill({ json: { items: [account], total: 1 } })
+    if (endpoint === '/manyibao-accounts') return route.fulfill({ json: { items: [account, otherAccount], total: 2 } })
     if (endpoint === `/manyibao-accounts/11/inventory/ledgers/${ledgerId}`) {
       if (request.method() === 'PUT') {
         const body = request.postDataJSON()
@@ -100,9 +102,16 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
       expect(url.searchParams.get('source')).toBe('driver')
       const pageNumber = Number(url.searchParams.get('page')), count = options.orderCount ?? 3
       queries.push(pageNumber)
-      const items = Array.from({ length: count }, (_, index) => delivery(index, count)).slice((pageNumber - 1) * 30, pageNumber * 30)
+      const month = url.searchParams.get('month')
+      const start = url.searchParams.get('startDate'), end = url.searchParams.get('endDate')
+      const filtered = Array.from({ length: count }, (_, index) => {
+        const row = delivery(index, count)
+        return { ...row, deliverDate: options.deliveryDates?.[index] ?? row.deliverDate }
+      }).filter(row => (!month || row.deliverDate.startsWith(month + '-'))
+        && (!start || row.deliverDate >= start) && (!end || row.deliverDate <= end))
+      const items = filtered.slice((pageNumber - 1) * 30, pageNumber * 30)
       if (pageNumber === options.badPage && items.length) items[0] = delivery(0, count)
-      return route.fulfill({ json: { items, total: count, page: pageNumber, size: 30 } })
+      return route.fulfill({ json: { items, total: filtered.length, page: pageNumber, size: 30 } })
     }
     if (endpoint === '/manyibao-accounts/11/demand/summary') {
       summaries.push(request.postDataJSON().deliveryIds)
@@ -159,6 +168,42 @@ async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap') {
   await expect(drawer).toBeVisible()
   return drawer
 }
+
+test('其他标签切换门店后，台账导入及刷新仍使用台账所属门店', async ({ page, context }) => {
+  const state = await setup(page)
+  await expect(storeSelector(page)).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '概览', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号菜单', exact: true })).toBeVisible()
+
+  const purchase = await openImport(page, 'purchase')
+  const order = purchase.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
+  await order.check()
+
+  const other = await context.newPage()
+  await other.goto('/')
+  await selectStore(other, '22')
+  await expect(storeSelector(other)).toHaveAttribute('data-store-id', '22')
+  await expect(order).toBeChecked()
+  await purchase.getByRole('button', { name: '计算要货', exact: true }).click()
+  await purchase.getByRole('button', { name: '导入预览', exact: true }).click()
+  await purchase.getByRole('button', { name: '导入进货列', exact: true }).click()
+  await expect(cell(page, 0, 'C')).toHaveValue('2')
+  await page.getByRole('button', { name: '保存台账', exact: true }).click()
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.summaries).toEqual([['D0', 'D1']])
+  expect(state.ledger().accountId).toBe(11)
+
+  await page.reload()
+  await expect(cell(page, 0, 'C')).toHaveValue('2')
+  expect(await page.evaluate(() => localStorage.getItem('wallace-whocool:store:3'))).toBe('22')
+  const sales = await openImport(page, 'sales')
+  await expect(sales.getByText('已保存销售0', { exact: true })).toBeVisible()
+  await sales.getByRole('button', { name: '取消', exact: true }).click()
+  const scrap = await openImport(page, 'scrap')
+  await expect(scrap.getByRole('checkbox', { name: '选择导入报废单 BF-000 900', exact: true })).toBeVisible()
+  expect(state.historyQueries).toEqual([1])
+  expect(state.scrapQueries).toEqual([1])
+})
 
 test('计算器精确处理优先级、括号、负数和重复小数，并拒绝脚本与无效运算', () => {
   expect(evaluateLedgerExpression('0.1+0.2')).toBe('0.3')
@@ -377,7 +422,7 @@ for (const date of ['2026-10-10T04:00:00Z', '2026-10-20T04:00:00Z', '2026-10-21T
     await page.clock.setFixedTime(new Date(date))
     const state = await setup(page, { orderCount: 121 })
     const drawer = await openImport(page, 'purchase')
-    await expect(drawer.getByRole('status')).toContainText('已加载 30 / 121')
+    await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
     await expect(drawer.getByRole('button', { name: '刷新货单', exact: true })).toHaveCount(0)
     expect(state.queries).toEqual([1])
   })
@@ -387,7 +432,8 @@ test('进货导入到达底部及同次滚动惯性不加载，重新下滑只�
   await page.clock.setFixedTime(new Date('2026-10-01T04:00:00Z'))
   const state = await setup(page, { orderCount: 121 })
   const drawer = await openImport(page, 'purchase')
-  await expect(drawer.getByRole('status')).toContainText('已加载 30 / 121')
+  await expect(drawer.getByRole('searchbox')).toHaveCount(0)
+  await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
   await expect(drawer.getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
   const scroll = drawer.locator('.import-orders-scroll')
   await scroll.evaluate(element => {
@@ -399,13 +445,76 @@ test('进货导入到达底部及同次滚动惯性不加载，重新下滑只�
   expect(state.queries).toEqual([1])
   await page.waitForTimeout(250)
   await scroll.dispatchEvent('wheel', { deltaY: 100 })
-  await expect(drawer.getByRole('status')).toContainText('已加载 60 / 121')
+  await expect(drawer.getByRole('status').getByText('已加载 58 张货单', { exact: true })).toBeVisible()
   expect(state.queries).toEqual([1, 2])
-  await drawer.getByRole('searchbox', { name: '搜索导入货单' }).fill('不存在')
-  await scroll.evaluate(element => { element.scrollTop = element.scrollHeight })
-  await page.waitForTimeout(250)
-  await scroll.dispatchEvent('wheel', { deltaY: 100 })
-  expect(state.queries).toEqual([1, 2])
+})
+
+test('进货导入默认按月，可在选择器中切换到跨月日期范围', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-15T04:00:00Z'))
+  await setup(page, { orderCount: 5, deliveryDates: ['2026-10-02', '2026-10-02', '2026-10-31', '2026-11-02', '2026-11-03'] })
+  const drawer = await openImport(page, 'purchase')
+  const trigger = drawer.getByRole('button', { name: /^选择配送日期/ })
+  const picker = page.getByRole('dialog', { name: '配送日期选择器', exact: true })
+  const orders = drawer.getByRole('table', { name: '导入要货单', exact: true })
+  const firstOrder = orders.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
+  await expect(trigger).toHaveText('全部月份')
+  await firstOrder.check()
+  await trigger.click()
+  await expect(picker.getByRole('button', { name: '按月', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await picker.getByText('十月', { exact: true }).click()
+  await expect(orders.getByRole('checkbox')).toHaveCount(2)
+
+  await trigger.click()
+  await picker.getByRole('button', { name: '按日', exact: true }).click()
+  const request = page.waitForRequest(req => {
+    const url = new URL(req.url())
+    return url.pathname.endsWith('/demand/query') && url.searchParams.get('startDate') === '2026-10-31'
+      && url.searchParams.get('endDate') === '2026-11-02' && !url.searchParams.has('month') && url.searchParams.get('page') === '1'
+  })
+  const calendars = picker.getByRole('grid')
+  const available = picker.locator('td.available')
+  await calendars.nth(0).getByRole('gridcell', { name: '31', exact: true }).and(available).click()
+  await expect(picker).toBeVisible()
+  await calendars.nth(1).getByRole('gridcell', { name: '2', exact: true }).and(available).click()
+  await request
+  await expect(trigger).toHaveText('2026-10-31 至 2026-11-02')
+  await expect(orders.getByRole('checkbox')).toHaveCount(2)
+  await expect(orders.getByRole('cell', { name: '2026-10-31', exact: true })).toBeVisible()
+  await expect(orders.getByRole('cell', { name: '2026-11-02', exact: true })).toBeVisible()
+  await expect(drawer.locator('.import-selection')).toContainText('已选 1 张货单')
+
+  await trigger.click()
+  await picker.getByRole('button', { name: '按月', exact: true }).click()
+  await expect(trigger).toHaveText('2026年10月')
+  await expect(firstOrder).toBeChecked()
+  await drawer.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(trigger).toHaveText('全部月份')
+})
+
+test('进货导入支持 Shift 连续勾选和取消勾选', async ({ page }) => {
+  await setup(page, { orderCount: 30 })
+  const drawer = await openImport(page, 'purchase')
+  const checkboxes = drawer.getByRole('table', { name: '导入要货单', exact: true }).getByRole('checkbox')
+  const checked = checkboxes.and(drawer.locator(':checked'))
+
+  await expect(drawer.getByRole('button', { name: '重置', exact: true })).toBeVisible()
+  await checkboxes.nth(4).check()
+  await checkboxes.nth(0).check()
+  await checkboxes.nth(3).click({ modifiers: ['Shift'] })
+  await expect(checked).toHaveCount(5)
+  await checkboxes.nth(1).click({ modifiers: ['Shift'] })
+  await expect(checked).toHaveCount(2)
+  await expect(checkboxes.nth(0)).toBeChecked()
+  await expect(checkboxes.nth(4)).toBeChecked()
+
+  await drawer.getByRole('button', { name: '清空', exact: true }).click()
+  await checkboxes.nth(3).click({ modifiers: ['Shift'] })
+  await expect(checked).toHaveCount(1)
+  await expect(checkboxes.nth(3)).toBeChecked()
+  await drawer.getByRole('button', { name: '全选', exact: true }).click()
+  await expect(checked).toHaveCount(29)
+  await drawer.getByRole('button', { name: '取消全选', exact: true }).click()
+  await expect(checked).toHaveCount(0)
 })
 
 test('计算要货时加载状态替换选择列表，完成后预览替换原内容，返回保留勾选', async ({ page }) => {
@@ -432,17 +541,16 @@ test('计算要货时加载状态替换选择列表，完成后预览替换原�
   await expect(cell(page, 0, 'C')).toHaveValue('9')
 })
 
-test('要货跨页合并、筛选保留选择，列表不完整时阻止计算', async ({ page }) => {
+test('要货跨页合并，列表不完整时阻止计算', async ({ page }) => {
   const state = await setup(page, { orderCount: 95, badPage: 4 })
   const drawer = await openImport(page, 'purchase')
-  await expect(drawer.getByRole('status')).toContainText('已加载 30 / 95')
-  for (const count of [60, 90]) {
+  await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
+  for (const count of [58, 88]) {
     await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
-    await expect(drawer.getByRole('status')).toContainText(`已加载 ${count} / 95`)
+    await expect(drawer.getByRole('status').getByText(`已加载 ${count} 张货单`, { exact: true })).toBeVisible()
   }
   expect(state.queries).toEqual([1, 2, 3])
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
-  await drawer.getByRole('searchbox', { name: '搜索导入货单' }).fill('YH-089')
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-089 D89', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
   await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
@@ -699,7 +807,7 @@ test('同一台账连续切换销售、报废和进货入口，面板及请求�
       await expect(drawer.getByRole('table', { name: '导入报废单' })).toHaveCount(0)
     } else {
       await expect(drawer.getByRole('table', { name: kind === 'scrap' ? '导入报废单' : '导入要货单', exact: true })).toBeVisible()
-      await expect(drawer.getByRole('status')).toContainText(kind === 'scrap' ? '已加载 10 / 12 张报废单' : '已加载 3 / 3 张配送单')
+      await expect(drawer.getByRole('status').getByText(kind === 'scrap' ? '已加载 10 / 12 张报废单' : '已加载 2 张货单', { exact: true })).toBeVisible()
       await expect(drawer.getByRole('button', { name: kind === 'scrap' ? '计算报废' : '计算要货', exact: true })).toBeVisible()
       await expect(drawer.getByRole('button', { name: '计算销售', exact: true })).toHaveCount(0)
       await expect(drawer.getByPlaceholder('开始日期')).toHaveCount(0)

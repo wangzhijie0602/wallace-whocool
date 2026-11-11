@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
-import SalesRecordName from './SalesRecordName.vue'
-import type { SalesRecord, SalesReport } from '../api/sales'
+import SavedRecordName from './SavedRecordName.vue'
+import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
 import { exportSalesExcel, exportSalesPdf } from '../utils/sales-export'
 const props = defineProps<{ open: boolean; accountId?: number; report: SalesReport | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: []; renamed: [record: SalesRecord] }>()
+function renameRecord(id: string, version: number, name: string) {
+  return salesApi.rename(props.accountId!, id, version, name)
+}
 const tab = ref('materials'), search = ref('')
 const categories = computed(() => props.report?.usage.categories || [])
 const tabs = computed(() => [{ id: 'materials', name: '原材料耗用' }, { id: 'details', name: '耗用明细' },
@@ -36,7 +39,7 @@ async function exportFile(format: 'excel' | 'pdf') {
   <ElDialog class="sales-summary-dialog" :model-value="open" title="销售与原材料耗用" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" :show-close="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
     <template #header>
       <div class="summary-header">
-        <div v-if="report && !loading" class="description sales-summary-name"><SalesRecordName v-if="accountId" :key="`${accountId}-${report.record.id}`" :record="report.record" :account-id="accountId" @renamed="value => emit('renamed', value)" /><span v-else>{{ report.record.name }}</span><br />{{ report.record.startDate }} 至 {{ report.record.endDate }}</div>
+        <div v-if="report && !loading" class="description sales-summary-name"><SavedRecordName v-if="accountId" :key="`${accountId}-${report.record.id}`" :record="report.record" :rename="renameRecord" @renamed="value => emit('renamed', value)" /><span v-else>{{ report.record.name }}</span><br />{{ report.record.startDate }} 至 {{ report.record.endDate }}</div>
         <div v-if="report && !loading" class="summary-downloads">
           <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportFile('excel')">导出 Excel</ElButton>
           <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportFile('pdf')">导出 PDF</ElButton>

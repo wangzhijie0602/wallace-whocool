@@ -6,6 +6,7 @@ import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.mapper.DemandMapper;
 import com.wallace.whocool.vo.DemandModels;
 import com.wallace.whocool.vo.PageView;
+import java.time.LocalDate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,13 +24,13 @@ public class DemandService {
         this.accounts=accounts;this.cipher=cipher;this.gateway=gateway;this.documents=documents;this.transactions=transactions;
     }
     public PageView<DemandModels.Delivery> query(long owner,long accountId,int page) {
-        return query(owner,accountId,page,false,null);
+        return query(owner,accountId,page,false,null,null);
     }
-    public PageView<DemandModels.Delivery> query(long owner,long accountId,int page,boolean driver,java.time.YearMonth month) {
+    public PageView<DemandModels.Delivery> query(long owner,long accountId,int page,boolean driver,LocalDate startDate,LocalDate endDate) {
         var account=accounts.find(owner,accountId);
         if (account==null) throw missing();
         String password=cipher.decrypt(owner,account.username(),account.passwordCiphertext());
-        var result=driver?gateway.driverPage(account,password,page,month):gateway.demandPage(account,password,page);
+        var result=driver?gateway.driverPage(account,password,page,startDate,endDate):gateway.demandPage(account,password,page);
         unchanged(account,accounts.find(owner,accountId));
         return transactions.execute(status -> {
             unchanged(account,accounts.lock(owner,accountId));

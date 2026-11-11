@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElAlert, ElButton, ElDatePicker, ElDrawer, ElPagination, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDatePicker, ElDatePickerPanel, ElDrawer, ElPagination, ElPopover } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
 import type { InventoryLedger } from '../types/inventory'
 import type { DemandDelivery } from '../types/demand'
@@ -9,7 +9,7 @@ import { demandApi } from '../api/demand'
 import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
 import { scrapApi } from '../api/scrap'
 import { errorMessage } from '../api/errors'
-import { demandFormatLabel, groupDemand, selectedDemandGroups, type DemandGroup } from '../utils/demand'
+import { groupDemand, selectedDemandGroups, type DemandGroup } from '../utils/demand'
 import { scrapStatus } from '../utils/scrap'
 import { prepareInventoryImport, type ImportSource, type InventoryImportKind, type InventoryImportPayload } from '../utils/inventory-import'
 
@@ -32,8 +32,16 @@ const changedMessage = computed(() => `${purchase.value ? '货单' : '报废单'
 const rows = ref<(DemandDelivery | ScrapBill)[]>([]), total = ref(0), loadedPage = ref(0), pendingPage = ref(0)
 const loading = ref(false), listError = ref(''), needsRefresh = ref(false)
 const month = ref<string | null>(null), search = ref(''), selected = ref(new Set<string>())
+const byDay = ref(false), deliveryPickerOpen = ref(false)
+const deliveryRange = ref<[string, string] | null>(null)
+const deliveryFilter = computed(() => byDay.value ? deliveryRange.value : month.value)
+const deliveryPickerText = computed(() => {
+  if (byDay.value) return deliveryRange.value?.join(' 至 ') || '选择日期范围'
+  return month.value ? month.value.replace('-', '年') + '月' : '全部月份'
+})
+let selectionAnchor: string | null = null
 const retained = ref<DemandGroup[]>([])
-let requestedMonth: string | null = null
+let requestedDeliveryFilter: typeof deliveryFilter.value = null
 const calculating = ref(false), calculationError = ref(''), sources = ref<ImportSource[] | null>(null)
 const warnings = ref<string[]>([]), resultDescription = ref('')
 const resultTab = ref<'issues' | 'preview'>('issues')
@@ -51,10 +59,11 @@ const groups = computed(() => groupDemand(rows.value.filter((row): row is Demand
 const bills = computed(() => rows.value.filter((row): row is ScrapBill => 'billDate' in row)
   .sort((a, b) => b.billDate.localeCompare(a.billDate) || b.id.localeCompare(a.id)))
 const visible = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase()
-  return groups.value.filter(group => (!month.value || group.info.deliverDate.startsWith(month.value + '-'))
-    && (!query || [group.orderNo, group.info.storeName, group.info.supplierName, ...group.children.map(child => child.billNo)]
-      .join(' ').toLocaleLowerCase().includes(query)))
+  const filter = deliveryFilter.value
+  if (!filter) return groups.value
+  if (typeof filter === 'string') return groups.value.filter(({ info }) => info.deliverDate.startsWith(filter + '-'))
+  const [start, end] = filter
+  return groups.value.filter(({ info }) => info.deliverDate >= start && info.deliverDate <= end)
 })
 const visibleBills = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
@@ -98,23 +107,50 @@ watch(dates, invalidateCalculation, { deep: true, flush: 'sync' })
 watch(() => [props.account.id, props.ledger.id, props.kind], () => {
   if (!current()) { stop(); emit('close') }
 })
-function toggle(key: string) {
+function toggle(key: string, extend = false) {
+  let keys = [key]
+  if (extend && selectionAnchor !== null) {
+    const order = visibleKeys.value
+    const start = order.indexOf(selectionAnchor), end = order.indexOf(key)
+    if (start >= 0 && end >= 0) keys = order.slice(Math.min(start, end), Math.max(start, end) + 1)
+  }
+  selectionAnchor = key
   const next = new Set(selected.value)
-  if (next.has(key)) next.delete(key); else next.add(key)
+  const remove = next.has(key)
+  for (const item of keys) { if (remove) next.delete(item); else next.add(item) }
   selected.value = next
 }
 function selectVisible() {
+  selectionAnchor = null
   const next = new Set(selected.value), remove = allSelected.value
   for (const key of visibleKeys.value) { if (remove) next.delete(key); else next.add(key) }
   selected.value = next
+}
+function clearSelection() {
+  selectionAnchor = null
+  selected.value = new Set()
+}
+function resetFilters() {
+  month.value = null
+  deliveryRange.value = null
+  deliveryPickerOpen.value = false
+  search.value = ''
 }
 async function fetchPage(refresh = false, keepSelection = false) {
   if (!current() || (!refresh && (loading.value || calculating.value || needsRefresh.value || !hasMore.value))) return
   listController.abort(); listController = new AbortController()
   const signal = listController.signal, token = ++listGeneration
-  const requestMonth = month.value
-  requestedMonth = requestMonth
+  const requestFilter = deliveryFilter.value
+  const requestRange = Array.isArray(requestFilter) ? requestFilter : null
+  let requestMonth = typeof requestFilter === 'string' ? requestFilter : null
+  // 兼容仅支持按月查询的后端。
+  if (requestRange) {
+    const rangeMonth = requestRange[0].slice(0, 7)
+    if (requestRange[1].startsWith(rangeMonth + '-')) requestMonth = rangeMonth
+  }
+  requestedDeliveryFilter = requestFilter
   if (refresh) {
+    selectionAnchor = null
     retained.value = keepSelection ? selectedGroups.value : []
     invalidateCalculation()
     if (!keepSelection) selected.value = new Set()
@@ -126,7 +162,7 @@ async function fetchPage(refresh = false, keepSelection = false) {
     const pageSize = purchase.value ? 30 : 10
     const page = loadedPage.value + 1
     pendingPage.value = page
-    const { data } = await (purchase.value ? demandApi.query(context[0], page, signal, requestMonth) : scrapApi.query(context[0], page, signal))
+    const { data } = await (purchase.value ? demandApi.query(context[0], page, signal, requestMonth, requestRange) : scrapApi.query(context[0], page, signal))
     if (!current() || token !== listGeneration || signal.aborted) return
     const known = new Set(rows.value.map(row => row.id))
     if (data.page !== page || data.size !== pageSize || !Number.isSafeInteger(data.total) || data.total < 0
@@ -154,7 +190,7 @@ function isOrdersBottom(target: HTMLElement) {
   return target.scrollTop + target.clientHeight >= target.scrollHeight - 2
 }
 function loadPurchaseAtBottom(target: HTMLElement) {
-  if (purchase.value && !month.value && !search.value.trim() && !listError.value
+  if (purchase.value && !deliveryFilter.value && !listError.value
     && !plan.value && document.visibilityState === 'visible' && isOrdersBottom(target)) void fetchPage()
 }
 function onOrdersWheel(event: WheelEvent) {
@@ -272,7 +308,7 @@ function stop() {
   alive = false; listGeneration++; calculationGeneration++
   listController.abort(); calculationController.abort()
 }
-watch(month, value => { if (purchase.value && value !== requestedMonth) void fetchPage(true, true) })
+watch(deliveryFilter, value => { if (purchase.value && value !== requestedDeliveryFilter) void fetchPage(true, true) })
 onMounted(() => {
   if (listing.value) void fetchPage(true)
   else if (sales.value) void loadSalesRecords(1)
@@ -292,27 +328,44 @@ onBeforeUnmount(stop)
     </section>
     <section v-if="listing && (!purchase || (!calculating && !plan))" class="import-source-section" :aria-label="purchase ? '选择要货单' : '选择报废单'">
       <div class="import-filters">
-        <label>{{ purchase ? '配送月份' : '报废月份' }}<ElDatePicker v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="全部月份" :aria-label="purchase ? '导入配送月份' : '导入报废月份'" clearable /></label>
-        <label class="import-search">搜索<input v-model="search" type="search" :placeholder="purchase ? '单号、门店或供应商' : '单号、门店、状态或原因'" :aria-label="purchase ? '搜索导入货单' : '搜索导入报废单'" /></label>
-        <ElButton @click="month = null; search = ''">重置筛选</ElButton>
+        <div v-if="purchase" class="import-delivery-filter">
+          <span>{{ byDay ? '配送日期范围' : '配送月份' }}</span>
+          <ElPopover v-model:visible="deliveryPickerOpen" placement="bottom-start" trigger="click" role="group" width="auto"
+            popper-class="inventory-import-date-popper" :popper-style="{ padding: '0' }" :persistent="false">
+            <template #reference>
+              <ElButton class="import-delivery-trigger" :aria-label="`选择配送日期，${deliveryPickerText}`" aria-haspopup="dialog" :aria-expanded="deliveryPickerOpen">{{ deliveryPickerText }}</ElButton>
+            </template>
+            <div role="dialog" aria-label="配送日期选择器" @keydown.esc.stop="deliveryPickerOpen = false">
+              <div class="import-delivery-modes" role="group" aria-label="配送日期筛选方式">
+                <ElButton text :type="byDay ? 'default' : 'primary'" :aria-pressed="!byDay" @click="byDay = false">按月</ElButton>
+                <ElButton text :type="byDay ? 'primary' : 'default'" :aria-pressed="byDay" @click="byDay = true">按日</ElButton>
+              </div>
+              <ElDatePickerPanel v-if="byDay" :model-value="deliveryRange ?? undefined" type="daterange" value-format="YYYY-MM-DD" :border="false"
+                :default-value="month ? new Date(month + '-01T00:00:00') : undefined" @update:model-value="value => { deliveryRange = value; deliveryPickerOpen = false }" />
+              <ElDatePickerPanel v-else :model-value="month ?? undefined" type="month" value-format="YYYY-MM" :border="false"
+                @update:model-value="value => { month = value; deliveryPickerOpen = false }" />
+            </div>
+          </ElPopover>
+        </div>
+        <label v-else>报废月份<ElDatePicker v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="全部月份" aria-label="导入报废月份" clearable /></label>
+        <label v-if="scrap" class="import-search">搜索<input v-model="search" type="search" placeholder="单号、门店、状态或原因" aria-label="搜索导入报废单" /></label>
+        <ElButton @click="resetFilters">{{ purchase ? '重置' : '重置筛选' }}</ElButton>
         <ElButton v-if="!purchase" :disabled="loading || calculating" @click="fetchPage(true)">刷新报废单</ElButton>
       </div>
       <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
       <div class="import-selection" aria-live="polite">
-        <span v-if="purchase">已选 <strong>{{ selectedGroups.length }}</strong> 张货单 / <strong>{{ selectedIds.length }}</strong> 张{{ selectedIds.some(id => id.startsWith('driver:')) ? '来源单' : '配送单' }}</span>
+        <span v-if="purchase">已选 <strong>{{ selectedGroups.length }}</strong> 张货单</span>
         <span v-else>已选 <strong>{{ selectedIds.length }}</strong> 张报废单</span>
-        <ElButton text :disabled="!visibleKeys.length || loading || needsRefresh" @click="selectVisible">{{ allSelected ? '取消选择筛选结果' : '全选筛选结果' }}</ElButton>
-        <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>
+        <ElButton text :disabled="!visibleKeys.length || loading || needsRefresh" @click="selectVisible">{{ purchase ? (allSelected ? '取消全选' : '全选') : (allSelected ? '取消选择筛选结果' : '全选筛选结果') }}</ElButton>
+        <ElButton text :disabled="!selected.size" @click="clearSelection">{{ purchase ? '清空' : '清空选择' }}</ElButton>
         <ElButton type="primary" :loading="calculating" :disabled="!selectedIds.length || loading || needsRefresh" @click="calculate">{{ purchase ? '计算要货' : '计算报废' }}</ElButton>
       </div>
       <div class="import-orders-scroll" @scroll.passive="loadAtBottom" @wheel.passive="onOrdersWheel" @touchstart.passive="onOrdersTouchStart" @touchmove.passive="onOrdersTouchMove">
         <table v-if="purchase" class="import-table import-orders" aria-label="导入要货单">
-          <thead><tr><th>选择</th><th>要货单号 / 配送单号</th><th>配送日期</th><th>门店</th><th>供应商</th><th>单据类型</th><th>配送单</th></tr></thead>
+          <thead><tr><th>选择</th><th>货单号</th><th>配送日期</th><th>门店</th></tr></thead>
           <tbody><tr v-for="group in visible" :key="group.key" :class="{ selected: selected.has(group.key) }">
-            <td><input type="checkbox" :aria-label="'选择导入货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="needsRefresh" @change="toggle(group.key)" /></td>
-            <td>{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td><td>{{ group.info.supplierName || '未标注' }}</td>
-            <td><ElTag :type="group.format === 'merged' ? 'success' : 'info'" effect="plain">{{ demandFormatLabel(group) }}</ElTag></td>
-            <td><details><summary>{{ group.children.length }} 张</summary><ul><li v-for="child in group.children" :key="child.id">{{ child.billNo || child.id }}</li></ul></details></td>
+            <td><input type="checkbox" :aria-label="'选择导入货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="needsRefresh" @click="toggle(group.key, $event.shiftKey)" /></td>
+            <td>{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td>
           </tr></tbody>
         </table>
         <table v-else-if="scrap" class="import-table import-orders" aria-label="导入报废单">
@@ -325,10 +378,11 @@ onBeforeUnmount(stop)
         <p v-if="!visibleKeys.length" class="import-empty">{{ loading ? '正在获取单据…' : '暂无符合条件的单据' }}</p>
       </div>
       <div class="import-pagination" role="status">
-        <span>{{ loading ? `正在获取第 ${pendingPage} 页…` : purchase ? `已加载 ${rows.length} / ${total} 张配送单，归类为 ${groups.length} 张货单` : `已加载 ${rows.length} / ${total} 张报废单` }}</span>
-        <span v-if="purchase && hasMore && !loading && !listError && !needsRefresh && !month && !search.trim()">向下滚动加载下一页</span>
+        <span v-if="!purchase">{{ loading ? `正在获取第 ${pendingPage} 页…` : `已加载 ${rows.length} / ${total} 张报废单` }}</span>
+        <span v-if="purchase && hasMore && !loading && !listError && !needsRefresh && !deliveryFilter">向下滚动加载下一页</span>
         <ElButton v-if="!needsRefresh && (hasMore || (listError && !loadedPage))" :loading="loading" :disabled="calculating" @click="fetchPage(!loadedPage)">{{ listError ? '重试加载' : '加载下一页' }}</ElButton>
         <ElButton v-if="purchase && needsRefresh" :disabled="loading || calculating" @click="fetchPage(true)">重新获取货单</ElButton>
+        <span v-if="purchase" class="import-order-count">{{ loading ? `正在获取第 ${pendingPage} 页…` : `已加载 ${visible.length} 张货单` }}</span>
       </div>
     </section>
     <section v-else-if="sales" class="import-source-section" aria-label="选择销售日期">
@@ -414,13 +468,17 @@ onBeforeUnmount(stop)
 .import-context { color:#677e6e; margin:0 0 16px; font-size:13px; overflow-wrap:anywhere; }
 .import-source-section { margin:22px 0; }
 .import-filters { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; }
-.import-filters label { display:flex; flex-direction:column; gap:7px; font-size:13px; color:#647c6c; }
+.import-filters label,.import-delivery-filter { display:flex; flex-direction:column; gap:7px; font-size:13px; color:#647c6c; }
+.import-delivery-trigger { min-width:190px; justify-content:flex-start; }
+.import-delivery-modes { display:flex; padding:4px 12px; border-bottom:1px solid #e4ece6; }
+.import-delivery-modes .el-button + .el-button { margin-left:0; }
 .import-filters label :deep(.el-date-editor) { width:190px; }
 .import-search { flex:1; min-width:180px; }
 .import-search input { box-sizing:border-box; width:100%; height:32px; padding:6px 10px; border:1px solid #cbd9cf; border-radius:5px; font:inherit; }
 .import-selection,.import-pagination,.import-sales-filters { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:16px 0; font-size:13px; color:#617a69; }
 .import-selection .el-button + .el-button,.import-filters .el-button + .el-button { margin-left:0; }
 .import-selection > .el-button:last-child { margin-left:auto; }
+.import-order-count { margin-left:auto; }
 .import-orders-scroll,.import-preview-scroll { overflow:auto; border:1px solid #dce6df; border-radius:7px; }
 .import-orders-scroll { max-height:38vh; }
 .import-preview-scroll { max-height:40vh; }
@@ -432,8 +490,7 @@ onBeforeUnmount(stop)
 .import-table input[type=checkbox] { width:17px; height:17px; accent-color:#2f7357; }
 .import-table tr.selected { background:#f0f7f2; }
 .import-table tr.skipped { color:#9a7350; }
-.import-table details ul { margin:8px 0 0; padding-left:16px; }
-.import-table summary,.import-warnings summary { cursor:pointer; }
+.import-warnings summary { cursor:pointer; }
 .import-result-switch { display:flex; gap:10px; margin:18px 0; }
 .import-result-switch .el-button + .el-button { margin-left:0; }
 .import-preview h3 { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:#2c5a40; font-size:16px; }

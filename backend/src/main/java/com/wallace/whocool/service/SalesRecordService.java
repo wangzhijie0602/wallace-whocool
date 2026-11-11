@@ -2,6 +2,7 @@ package com.wallace.whocool.service;
 
 import java.time.*;
 import java.util.*;
+import java.util.stream.Stream;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
@@ -31,16 +32,19 @@ public class SalesRecordService {
         DemandService.unchanged(account,accounts.lock(account.ownerId(),account.id()));
         if(report==null || report.rawResponseJson()==null) throw SalesReportProtocol.invalid();
         var parsed=SalesReportProtocol.parse(json.readTree(report.rawResponseJson()),report.startDate(),report.endDate());
-        supplementProducts(parsed.rows());
+        supplementProducts(parsed.rows().stream());
         String id=UUID.randomUUID().toString();
-        String store=account.remark()==null || account.remark().isBlank()?account.username():account.remark().strip();
-        store=store.replaceAll("[\\p{Cntrl}]", " ");
-        if(store.length()>60) store=store.substring(0,60);
-        String name=store+" "+report.startDate()+" 至 "+report.endDate()+" 销售 · "+id.substring(0,8);
+        String name=defaultName(account,report.startDate(),report.endDate(),"销售",id);
         var record=new SalesModels.Record(id,report.startDate(),report.endDate(),report.fetchedAt(),parsed.rows().size(),name,0);
         jdbc.update("INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,raw_response_json,name) VALUES(?,?,?,?,?,?,?,?,?)",
             record.id(),account.ownerId(),account.id(),record.startDate(),record.endDate(),record.fetchedAt(),record.lineCount(),report.rawResponseJson(),record.name());
         return detail(record,parsed.rows(),report.rawResponseJson());
+    }
+    static String defaultName(ManyibaoAccount account,LocalDate start,LocalDate end,String label,String id) {
+        String store=account.remark()==null || account.remark().isBlank()?account.username():account.remark().strip();
+        store=store.replaceAll("[\\p{Cntrl}]", " ");
+        if(store.length()>60) store=store.substring(0,60);
+        return store+" "+start+" 至 "+end+" "+label+" · "+id.substring(0,8);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public PageView<SalesModels.Record> list(long owner,long account,int page) {
@@ -84,7 +88,7 @@ public class SalesRecordService {
         if(jdbc.update("DELETE FROM sales_records WHERE owner_id=? AND account_id=? AND id=?",owner,account,id)==0)
             throw missing();
     }
-    private void supplementProducts(List<SalesModels.Row> rows) {
+    void supplementProducts(Stream<SalesModels.Row> rows) {
         // 同一编码只补一次；按编码排序写入，已有名称、标签和配方均不覆盖。
         var products=new TreeMap<String,String>();
         rows.forEach(row->products.putIfAbsent(row.code(),row.name()));
@@ -92,8 +96,12 @@ public class SalesRecordService {
         if(!values.isEmpty()) jdbc.batchUpdate("INSERT INTO catalog_products(code,name) VALUES(?,?) ON CONFLICT(code) DO NOTHING",values);
     }
     private SalesModels.Detail detail(SalesModels.Record record,List<SalesModels.Row> rows,String raw) {
+        var products=loadProducts(rows.stream().map(SalesModels.Row::code).toList());
+        return new SalesModels.Detail(record,rows,SalesUsageCalculator.calculate(rows,products),raw);
+    }
+    Map<String,SalesUsageCalculator.Product> loadProducts(Collection<String> productCodes) {
         var products=new HashMap<String,SalesUsageCalculator.Product>();
-        var codes=rows.stream().map(SalesModels.Row::code).distinct().sorted().toList();
+        var codes=productCodes.stream().distinct().sorted().toList();
         for(int offset=0;offset<codes.size();offset+=500) {
             var batch=codes.subList(offset,Math.min(offset+500,codes.size()));
             String placeholders=String.join(",",Collections.nCopies(batch.size(),"?"));
@@ -103,7 +111,7 @@ public class SalesRecordService {
                 if(rs.getString("material_code")!=null) product.ingredients().add(new SalesUsageCalculator.Ingredient(rs.getString("material_code"),rs.getString("material_name"),rs.getString("unit"),rs.getBigDecimal("quantity")));
             },batch.toArray());
         }
-        return new SalesModels.Detail(record,rows,SalesUsageCalculator.calculate(rows,products),raw);
+        return products;
     }
     private static ApiException missing() { return new ApiException(HttpStatus.NOT_FOUND,"SALES_RECORD_NOT_FOUND","销售记录或满意堡账号不存在"); }
 }

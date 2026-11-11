@@ -226,11 +226,11 @@ test('顶栏同一行展示，头像菜单只有三个入口，个人主页移�
   await setup(page)
   await page.setViewportSize({ width: 1441, height: 1000 })
   await page.goto('/profile')
-  const centers = await page.locator('.app-header > .brand, .app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
+  const centers = await page.locator('.app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect(); return box.y + box.height / 2
   }))
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
-  const heights = await page.locator('.app-header > .brand, .main-nav, .header-store-select, .account-avatar').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))
+  const heights = await page.locator('.main-nav, .header-store-select, .account-avatar').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1)
   await expect(page.locator('main').getByRole('form', { name: '修改密码', exact: true })).toHaveCount(0)
   await expect(page.locator('.header-account')).not.toContainText('个人主页')
@@ -244,7 +244,7 @@ test('顶栏同一行展示，头像菜单只有三个入口，个人主页移�
   await expect(menu).toBeHidden()
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  const mobileCenters = await page.locator('.app-header > .brand, .app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
+  const mobileCenters = await page.locator('.app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect(); return box.y + box.height / 2
   }))
   expect(Math.max(...mobileCenters) - Math.min(...mobileCenters)).toBeLessThan(2)

@@ -105,6 +105,7 @@ test('概览和主导航可进入工时，上传计算后自动保存并可刷�
   await page.getByRole('button', { name: '计算并保存工时', exact: true }).click()
   await expect(page).toHaveURL(`/work-hours/${firstId}`)
   await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^当前门店：/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '账号菜单' })).toBeVisible()
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   await expect(page.getByRole('table', { name: '工时汇总', exact: true }).getByRole('columnheader', { name: 'UserId', exact: true })).toHaveCount(0)
