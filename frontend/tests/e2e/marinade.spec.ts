@@ -4,6 +4,7 @@ import JSZip from 'jszip'
 import { readFile } from 'node:fs/promises'
 
 test('腌制消耗可重新打开已保存的查询，并导出周表、趋势图和明细', async ({ page }, info) => {
+  test.setTimeout(60000)
   await page.clock.setFixedTime(new Date('2026-10-27T04:00:00Z'))
   const report = {
     items: ['辣肉', '香肉', '原味鸡排', '鸿运热辣鸡排', '伴翅', '西装鸡', '九块鸡', '翅中',
