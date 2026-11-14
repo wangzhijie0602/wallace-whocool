@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
@@ -85,10 +85,10 @@ jobs:
       - name: Test frontend production server
         run: pnpm --dir frontend/server test
 
-      - name: Install browser for frontend tests
-        run: pnpm --dir frontend exec playwright install --with-deps chromium
-
-      - name: Test authentication navigation
+      # Ubuntu 24.04 runners ship Chrome and its system dependencies.
+      - name: Run frontend browser tests
+        env:
+          PLAYWRIGHT_CHANNEL: 'chrome'
         run: pnpm --dir frontend test:e2e
 
       - name: Build and test backend
