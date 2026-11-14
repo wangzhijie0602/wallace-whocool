@@ -32,7 +32,7 @@ const navigationGroups = computed(() => [
   ] },
   { label: '网站管理', items: [
     { label: '用户管理', name: 'users' },
-    { label: '权限管理', name: 'roles' },
+    { label: '角色管理', name: 'roles' },
     { label: '货物资料', name: 'catalog' },
   ] },
 ].map(group => ({
@@ -128,8 +128,8 @@ async function accountAction(command: string) {
           </template>
         </ElDropdown>
         <ElDropdown ref="profileDropdown" trigger="click" placement="bottom-end" popper-class="header-profile-popper" :show-arrow="false" :disabled="leaving" @command="accountAction">
-          <ElButton class="profile-menu-trigger" aria-label="账号菜单" :title="auth.user?.displayName" :disabled="leaving" @keydown.esc.stop="profileDropdown?.handleClose()">
-            <span class="account-avatar" aria-hidden="true">{{ auth.user?.displayName.slice(0, 1) }}</span>
+          <ElButton class="profile-menu-trigger" aria-label="账号菜单" :title="auth.user?.username" :disabled="leaving" @keydown.esc.stop="profileDropdown?.handleClose()">
+            <span class="account-avatar" aria-hidden="true">{{ auth.user?.username.slice(0, 1) }}</span>
           </ElButton>
           <template #dropdown>
             <ElDropdownMenu class="header-profile-menu" @keydown.esc.stop="profileDropdown?.handleClose()">

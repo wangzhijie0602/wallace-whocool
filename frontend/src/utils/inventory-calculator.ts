@@ -19,6 +19,9 @@ export const ledgerColumns = [
   ['O', '单价'],
   ['P', '金额'],
 ] as const
+export const isLedgerMoneyColumn = (column: string) => column === 'O' || column === 'P'
+export const visibleLedgerColumns = (showPrices: boolean) =>
+  showPrices ? ledgerColumns : ledgerColumns.filter(([column]) => !isLedgerMoneyColumn(column))
 const scale = 100000000n
 const maximum = 1000000000000n * scale
 

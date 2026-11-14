@@ -15,7 +15,7 @@ const canOpen = (path: string) => canAccessRoute(router.resolve(path).meta)
   <AppShell>
     <section class="page-heading">
       <p class="eyebrow">工作空间</p>
-      <h1>你好，{{ auth.user?.displayName }}。</h1>
+      <h1>你好，{{ auth.user?.username }}。</h1>
       <p class="description">欢迎回来。你的账号已准备就绪。</p>
     </section>
     <section class="overview-grid">
@@ -69,8 +69,7 @@ const canOpen = (path: string) => canAccessRoute(router.resolve(path).meta)
       </RouterLink>
       <article class="surface account-summary">
         <p class="eyebrow">我的账号</p>
-        <h2>{{ auth.user?.displayName }}</h2>
-        <p class="description">{{ auth.user?.email || auth.user?.username }}</p>
+        <h2>{{ auth.user?.username }}</h2>
         <div class="tag-list">
           <ElTag v-for="role in auth.user?.roles" :key="role" effect="plain">
             {{ auth.user && roleName(auth.user, role) }}
@@ -95,9 +94,9 @@ const canOpen = (path: string) => canAccessRoute(router.resolve(path).meta)
         to="/roles"
       >
         <span class="card-number">02</span>
-        <h2>权限管理</h2>
+        <h2>角色管理</h2>
         <p class="description">查看角色，分配可以执行的操作。</p>
-        <span class="text-link">进入权限管理 →</span>
+        <span class="text-link">进入角色管理 →</span>
       </RouterLink>
     </section>
   </AppShell>

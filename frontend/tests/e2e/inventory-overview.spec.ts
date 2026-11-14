@@ -24,10 +24,8 @@ const accounts = [11, 22].map((id, index) => ({
 const user = {
   id: 3,
   username: 'member@example.com',
-  email: 'member@example.com',
-  displayName: '普通成员',
   roles: ['USER'],
-  permissions: ['inventory:access', 'demand:access', 'sales:access', 'scrap:access'],
+  permissions: ['inventory:access', 'demand:access', 'sales:access', 'scrap:access', 'goods:price:view'],
   directPermissions: [],
   superAdmin: false,
   enabled: true,
@@ -94,7 +92,7 @@ function book(
 }
 async function setup(
   page: Page,
-  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string } = {},
+  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string; hidePrices?: boolean } = {},
 ) {
   const documents = new Map(
     accounts.map((account) => [
@@ -142,7 +140,7 @@ async function setup(
     const url = new URL(route.request().url()),
       path = url.pathname.replace('/api', ''),
       method = route.request().method()
-    if (path === '/auth/me') return route.fulfill({ json: user })
+    if (path === '/auth/me') return route.fulfill({ json: options.hidePrices ? { ...user, permissions: user.permissions.filter(permission => permission !== 'goods:price:view') } : user })
     if (path === '/auth/csrf')
       return route.fulfill({
         json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' },
@@ -363,6 +361,32 @@ test('台账缺价自动使用物料参考价，保存不固定默认价，手�
   await page.reload()
   await expect(price).toHaveValue('4')
   await expect(page.locator('[data-result="0-P"]')).toHaveText('-40')
+})
+
+test('无查看单价权限时，盘点仍可保存数量并导出无价格的台账', async ({ page }) => {
+  const state = await setup(page, { referencePrice: '2.5', hidePrices: true })
+  const value = state.books.get(11)![0]!
+  const row = value.rows[0]!
+  row.inputs.O = '4'
+  await page.goto(`/inventory/accounts/11/ledgers/${value.id}`)
+  const stock = page.getByRole('textbox', { name: '第1行 鸡肉A 现存', exact: true })
+  await expect(stock).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: /单价|金额/ })).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: /单价/ })).toHaveCount(0)
+  await stock.fill('90')
+  const save = page.getByRole('button', { name: '保存台账', exact: true })
+  await save.click()
+  await expect(save).toBeDisabled()
+  expect(row.inputs).toMatchObject({ G: '90', O: '4' })
+  const downloaded = page.waitForEvent('download')
+  await page.getByRole('button', { name: '保存为文件' }).click()
+  await page.getByText('Excel（.xlsx）', { exact: true }).click()
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.readFile((await (await downloaded).path())!)
+  const sheet = workbook.worksheets[0]!
+  expect(sheet.columnCount).toBe(15)
+  expect(sheet.getCell('G4').value).toBe(90)
+  expect(sheet.getCell('O3').value).toBe('调整后差异')
 })
 
 test('导出台账使用自动参考单价及相同金额计算', async ({ page }) => {

@@ -1,15 +1,18 @@
-export interface CurrentUser {
+export interface AccountOwner {
   id: number
   username: string
-  email: string | null
-  displayName: string
+}
+
+export interface CurrentUser extends AccountOwner {
   enabled: boolean
   createdAt: string
   roles: string[]
   roleNames?: Record<string, string>
   permissions: string[]
+  permissionNames?: Record<string, string>
   directPermissions: string[]
   superAdmin: boolean
+  owner?: AccountOwner
 }
 
 export interface Permission {
@@ -23,11 +26,17 @@ export interface Role {
   code: string
   name: string
   permissions: Permission[]
+  assignableRoleIds: number[]
+  protectedRole: boolean
+  memberCount: number
+  membersWithoutOtherManagementRoles: number
+  delegatingRoleIds: number[]
 }
 
 export interface RoleInput {
   name: string
   permissionIds: number[]
+  assignableRoleIds: number[]
 }
 
 export interface Page<T> {

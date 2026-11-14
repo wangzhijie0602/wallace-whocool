@@ -4,9 +4,12 @@ import { nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
+import { userManagementPermission } from '../utils/roles'
 
 export function canAccessRoute(meta: RouteMeta) {
-  return typeof meta.permission !== 'string' || useAuthStore().can(meta.permission)
+  const auth = useAuthStore()
+  return (!meta.superAdminOnly || !!auth.user?.superAdmin) &&
+    (typeof meta.permission !== 'string' || auth.can(meta.permission))
 }
 
 function permissionDenied(meta: RouteMeta) {
@@ -115,13 +118,13 @@ const router = createRouter({
       path: '/users',
       name: 'users',
       component: () => import('../views/UsersView.vue'),
-      meta: { requiresAuth: true, permission: 'users:read', permissionLabel: '用户管理' },
+      meta: { requiresAuth: true, permission: userManagementPermission, permissionLabel: '用户管理' },
     },
     {
       path: '/roles',
       name: 'roles',
       component: () => import('../views/RolesView.vue'),
-      meta: { requiresAuth: true, permission: 'roles:read', permissionLabel: '权限管理' },
+      meta: { requiresAuth: true, superAdminOnly: true, permissionLabel: '角色管理' },
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

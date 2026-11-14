@@ -9,7 +9,9 @@ import {
   ElInput,
   ElMessage,
   ElMessageBox,
+  ElOption,
   ElPagination,
+  ElSelect,
   ElTag,
 } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
@@ -17,8 +19,8 @@ import UserAccessEditor from '../components/UserAccessEditor.vue'
 import { administrationApi } from '../api/administration'
 import { errorMessage } from '../api/errors'
 import { useAuthStore } from '../stores/auth'
-import type { CurrentUser, Role } from '../types/auth'
-import { canAssignRole, canManageUser, roleName } from '../utils/roles'
+import type { AccountOwner, CurrentUser, Role } from '../types/auth'
+import { canAssignRole, canManageUser, roleName, userManagementPermission } from '../utils/roles'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -32,10 +34,21 @@ const saving = ref(false)
 const error = ref('')
 const dialogError = ref('')
 const editingUser = ref<CurrentUser | null>(null)
-const mode = ref<'create' | 'access' | 'password' | null>(null)
+const dialogTitles = {
+  create: '创建用户',
+  userCreated: '用户已创建',
+  access: '用户角色与权限',
+  password: '重置用户密码',
+  passwordReset: '密码已重置',
+  owner: '修改账号归属',
+}
+const mode = ref<keyof typeof dialogTitles | null>(null)
+const eligibleOwners = ref<AccountOwner[]>([])
+const selectedOwnerId = ref<number | null>(null)
+const showGeneratedPassword = ref(false)
+const credentialResult = ref<{ username: string; password: string } | null>(null)
 const form = reactive({
-  email: '',
-  displayName: '',
+  username: '',
   password: '',
   confirmation: '',
   roleIds: [] as number[],
@@ -46,7 +59,7 @@ const dialogOpen = computed({
     if (!value) mode.value = null
   },
 })
-const canEdit = computed(() => auth.can('users:write'))
+const canEdit = computed(() => auth.can(userManagementPermission))
 const assignableRoles = computed(() =>
   roles.value.filter(role => canAssignRole(auth.user, role)),
 )
@@ -73,51 +86,128 @@ function search() {
 }
 
 function open(
-  kind: 'create' | 'access' | 'password',
+  kind: Exclude<keyof typeof dialogTitles, 'userCreated' | 'passwordReset'>,
   user: CurrentUser | null = null,
 ) {
   editingUser.value = user
   dialogError.value = ''
-  form.email = ''
-  form.displayName = ''
+  form.username = ''
+  form.roleIds = []
+  clearDialogSecrets()
+  mode.value = kind
+}
+
+function clearPassword() {
   form.password = ''
   form.confirmation = ''
-  form.roleIds = assignableRoles.value
-    .filter((role) => role.code === 'USER')
-    .map((role) => role.id)
-  mode.value = kind
+  showGeneratedPassword.value = false
+}
+
+function clearDialogSecrets() {
+  clearPassword()
+  credentialResult.value = null
+}
+
+async function copyCredential(value: string, event: MouseEvent) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+    } else {
+      // 支持通过 HTTP 直连调试时的复制。
+      const button = event.currentTarget as HTMLButtonElement
+      const field = document.createElement('textarea')
+      field.value = value
+      field.readOnly = true
+      field.style.position = 'fixed'
+      field.style.opacity = '0'
+      button.after(field)
+      try {
+        field.focus()
+        field.select()
+        if (!document.execCommand('copy')) throw new Error('Copy failed')
+      } finally {
+        field.remove()
+        button.focus()
+      }
+    }
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败，请选中标签内容后手动复制')
+  }
+}
+
+function generatePassword() {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+  const bytes = crypto.getRandomValues(new Uint8Array(20))
+  const password = Array.from(bytes, byte => alphabet.charAt(byte % alphabet.length)).join('')
+  form.password = password
+  form.confirmation = password
+  showGeneratedPassword.value = true
+  dialogError.value = ''
+}
+
+async function openOwner(user: CurrentUser) {
+  open('owner', user)
+  eligibleOwners.value = []
+  selectedOwnerId.value = user.owner?.id ?? null
+  saving.value = true
+  try {
+    eligibleOwners.value = (await administrationApi.eligibleOwners()).data
+  } catch (cause) {
+    dialogError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveOwner() {
+  if (!editingUser.value || selectedOwnerId.value === null) return
+  saving.value = true
+  dialogError.value = ''
+  try {
+    await administrationApi.updateUserOwner(editingUser.value.id, selectedOwnerId.value)
+    mode.value = null
+    ElMessage.success('账号归属已更新')
+    await load()
+  } catch (cause) {
+    dialogError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
 }
 
 async function reconcile() {
   await auth.refresh()
-  if (auth.can('users:read')) await load()
+  if (canEdit.value) await load()
   else await router.replace({ name: 'profile' })
 }
 
 async function submit() {
+  if (saving.value) return
   if (form.password !== form.confirmation) {
     dialogError.value = '两次输入的密码不一致。'
     return
   }
   saving.value = true
   dialogError.value = ''
+  const password = form.password
   try {
     if (mode.value === 'create') {
-      await administrationApi.createUser({
-        email: form.email,
-        displayName: form.displayName,
-        password: form.password,
+      const { data: user } = await administrationApi.createUser({
+        username: form.username,
+        password,
         roleIds: form.roleIds,
       })
-      ElMessage.success('用户已创建')
+      credentialResult.value = { username: user.username, password }
       page.value = 1
-    } else if (editingUser.value) {
-      await administrationApi.resetPassword(editingUser.value.id, form.password)
-      ElMessage.success('密码已重置，该用户已有登录已失效')
+      mode.value = 'userCreated'
+    } else if (mode.value === 'password' && editingUser.value) {
+      const { id, username } = editingUser.value
+      await administrationApi.resetPassword(id, password)
+      credentialResult.value = { username, password }
+      mode.value = 'passwordReset'
     }
-    mode.value = null
-    form.password = ''
-    form.confirmation = ''
+    clearPassword()
     await reconcile()
   } catch (cause) {
     dialogError.value = errorMessage(cause)
@@ -128,8 +218,8 @@ async function submit() {
 
 async function accessSaved(user: CurrentUser) {
   editingUser.value = user
-  users.value = users.value.map((item) => (item.id === user.id ? user : item))
-  if (!auth.can('users:read')) await router.replace({ name: 'profile' })
+  users.value = users.value.map((item) => (item.id === user.id ? { ...item, ...user } : item))
+  if (!canEdit.value) await router.replace({ name: 'profile' })
 }
 
 async function act(user: CurrentUser, action: 'status' | 'delete') {
@@ -137,13 +227,11 @@ async function act(user: CurrentUser, action: 'status' | 'delete') {
     await ElMessageBox.confirm(
       action === 'delete'
         ? '确定永久删除「' +
-            user.displayName +
+            user.username +
             '」？账号、授权及其满意堡账号、盘点记录和台账将被移除，此操作不可撤销。'
-        : '确定' +
-            (user.enabled ? '封禁' : '解封') +
-            '「' +
-            user.displayName +
-            '」？封禁会使该用户已有登录失效。',
+        : user.enabled
+          ? `确定封禁「${user.username}」？封禁会使该用户已有登录失效。`
+          : `确定解封「${user.username}」？`,
       action === 'delete' ? '删除用户' : '调整账号状态',
       {
         confirmButtonText: action === 'delete' ? '确认删除' : '确定',
@@ -175,13 +263,6 @@ onMounted(load)
 
 <template>
   <AppShell>
-    <section class="page-heading">
-      <p class="eyebrow">账号与访问</p>
-      <h1>用户管理</h1>
-      <p class="description">
-        创建用户、维护授权与登录安全。超级管理员负责管理其他管理员。
-      </p>
-    </section>
     <ElAlert
       v-if="error"
       :title="error"
@@ -190,16 +271,13 @@ onMounted(load)
       show-icon
       class="page-alert"
     />
-    <section class="surface table-surface" :aria-busy="loading">
+    <section class="surface table-surface users-surface" aria-label="用户管理" :aria-busy="loading">
       <form class="table-toolbar" @submit.prevent="search">
-        <h2>
-          全部用户 <span class="count-label">{{ total }}</span>
-        </h2>
         <div class="search-controls">
           <ElInput
             v-model="query"
-            placeholder="搜索姓名或登录账号"
-            aria-label="搜索姓名或登录账号"
+            placeholder="搜索用户名"
+            aria-label="搜索用户名"
             maxlength="100"
             clearable
           />
@@ -226,17 +304,14 @@ onMounted(load)
               <th scope="col">用户</th>
               <th scope="col">角色</th>
               <th scope="col">状态</th>
-              <th scope="col">创建时间</th>
+              <th v-if="auth.user?.superAdmin" scope="col">账号归属</th>
               <th v-if="canEdit" scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="user in users" :key="user.id">
               <td>
-                <div class="user-cell">
-                  <strong>{{ user.displayName }}</strong>
-                  <small>{{ user.email || user.username }}</small>
-                </div>
+                <div class="user-cell"><strong>{{ user.username }}</strong></div>
               </td>
               <td>
                 <div class="tag-list">
@@ -255,8 +330,9 @@ onMounted(load)
                   >{{ user.enabled ? '正常' : '已封禁' }}</ElTag
                 >
               </td>
-              <td>
-                {{ new Date(user.createdAt).toLocaleDateString('zh-CN') }}
+              <td v-if="auth.user?.superAdmin">
+                <div v-if="user.owner" class="user-cell">{{ user.owner.username }}</div>
+                <span v-else class="muted">{{ user.superAdmin ? '—' : '未分配' }}</span>
               </td>
               <td v-if="canEdit">
                 <div v-if="manageable(user)" class="row-actions">
@@ -267,6 +343,13 @@ onMounted(load)
                     @click="open('access', user)"
                     >角色与权限</ElButton
                   >
+                  <ElButton
+                    v-if="auth.user?.superAdmin && !user.permissions.includes(userManagementPermission)"
+                    link
+                    type="primary"
+                    :disabled="saving || loading"
+                    @click="openOwner(user)"
+                  >修改归属</ElButton>
                   <ElButton
                     link
                     type="primary"
@@ -290,7 +373,7 @@ onMounted(load)
                   >
                 </div>
                 <span v-else class="muted">{{
-                  user.superAdmin ? '内置账号，受保护' : '超出当前管理权限'
+                  user.superAdmin ? '—' : '超出当前管理权限'
                 }}</span>
               </td>
             </tr>
@@ -317,22 +400,13 @@ onMounted(load)
     </section>
     <ElDialog
       v-model="dialogOpen"
-      :title="
-        mode === 'create'
-          ? '创建用户'
-          : mode === 'password'
-            ? '重置用户密码'
-            : '用户角色与权限'
-      "
+      :title="mode ? dialogTitles[mode] : ''"
       width="min(520px, 92vw)"
       :close-on-click-modal="!saving"
       :close-on-press-escape="!saving"
       :show-close="!saving"
+      @close="clearDialogSecrets"
     >
-      <p v-if="editingUser" class="description">
-        {{ editingUser.displayName }} ·
-        {{ editingUser.email || editingUser.username }}
-      </p>
       <ElAlert
         v-if="dialogError"
         :title="dialogError"
@@ -347,60 +421,117 @@ onMounted(load)
         @saved="accessSaved"
         @busy="saving = $event"
       />
+      <div v-else-if="credentialResult && (mode === 'userCreated' || mode === 'passwordReset')" class="account-form dialog-form">
+        <div
+          v-for="field in [
+            { label: '用户名', value: credentialResult.username },
+            { label: '密码', value: credentialResult.password },
+          ]"
+          :key="field.label"
+          role="group"
+          :aria-label="field.label"
+        >
+          <span>{{ field.label }}</span>
+          <div class="credential-value">
+            <ElTag type="success" effect="plain">{{ field.value }}</ElTag>
+            <ElButton type="primary" size="small" :aria-label="`复制${field.label}`" @click="copyCredential(field.value, $event)">
+              复制
+            </ElButton>
+          </div>
+        </div>
+        <div class="form-actions">
+          <ElButton type="primary" @click="mode = null">关闭</ElButton>
+        </div>
+      </div>
       <form
-        v-else
+        v-else-if="mode === 'owner'"
+        class="account-form dialog-form"
+        aria-label="修改账号归属"
+        @submit.prevent="saveOwner"
+      >
+        <div class="owner-field">
+          <label for="account-owner">归属</label>
+          <ElSelect
+            id="account-owner"
+            v-model="selectedOwnerId"
+            :disabled="saving"
+            filterable
+            placeholder="选择管理员"
+          >
+            <ElOption
+              v-if="editingUser?.owner && !eligibleOwners.some(owner => owner.id === editingUser?.owner?.id)"
+              :label="editingUser.owner.username"
+              :value="editingUser.owner.id"
+              disabled
+            />
+            <ElOption
+              v-for="owner in eligibleOwners"
+              :key="owner.id"
+              :value="owner.id"
+              :label="owner.username"
+            />
+          </ElSelect>
+        </div>
+        <div class="form-actions">
+          <ElButton :disabled="saving" @click="mode = null">取消</ElButton>
+          <ElButton
+            type="primary"
+            native-type="submit"
+            :loading="saving"
+            :disabled="selectedOwnerId === null || selectedOwnerId === editingUser?.owner?.id"
+          >保存归属</ElButton>
+        </div>
+      </form>
+      <form
+        v-else-if="mode === 'create' || mode === 'password'"
         class="account-form dialog-form"
         :aria-label="mode === 'create' ? '创建用户' : '重置用户密码'"
         @submit.prevent="submit"
       >
         <template v-if="mode === 'create'">
           <label
-            >显示名称<input
-              v-model="form.displayName"
+            >用户名<input
+              v-model.trim="form.username"
               required
-              minlength="2"
-              maxlength="40"
-              autocomplete="off"
-              :disabled="saving"
-          /></label>
-          <label
-            >邮箱<input
-              v-model="form.email"
-              required
-              type="email"
               maxlength="254"
               autocomplete="off"
               :disabled="saving"
           /></label>
-          <fieldset class="checkbox-stack" :disabled="saving">
-            <legend>初始角色</legend>
-            <label
-              v-for="role in assignableRoles"
-              :key="role.id"
-              class="checkbox-option"
+          <div v-if="assignableRoles.length" class="initial-role-field">
+            <label for="initial-roles">初始角色</label>
+            <ElSelect
+              id="initial-roles"
+              v-model="form.roleIds"
+              placeholder="选择角色"
+              placement="top-start"
+              multiple
+              filterable
+              clearable
+              :disabled="saving"
             >
-              <input
-                v-model="form.roleIds"
-                type="checkbox"
-                :value="role.id"
-              /><span>{{ role.name }}</span>
-            </label>
-          </fieldset>
+              <ElOption v-for="role in assignableRoles" :key="role.id" :label="role.name" :value="role.id" />
+            </ElSelect>
+          </div>
         </template>
-        <p v-if="mode === 'password'" class="muted">
-          重置后该用户的所有已有登录都会失效，请将新密码告知本人。
-        </p>
-        <label
-          >{{ mode === 'create' ? '初始密码' : '新密码'
-          }}<input
+        <div class="password-field">
+          <div class="password-label">
+            <label for="user-password">{{ mode === 'create' ? '初始密码' : '新密码' }}</label>
+            <ElButton link type="primary" :disabled="saving" @click="generatePassword">
+              随机密码
+            </ElButton>
+          </div>
+          <input
+            id="user-password"
             v-model="form.password"
-            type="password"
+            :type="showGeneratedPassword ? 'text' : 'password'"
             required
             minlength="12"
             maxlength="128"
             autocomplete="new-password"
             :disabled="saving"
-        /></label>
+            @input="showGeneratedPassword = false"
+          />
+        </div>
         <label
           >确认密码<input
             v-model="form.confirmation"
@@ -417,7 +548,6 @@ onMounted(load)
             type="primary"
             native-type="submit"
             :loading="saving"
-            :disabled="mode === 'create' && !form.roleIds.length"
             >{{ mode === 'create' ? '确认创建' : '确认重置' }}</ElButton
           >
         </div>
@@ -425,3 +555,59 @@ onMounted(load)
     </ElDialog>
   </AppShell>
 </template>
+
+<style scoped>
+.users-surface {
+  margin-top: 20px;
+}
+
+.credential-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.credential-value .el-tag {
+  min-width: 0;
+  height: auto;
+  min-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.credential-value .el-button {
+  flex-shrink: 0;
+  height: 24px;
+  margin-top: 0;
+}
+
+.owner-field,
+.initial-role-field {
+  display: grid;
+  gap: 8px;
+}
+
+.owner-field label {
+  font-size: 15px;
+}
+
+.password-field {
+  display: grid;
+  gap: 8px;
+}
+
+.password-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.password-label .el-button {
+  height: 32px;
+  margin-top: 0;
+}
+</style>

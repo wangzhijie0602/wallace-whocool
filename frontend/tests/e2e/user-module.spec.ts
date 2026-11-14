@@ -2,14 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import type { CurrentUser } from '../../src/types/auth'
 import { accountAction, accountMenuTrigger } from './helpers/account-menu'
 
-const codes = ['users:read', 'users:write', 'roles:read', 'roles:write']
-const permissions = codes.map((code, index) => ({
-  id: index + 1,
-  code,
-  name: ['查看用户', '管理用户状态和角色', '查看角色和权限', '调整角色权限'][
-    index
-  ],
-}))
+const codes = ['users:manage']
+const permissions = [{ id: 1, code: 'users:manage', name: '网站管理 · 用户管理' }]
 const roles = [
   { id: 1, code: 'ADMIN', name: '管理员', permissions },
   { id: 2, code: 'USER', name: '普通用户', permissions: [] },
@@ -24,18 +18,15 @@ const owner: CurrentUser = {
   ...base,
   id: 1,
   username: 'admin',
-  email: null,
-  displayName: '超级管理员',
   roles: ['SUPER_ADMIN'],
-  permissions: codes,
+  permissions: [...codes, 'roles:create'],
+  permissionNames: { 'users:manage': '网站管理 · 用户管理', 'roles:create': '创建角色' },
   superAdmin: true,
 }
 const manager: CurrentUser = {
   ...base,
   id: 2,
-  username: 'manager@example.com',
-  email: 'manager@example.com',
-  displayName: '其他管理员',
+  username: 'manager',
   roles: ['ADMIN'],
   permissions: codes,
   superAdmin: false,
@@ -43,9 +34,7 @@ const manager: CurrentUser = {
 const member: CurrentUser = {
   ...base,
   id: 3,
-  username: 'member@example.com',
-  email: 'member@example.com',
-  displayName: '普通成员',
+  username: 'member',
   roles: ['USER'],
   permissions: [],
   superAdmin: false,
@@ -55,6 +44,8 @@ async function setup(page: Page, currentUser = owner) {
   let loggedIn = true
   let current = { ...currentUser }
   let users = [{ ...owner }, { ...manager }, { ...member }]
+  const owners = new Map([[member.id, manager.id]])
+  const ownerSummary = ({ id, username }: CurrentUser) => ({ id, username })
   const mutations: { path: string; body: Record<string, unknown> }[] = []
   await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api', '')
@@ -75,9 +66,11 @@ async function setup(page: Page, currentUser = owner) {
           : { status: 401, json: { message: '请先登录' } },
       )
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: [], total: 0 } })
-    if (path === '/admin/roles') return route.fulfill({ json: roles })
+    if (path === '/admin/roles') return route.fulfill({ json: current.superAdmin ? roles : roles.filter(role => role.code === 'USER') })
     if (path === '/admin/permissions')
       return route.fulfill({ json: permissions })
+    if (path === '/admin/users/eligible-owners')
+      return route.fulfill({ json: [owner, manager].map(ownerSummary) })
     if (path === '/account/profile' || path === '/account/password') {
       if (body.currentPassword !== 'Current-password-42!')
         return route.fulfill({
@@ -87,23 +80,29 @@ async function setup(page: Page, currentUser = owner) {
       loggedIn = false
       return route.fulfill({ status: 204 })
     }
-    if (path === '/admin/users' && method === 'GET')
-      return route.fulfill({
-        json: { items: users, total: users.length, page: 1, size: 20 },
+    if (path === '/admin/users' && method === 'GET') {
+      const visible = current.superAdmin ? users : users.filter(user =>
+        owners.get(user.id) === current.id && !user.superAdmin && !user.permissions.includes('users:manage'))
+      const items = visible.map(user => {
+        const accountOwner = current.superAdmin && users.find(candidate => candidate.id === owners.get(user.id))
+        return accountOwner ? { ...user, owner: ownerSummary(accountOwner) } : user
       })
+      return route.fulfill({
+        json: { items, total: items.length, page: 1, size: 20 },
+      })
+    }
     if (path === '/admin/users' && method === 'POST') {
       const created: CurrentUser = {
         ...member,
         id: 4,
-        username: body.email as string,
-        email: body.email as string,
-        displayName: body.displayName as string,
+        username: (body.username as string).trim().toLowerCase(),
       }
       users.push(created)
+      owners.set(created.id, current.id)
       return route.fulfill({ status: 201, json: created })
     }
     const target = path.match(
-      /^\/admin\/users\/(\d+)(?:\/(roles|permissions|status|password))?$/,
+      /^\/admin\/users\/(\d+)(?:\/(roles|status|password|owner))?$/,
     )
     if (target) {
       const user = users.find((user) => user.id === Number(target[1]))!
@@ -112,18 +111,19 @@ async function setup(page: Page, currentUser = owner) {
         return route.fulfill({ status: 204 })
       }
       if (target[2] === 'password') return route.fulfill({ status: 204 })
+      if (target[2] === 'owner') {
+        owners.set(user.id, body.ownerId as number)
+        return route.fulfill({ status: 204 })
+      }
       if (target[2] === 'status') user.enabled = body.enabled as boolean
-      if (target[2] === 'roles')
+      if (target[2] === 'roles') {
         user.roles = roles
           .filter((role) => (body.roleIds as number[]).includes(role.id))
           .map((role) => role.code)
-      if (target[2] === 'permissions') {
-        user.directPermissions = permissions
-          .filter((permission) =>
-            (body.permissionIds as number[]).includes(permission.id),
-          )
-          .map((permission) => permission.code)
-        user.permissions = [...user.directPermissions]
+        user.permissions = [...new Set(roles.filter(role => user.roles.includes(role.code))
+          .flatMap(role => role.permissions.map(permission => permission.code)))]
+        user.permissionNames = Object.fromEntries(permissions.filter(permission => user.permissions.includes(permission.code))
+          .map(permission => [permission.code, permission.name]))
       }
       if (user.id === current.id) current = { ...user }
       return route.fulfill({ json: user })
@@ -136,7 +136,11 @@ async function setup(page: Page, currentUser = owner) {
 test('右上角进入个人主页，普通用户可维护账号但不能自行提升权限', async ({
   page,
 }, info) => {
-  const mutations = await setup(page, member)
+  const mutations = await setup(page, {
+    ...member,
+    permissions: ['inventory:access'],
+    permissionNames: { 'inventory:access': '店铺运营 · 盘点' },
+  })
   await page.goto('/')
   await accountAction(page, '个人主页')
   await expect(page).toHaveURL('/profile')
@@ -146,13 +150,18 @@ test('右上角进入个人主页，普通用户可维护账号但不能自行�
   await expect(
     page
       .getByRole('form', { name: '个人资料' })
-      .getByLabel('邮箱', { exact: true }),
-  ).toHaveValue(member.email!)
+      .getByLabel('登录用户名', { exact: true }),
+  ).toHaveValue(member.username)
+  await expect(page.getByLabel('邮箱', { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('显示名称', { exact: true })).toHaveCount(0)
+  const access = page.locator('.access-editor')
+  await expect(access.getByText('盘点', { exact: true })).toBeVisible()
+  await expect(access.getByText('inventory:access', { exact: true })).toHaveCount(0)
   await expect(
     page.getByText('角色与权限由具有用户管理权限的人员维护'),
   ).toBeVisible()
   await expect(
-    page.getByRole('button', { name: '保存角色', exact: true }),
+    page.getByRole('button', { name: '保存', exact: true }),
   ).toHaveCount(0)
   await expect(
     page.getByRole('button', { name: '保存个人权限', exact: true }),
@@ -185,8 +194,7 @@ test('个人资料先提示当前密码错误，成功修改后退出并要求�
   const mutations = await setup(page, member)
   await page.goto('/profile')
   const form = page.getByRole('form', { name: '个人资料', exact: true })
-  await form.getByLabel('邮箱', { exact: true }).fill('new@example.com')
-  await form.getByLabel('显示名称').fill('新的姓名')
+  await form.getByLabel('登录用户名', { exact: true }).fill('renamed-member')
   await form.getByLabel('当前密码').fill('wrong')
   await form.getByRole('button', { name: '保存资料' }).click()
   await expect(page.getByRole('alert')).toContainText('当前密码不正确')
@@ -194,8 +202,8 @@ test('个人资料先提示当前密码错误，成功修改后退出并要求�
   await form.getByLabel('当前密码').fill('Current-password-42!')
   await form.getByRole('button', { name: '保存资料' }).click()
   await expect(page).toHaveURL('/login')
-  expect(mutations.at(-1)?.body.email).toBe('new@example.com')
-  expect(mutations.at(-1)?.body).not.toHaveProperty('username')
+  await expect(page.getByLabel('用户名', { exact: true })).toBeVisible()
+  expect(mutations.at(-1)?.body).toEqual({ username: 'renamed-member', currentPassword: 'Current-password-42!' })
 })
 
 test('修改密码阻止不一致的确认，保存成功后退出会话', async ({ page }) => {
@@ -279,37 +287,80 @@ test('超级管理员能创建用户、重置密码、封禁和删除，内置�
   page,
 }, info) => {
   const mutations = await setup(page)
+  await page.addInitScript(() => {
+    let copied = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async writeText(value: string) { copied = value },
+        async readText() { return copied },
+      },
+    })
+    document.execCommand = command => {
+      const field = document.activeElement
+      if (command !== 'copy' || !(field instanceof HTMLTextAreaElement)) return false
+      copied = field.value
+      return true
+    }
+  })
   await page.goto('/users')
   const protectedRow = page
     .getByRole('row')
-    .filter({ hasText: '内置账号，受保护' })
+    .filter({ has: page.getByRole('cell', { name: '超级管理员', exact: true }) })
+  await expect(protectedRow.getByRole('cell', { name: '—', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('columnheader', { name: '创建时间', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '用户管理', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '搜索用户名' })).toBeVisible()
   await expect(protectedRow.getByRole('button')).toHaveCount(0)
   await page.getByRole('button', { name: '创建用户', exact: true }).click()
   let dialog = page.getByRole('dialog')
-  await expect(
-    dialog.getByRole('checkbox', { name: '超级管理员', exact: true }),
-  ).toHaveCount(0)
-  await expect(
-    dialog.getByRole('checkbox', { name: '管理员', exact: true }),
-  ).toBeVisible()
-  await dialog.getByLabel('显示名称').fill('新建成员')
-  await dialog
-    .getByLabel('邮箱', { exact: true })
-    .fill('new-member@example.com')
-  await dialog.getByLabel('初始密码').fill('Initial-password-42!')
-  await dialog.getByLabel('确认密码').fill('Initial-password-42!')
+  await dialog.getByLabel('用户名', { exact: true }).fill('New-Member')
+  await dialog.getByRole('combobox', { name: '初始角色' }).press('ArrowDown')
+  await expect(page.getByRole('option', { name: '超级管理员', exact: true })).toHaveCount(0)
+  await page.getByRole('option', { name: '管理员', exact: true }).click()
+  await page.getByRole('option', { name: '普通用户', exact: true }).click()
+  await dialog.getByRole('button', { name: '随机密码', exact: true }).click()
+  const initialPassword = await dialog.getByLabel('初始密码', { exact: true }).inputValue()
+  expect(initialPassword).toMatch(/^[A-Za-z0-9_-]{20}$/)
+  await expect(dialog.getByLabel('确认密码', { exact: true })).toHaveValue(initialPassword)
   await dialog.getByRole('button', { name: '确认创建' }).click()
+  const createdResult = page.getByRole('dialog', { name: '用户已创建' })
+  await expect(createdResult.getByRole('group', { name: '用户名', exact: true }).getByText('new-member', { exact: true })).toBeVisible()
+  await expect(createdResult.getByRole('group', { name: '密码', exact: true }).getByText(initialPassword, { exact: true })).toBeVisible()
+  await expect(createdResult.getByRole('textbox')).toHaveCount(0)
+  await createdResult.getByRole('button', { name: '复制用户名', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('new-member')
+  await createdResult.getByRole('button', { name: '复制密码', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(initialPassword)
+  await createdResult.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(page.getByText(initialPassword, { exact: true })).toHaveCount(0)
   await expect(
-    page.getByRole('row').filter({ hasText: '新建成员' }),
+    page.getByRole('row').filter({ hasText: 'new-member' }),
   ).toBeVisible()
-  const row = page.getByRole('row').filter({ hasText: '新建成员' })
+  expect(mutations[0]?.body).toEqual({ username: 'New-Member', roleIds: [1, 2], password: initialPassword })
+  const row = page.getByRole('row').filter({ hasText: 'new-member' })
   await row.getByRole('button', { name: '重置密码', exact: true }).click()
   dialog = page.getByRole('dialog')
-  await dialog.getByLabel('新密码', { exact: true }).fill('Reset-password-42!')
-  await dialog.getByLabel('确认密码').fill('Reset-password-42!')
+  await expect(dialog.getByText('new-member', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText(/所有已有登录都会失效/)).toHaveCount(0)
+  await dialog.getByRole('button', { name: '随机密码', exact: true }).click()
+  const generated = await dialog.getByLabel('新密码', { exact: true }).inputValue()
+  expect(generated).toMatch(/^[A-Za-z0-9_-]{20}$/)
+  await expect(dialog.getByLabel('确认密码')).toHaveValue(generated)
+  await expect(dialog.getByRole('button', { name: /显示密码|隐藏密码/ })).toHaveCount(0)
+  await expect(dialog.getByLabel('新密码', { exact: true })).toHaveAttribute('type', 'text')
   await dialog.getByRole('button', { name: '确认重置' }).click()
+  const resetResult = page.getByRole('dialog', { name: '密码已重置' })
+  await expect(resetResult.getByRole('group', { name: '用户名', exact: true }).getByText('new-member', { exact: true })).toBeVisible()
+  await expect(resetResult.getByRole('group', { name: '密码', exact: true }).getByText(generated, { exact: true })).toBeVisible()
+  await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, 'writeText'))
+  await resetResult.getByRole('button', { name: '复制密码', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(generated)
+  await resetResult.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(dialog).toHaveCount(0)
+  expect(mutations.at(-1)?.body).toEqual({ newPassword: generated })
   await row.getByRole('button', { name: '封禁', exact: true }).click()
+  const statusDialog = page.getByRole('dialog', { name: '调整账号状态' })
+  await expect(statusDialog.getByText(/封禁会使该用户已有登录失效/)).toBeVisible()
   await page.getByRole('button', { name: '确定', exact: true }).click()
   await expect(row).toContainText('已封禁')
   await expect(page.getByRole('dialog')).toBeHidden()
@@ -318,6 +369,10 @@ test('超级管理员能创建用户、重置密码、封禁和删除，内置�
     fullPage: true,
     animations: 'disabled',
   })
+  await row.getByRole('button', { name: '解封', exact: true }).click()
+  await expect(statusDialog.getByText('确定解封「new-member」？', { exact: true })).toBeVisible()
+  await statusDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(statusDialog).toBeHidden()
   await row.getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(row).toHaveCount(0)
@@ -329,62 +384,80 @@ test('超级管理员能创建用户、重置密码、封禁和删除，内置�
   ])
 })
 
-test('管理员可以管理同权限用户并分配管理员角色', async ({
+test('超级管理员能把普通账号转给自己', async ({ page }) => {
+  const mutations = await setup(page)
+  await page.goto('/users')
+  const account = page.getByRole('row', { name: /member/ })
+  await expect(account.getByText(manager.username, { exact: true })).toBeVisible()
+  const managerRow = page.getByRole('row').filter({
+    has: page.getByRole('cell', { name: manager.username, exact: true }),
+  }).first()
+  await expect(managerRow.getByRole('button', { name: '修改归属' })).toHaveCount(0)
+  await account.getByRole('button', { name: '修改归属' }).click()
+  const dialog = page.getByRole('dialog', { name: '修改账号归属' })
+  await expect(dialog.getByText(member.username, { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText('当前归属', { exact: false })).toHaveCount(0)
+  await expect(dialog.getByText(manager.username, { exact: true })).toBeVisible()
+  await dialog.getByRole('combobox', { name: '归属' }).click()
+  await expect(page.getByRole('option', { name: '仅超管管理' })).toHaveCount(0)
+  await page.getByRole('option', { name: owner.username, exact: true }).click()
+  await dialog.getByRole('button', { name: '保存归属' }).click()
+  await expect(account.getByText(owner.username, { exact: true })).toBeVisible()
+  expect(mutations).toContainEqual({ path: '/admin/users/3/owner', body: { ownerId: owner.id } })
+})
+
+test('账号管理员只看到自己管理的普通用户和超管指定的可分配角色', async ({
   page,
 }) => {
   await setup(page, manager)
   await page.goto('/users')
+  await expect(page.getByRole('region', { name: '用户管理' })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '账号归属' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '修改归属' })).toHaveCount(0)
   await expect(
-    page.getByRole('row').filter({ hasText: '其他管理员' }).getByRole('button', { name: '重置密码' }),
-  ).toBeVisible()
+    page.getByRole('row').filter({ hasText: manager.username }),
+  ).toHaveCount(0)
   await expect(
     page
       .getByRole('row')
-      .filter({ hasText: '普通成员' })
+      .filter({ hasText: member.username })
       .getByRole('button', { name: '重置密码' }),
   ).toBeVisible()
   await page.getByRole('button', { name: '创建用户', exact: true }).click()
-  await expect(
-    page
-      .getByRole('dialog')
-      .getByRole('checkbox', { name: '管理员', exact: true }),
-  ).toBeVisible()
-  await expect(page.getByRole('dialog').getByRole('checkbox', { name: '超级管理员', exact: true })).toHaveCount(0)
-  await expect(
-    page
-      .getByRole('dialog')
-      .getByRole('checkbox', { name: '普通用户', exact: true }),
-  ).toBeChecked()
+  await page.getByRole('dialog').getByRole('combobox', { name: '初始角色' }).press('ArrowDown')
+  await expect(page.getByRole('option')).toHaveText(['普通用户'])
 })
 
-test('单用户授权可以分别修改角色与额外权限并展示有效权限', async ({ page }) => {
+test('单用户角色编辑展示角色带来的有效权限', async ({ page }) => {
   const mutations = await setup(page)
   await page.goto('/users')
   await page
     .getByRole('row')
-    .filter({ hasText: '普通成员' })
+    .filter({ hasText: member.username })
     .getByRole('button', { name: '角色与权限', exact: true })
     .click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('checkbox', { name: '管理员', exact: true }).check()
-  await dialog.getByRole('button', { name: '保存角色', exact: true }).click()
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(['当前权限', '所属角色'])
+  await expect(dialog.getByText(member.username, { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText('普通用户', { exact: true })).toHaveCount(1)
+  await dialog.getByRole('combobox', { name: '所属角色' }).press('ArrowDown')
+  await page.getByRole('option', { name: '管理员', exact: true }).click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => mutations.length).toBe(1)
-  await dialog.getByRole('checkbox', { name: '查看用户', exact: true }).check()
-  await dialog
-    .getByRole('button', { name: '保存个人权限', exact: true })
-    .click()
-  await expect.poll(() => mutations.length).toBe(2)
   expect(mutations[0]?.body.roleIds).toEqual([2, 1])
-  expect(mutations[1]?.body.permissionIds).toEqual([1])
-  await expect(dialog.getByText('查看用户', { exact: true })).toHaveCount(2)
+  await expect(dialog.locator('.el-tag--small.el-tag--plain').getByText('用户管理', { exact: true })).toBeVisible()
 })
 
 test('超级管理员可在个人主页修改用户名并重新登录', async ({ page }) => {
   const mutations = await setup(page)
   await page.goto('/profile')
-  await expect(page.getByText('超级管理员始终拥有全部权限')).toBeVisible()
+  await expect(page.locator('.profile-summary').getByText('超级管理员', { exact: true })).toBeVisible()
+  await expect(page.getByText('创建角色', { exact: true })).toBeVisible()
+  await expect(page.getByText('roles:create', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('超级管理员始终拥有全部权限。', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('修改用户名后，需要用新用户名重新登录。', { exact: true })).toHaveCount(0)
   await expect(
-    page.getByRole('button', { name: '保存角色', exact: true }),
+    page.getByRole('button', { name: '保存', exact: true }),
   ).toHaveCount(0)
   const form = page.getByRole('form', { name: '个人资料' })
   const username = form.getByLabel('登录用户名', { exact: true })
@@ -393,5 +466,5 @@ test('超级管理员可在个人主页修改用户名并重新登录', async ({
   await form.getByLabel('当前密码', { exact: true }).fill('Current-password-42!')
   await form.getByRole('button', { name: '保存资料' }).click()
   await expect(page).toHaveURL('/login')
-  expect(mutations[0]?.body).toMatchObject({ username: 'renamed-owner', email: '' })
+  expect(mutations[0]?.body).toEqual({ username: 'renamed-owner', currentPassword: 'Current-password-42!' })
 })

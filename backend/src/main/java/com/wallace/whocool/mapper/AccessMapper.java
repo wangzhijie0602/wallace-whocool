@@ -63,25 +63,65 @@ public interface AccessMapper {
         """)
     List<Permission> findRolePermissions(long roleId);
 
-    @Select("""
-        SELECT p.code FROM app_permissions p WHERE
-        EXISTS (SELECT 1 FROM app_user_roles ur JOIN app_roles r ON r.id = ur.role_id
+    String EFFECTIVE_PERMISSIONS = """
+        FROM app_permissions p
+        WHERE p.code NOT IN ('users:read', 'users:create', 'users:status', 'users:password', 'users:delete', 'roles:assign')
+        AND (EXISTS (SELECT 1 FROM app_user_roles ur JOIN app_roles r ON r.id = ur.role_id
                 WHERE ur.user_id = #{userId} AND r.code = 'SUPER_ADMIN')
         OR EXISTS (SELECT 1 FROM app_role_permissions rp JOIN app_user_roles ur ON ur.role_id = rp.role_id
-                   WHERE rp.permission_id = p.id AND ur.user_id = #{userId})
-        OR EXISTS (SELECT 1 FROM app_user_permissions up WHERE up.permission_id = p.id AND up.user_id = #{userId})
+                   WHERE rp.permission_id = p.id AND ur.user_id = #{userId}))
         ORDER BY p.code
-        """)
+        """;
+
+    @Select("SELECT p.code " + EFFECTIVE_PERMISSIONS)
     List<String> findUserPermissions(long userId);
 
-    @Select("SELECT p.code FROM app_permissions p JOIN app_user_permissions up ON up.permission_id = p.id WHERE up.user_id = #{userId} ORDER BY p.code")
-    List<String> findDirectPermissions(long userId);
+    @Select("SELECT p.id, p.code, p.name " + EFFECTIVE_PERMISSIONS)
+    List<Permission> findUserPermissionDetails(long userId);
 
-    @Delete("DELETE FROM app_user_permissions WHERE user_id = #{userId}")
-    void clearUserPermissions(long userId);
+    @Select("SELECT EXISTS (SELECT 1 FROM app_protected_accounts WHERE user_id = #{userId})")
+    boolean isProtectedAccount(long userId);
 
-    @Insert("INSERT INTO app_user_permissions (user_id, permission_id) VALUES (#{userId}, #{permissionId})")
-    void grantUserPermission(@Param("userId") long userId, @Param("permissionId") long permissionId);
+    @Select("SELECT id FROM app_protected_roles")
+    List<Long> findProtectedRoleIds();
+
+    @Select("""
+        SELECT DISTINCT d.assignable_role_id FROM app_role_delegations d
+        JOIN app_user_roles ur ON ur.role_id = d.administrator_role_id
+        JOIN app_role_permissions rp ON rp.role_id = ur.role_id
+        JOIN app_permissions p ON p.id = rp.permission_id AND p.code = 'users:manage'
+        WHERE ur.user_id = #{userId}
+          AND NOT EXISTS (SELECT 1 FROM app_protected_roles r WHERE r.id = d.assignable_role_id)
+        ORDER BY d.assignable_role_id
+        """)
+    List<Long> findAssignableRoleIds(long userId);
+
+    @Select("SELECT assignable_role_id FROM app_role_delegations WHERE administrator_role_id = #{roleId} ORDER BY assignable_role_id")
+    List<Long> findRoleDelegations(long roleId);
+
+    @Select("SELECT administrator_role_id FROM app_role_delegations WHERE assignable_role_id = #{roleId} ORDER BY administrator_role_id")
+    List<Long> findDelegatingRoleIds(long roleId);
+
+    @Delete("DELETE FROM app_role_delegations WHERE administrator_role_id = #{roleId}")
+    void clearRoleDelegations(long roleId);
+
+    @Delete("DELETE FROM app_role_delegations WHERE assignable_role_id = #{roleId}")
+    void removeDelegatedRole(long roleId);
+
+    @Insert("INSERT INTO app_role_delegations VALUES (#{administratorRoleId}, #{assignableRoleId})")
+    void allowRoleAssignment(@Param("administratorRoleId") long administratorRoleId, @Param("assignableRoleId") long assignableRoleId);
+
+    @Select("SELECT count(*) FROM app_user_roles WHERE role_id = #{roleId}")
+    long countRoleMembers(long roleId);
+
+    @Select("""
+        SELECT count(*) FROM app_user_roles member
+        WHERE member.role_id = #{roleId} AND NOT EXISTS (
+            SELECT 1 FROM app_user_roles other JOIN app_protected_roles r ON r.id = other.role_id
+            WHERE other.user_id = member.user_id AND other.role_id <> member.role_id
+        )
+        """)
+    long countMembersWithoutOtherManagementRoles(long roleId);
 
     @Insert("INSERT INTO app_user_roles (user_id, role_id) VALUES (#{userId}, #{roleId})")
     void assignRole(@Param("userId") long userId, @Param("roleId") long roleId);

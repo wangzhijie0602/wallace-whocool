@@ -1,13 +1,15 @@
 package com.wallace.whocool.controller;
 
+import java.util.List;
 import com.wallace.whocool.common.ValidationLimits;
+import com.wallace.whocool.dto.UpdateUserOwnerRequest;
 import com.wallace.whocool.dto.UpdateUserRolesRequest;
 import com.wallace.whocool.dto.UpdateUserStatusRequest;
 import com.wallace.whocool.dto.CreateUserRequest;
 import com.wallace.whocool.dto.ResetPasswordRequest;
-import com.wallace.whocool.dto.UpdateUserPermissionsRequest;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.UserAdministrationService;
+import com.wallace.whocool.vo.AccountOwnerView;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.UserView;
 import jakarta.validation.Valid;
@@ -37,24 +39,39 @@ public class UserAdministrationController {
     public UserAdministrationController(UserAdministrationService users) { this.users = users; }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('users:read')")
+    @PreAuthorize("hasAuthority('users:manage')")
     public PageView<UserView> list(
+            @AuthenticationPrincipal SessionPrincipal actor,
             @RequestParam(defaultValue = "" + ValidationLimits.PAGE_DEFAULT) @Min(ValidationLimits.PAGE_MIN) int page,
             @RequestParam(defaultValue = "" + ValidationLimits.PAGE_SIZE_DEFAULT)
             @Min(ValidationLimits.PAGE_SIZE_MIN) @Max(ValidationLimits.PAGE_SIZE_MAX) int size,
             @RequestParam(defaultValue = "") @Size(max = ValidationLimits.SEARCH_QUERY_MAX_LENGTH) String query) {
-        return users.list(page, size, query);
+        return users.list(actor.id(), page, size, query);
+    }
+
+    @GetMapping("/eligible-owners")
+    @PreAuthorize("hasAuthority('users:manage')")
+    public List<AccountOwnerView> eligibleOwners(@AuthenticationPrincipal SessionPrincipal actor) {
+        return users.eligibleOwners(actor.id());
+    }
+
+    @PutMapping("/{id}/owner")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAuthority('users:manage')")
+    public void updateOwner(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id,
+            @Valid @RequestBody UpdateUserOwnerRequest request) {
+        users.updateOwner(actor.id(), id, request.ownerId());
     }
 
     @PutMapping("/{id}/roles")
-    @PreAuthorize("hasAuthority('users:write')")
+    @PreAuthorize("hasAuthority('users:manage')")
     public UserView updateRoles(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id,
             @Valid @RequestBody UpdateUserRolesRequest request) {
         return users.updateRoles(actor.id(), id, request.roleIds());
     }
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAuthority('users:write')")
+    @PreAuthorize("hasAuthority('users:manage')")
     public UserView updateStatus(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id,
             @Valid @RequestBody UpdateUserStatusRequest request) {
         return users.updateStatus(actor.id(), id, request.enabled());
@@ -62,21 +79,14 @@ public class UserAdministrationController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAuthority('users:write')")
+    @PreAuthorize("hasAuthority('users:manage')")
     public UserView create(@AuthenticationPrincipal SessionPrincipal actor, @Valid @RequestBody CreateUserRequest request) {
         return users.create(actor.id(), request);
     }
 
-    @PutMapping("/{id}/permissions")
-    @PreAuthorize("hasAuthority('users:write')")
-    public UserView permissions(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id,
-            @Valid @RequestBody UpdateUserPermissionsRequest request) {
-        return users.updatePermissions(actor.id(), id, request.permissionIds());
-    }
-
     @PutMapping("/{id}/password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasAuthority('users:write')")
+    @PreAuthorize("hasAuthority('users:manage')")
     public void resetPassword(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id,
             @Valid @RequestBody ResetPasswordRequest request) {
         users.resetPassword(actor.id(), id, request.newPassword());
@@ -84,7 +94,7 @@ public class UserAdministrationController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasAuthority('users:write')")
+    @PreAuthorize("hasAuthority('users:manage')")
     public void delete(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable long id) {
         users.delete(actor.id(), id);
     }

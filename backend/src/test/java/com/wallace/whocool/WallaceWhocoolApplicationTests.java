@@ -106,11 +106,12 @@ class WallaceWhocoolApplicationTests {
         jdbc.update("""
             INSERT INTO app_role_permissions (role_id, permission_id)
             SELECT r.id, p.id FROM app_roles r CROSS JOIN app_permissions p
-            WHERE (r.code = 'ADMIN' AND (p.code LIKE 'users:%' OR p.code IN ('roles:read', 'roles:write')))
+            WHERE (r.code = 'ADMIN' AND p.code = 'users:manage')
                OR (r.code IN ('ADMIN', 'USER') AND p.code LIKE '%:access')
             """);
         adminRoleId = access.findRoleByCode("ADMIN").id();
         userRoleId = access.findRoleByCode("USER").id();
+        jdbc.update("DELETE FROM app_role_delegations");
         adminId = createAccount("admin", access.findRoleByCode("SUPER_ADMIN").id());
     }
 
@@ -127,8 +128,8 @@ class WallaceWhocoolApplicationTests {
         createAccount("registration-manager@example.com", adminRoleId);
         long accountCount = jdbc.queryForObject("SELECT count(*) FROM app_users", Long.class);
         long roleCount = jdbc.queryForObject("SELECT count(*) FROM app_user_roles", Long.class);
-        var payload = Map.of("email", "new.user@example.com", "password", PASSWORD,
-                "displayName", "新用户", "roles", List.of("ADMIN"), "roleIds", List.of(userRoleId));
+        var payload = Map.of("username", "new.user", "password", PASSWORD,
+                "roles", List.of("ADMIN"), "roleIds", List.of(userRoleId));
         var paths = List.of("/auth/register", "/auth/register/", "/auth/register/anything");
         try (Browser anonymous = new Browser()) {
             for (String path : paths) {
@@ -147,7 +148,7 @@ class WallaceWhocoolApplicationTests {
                 }
             }
         }
-        assertThat(users.findByUsername("new.user@example.com")).isNull();
+        assertThat(users.findByUsername("new.user")).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM app_users", Long.class)).isEqualTo(accountCount);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM app_user_roles", Long.class)).isEqualTo(roleCount);
     }
@@ -170,7 +171,7 @@ class WallaceWhocoolApplicationTests {
     void unsafeRequestsRequireCsrfIncludingLoginRegistrationAndLogout() throws Exception {
         try (Browser browser = new Browser()) {
             assertThat(browser.request("POST", "/auth/login", Map.of("account", "admin", "password", PASSWORD), false).status()).isEqualTo(403);
-            assertThat(browser.request("POST", "/auth/register", Map.of("email", "csrf@example.com", "password", PASSWORD, "displayName", "测试用户"), false).status()).isEqualTo(403);
+            assertThat(browser.request("POST", "/auth/register", Map.of("username", "csrf-user", "password", PASSWORD), false).status()).isEqualTo(403);
             assertThat(browser.login("admin").status()).isEqualTo(200);
             assertThat(browser.request("POST", "/auth/logout", null, false).status()).isEqualTo(403);
             assertThat(browser.request("GET", "/auth/me", null, false).status()).isEqualTo(200);
@@ -226,7 +227,6 @@ class WallaceWhocoolApplicationTests {
             String base = "/admin/users/" + adminId;
             assertThat(admin.request("PATCH", base + "/status", Map.of("enabled", false), true).body().path("code").asString()).isEqualTo("PROTECTED_SUPER_ADMIN");
             assertThat(admin.request("PUT", base + "/roles", Map.of("roleIds", List.of(userRoleId)), true).status()).isEqualTo(409);
-            assertThat(admin.request("PUT", base + "/permissions", Map.of("permissionIds", List.of()), true).status()).isEqualTo(409);
             assertThat(admin.request("PUT", base + "/password", Map.of("newPassword", PASSWORD), true).status()).isEqualTo(409);
             assertThat(admin.request("DELETE", base, null, true).status()).isEqualTo(409);
             assertThat(admin.request("PUT", "/admin/roles/" + adminRoleId + "/permissions", Map.of("permissionIds", List.of()), true).status()).isEqualTo(200);
@@ -240,7 +240,10 @@ class WallaceWhocoolApplicationTests {
         jdbc.update("INSERT INTO app_permissions (code, name) VALUES ('future:read', '未来功能')");
         try (Browser admin = new Browser()) {
             admin.login("admin");
-            assertThat(admin.request("GET", "/auth/me", null, false).body().path("permissions").toString()).contains("future:read");
+            var identity = admin.request("GET", "/auth/me", null, false).body();
+            assertThat(identity.path("permissions").toString()).contains("future:read");
+            assertThat(identity.path("permissionNames").path("future:read").asString()).isEqualTo("未来功能");
+            assertThat(identity.path("permissionNames").path("roles:create").asString()).isEqualTo("创建角色");
             assertThat(admin.request("GET", "/admin/roles", null, false).raw()).contains("future:read");
         } finally {
             jdbc.update("DELETE FROM app_permissions WHERE code = 'future:read'");
@@ -250,13 +253,13 @@ class WallaceWhocoolApplicationTests {
     @Test
     void roleGrantsAreAppliedAndRevokedWithoutLoggingInAgain() throws Exception {
         createAccount("grants@example.com", userRoleId);
-        long readId = access.findPermissions().stream().filter(p -> p.code().equals("users:read")).findFirst().orElseThrow().id();
+        long manageId = access.findPermissions().stream().filter(p -> p.code().equals("users:manage")).findFirst().orElseThrow().id();
         try (Browser member = new Browser(); Browser admin = new Browser()) {
             member.login("grants@example.com");
             admin.login("admin");
-            assertThat(admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of(readId)), true).status()).isEqualTo(200);
+            assertThat(admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of(manageId)), true).status()).isEqualTo(200);
             assertThat(member.request("GET", "/admin/users", null, false).status()).isEqualTo(200);
-            assertThat(member.request("PATCH", "/admin/users/" + adminId + "/status", Map.of("enabled", false), true).status()).isEqualTo(403);
+            assertThat(member.request("PATCH", "/admin/users/" + adminId + "/status", Map.of("enabled", false), true).status()).isEqualTo(404);
             admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of()), true);
             assertThat(member.request("GET", "/admin/users", null, false).status()).isEqualTo(403);
         }
@@ -275,6 +278,9 @@ class WallaceWhocoolApplicationTests {
                     Map.of("permissionIds", List.of(permissions.get("work-hours:access"), permissions.get("catalog:manage"))),
                     true).status()).isEqualTo(200);
             assertThat(member.request("GET", "/work-hours", null, false).status()).isEqualTo(200);
+            var names = member.request("GET", "/auth/me", null, false).body().path("permissionNames");
+            assertThat(names.path("work-hours:access").asString()).isEqualTo("日常运营 · 工时");
+            assertThat(names.path("roles:create").isMissingNode()).isTrue();
             assertThat(member.request("GET", "/admin/catalog/tables", null, false).status()).isEqualTo(200);
             for (String path : List.of("/schedules", "/manyibao-accounts/1/inventory",
                     "/manyibao-accounts/1/inventory/ledgers", "/manyibao-accounts/1/sales",
@@ -293,8 +299,8 @@ class WallaceWhocoolApplicationTests {
 
     @Test
     void customRolesCanBeCreatedAssignedEditedAndDeletedWithinDelegatedAuthority() throws Exception {
-        long memberId = createAccount("role-member@example.com", userRoleId);
         long managerId = createAccount("role-manager@example.com", adminRoleId);
+        long memberId = createAccount("role-member@example.com", userRoleId, managerId);
         var ids = access.findPermissions().stream().collect(
                 java.util.stream.Collectors.toMap(permission -> permission.code(), permission -> permission.id()));
         try (Browser owner = new Browser(); Browser manager = new Browser(); Browser member = new Browser()) {
@@ -315,7 +321,8 @@ class WallaceWhocoolApplicationTests {
             assertThat(manager.request("DELETE", rolePath, null, true).status()).isEqualTo(403);
             assertThat(owner.request("PUT", assignment, Map.of("roleIds", List.of(id)), true).status()).isEqualTo(200);
             assertThat(manager.request("PUT", "/admin/users/" + memberId + "/password",
-                    Map.of("newPassword", PASSWORD), true).status()).isEqualTo(403);
+                    Map.of("newPassword", PASSWORD), true).status()).isEqualTo(204);
+            assertThat(member.login("role-member@example.com").status()).isEqualTo(200);
             assertThat(member.request("GET", "/admin/catalog/tables", null, false).status()).isEqualTo(200);
             assertThat(owner.request("DELETE", rolePath, null, true).body().path("code").asString()).isEqualTo("ROLE_IN_USE");
             assertThat(owner.request("PUT", rolePath,
@@ -328,11 +335,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(owner.request("DELETE", rolePath, null, true).status()).isEqualTo(204);
             assertThat(access.findRole(id)).isNull();
             assertThat(owner.request("DELETE", "/admin/roles/" + userRoleId, null, true).body().path("code").asString()).isEqualTo("ROLE_IN_USE");
-            assertThat(owner.request("PUT", "/admin/users/" + managerId + "/permissions",
-                    Map.of("permissionIds", List.of(ids.get("roles:create"))), true).status()).isEqualTo(200);
             assertThat(manager.request("POST", "/admin/roles", payload, true).status()).isEqualTo(403);
-            assertThat(manager.request("POST", "/admin/roles",
-                    Map.of("name", "盘点员", "permissionIds", List.of(ids.get("inventory:access"))), true).status()).isEqualTo(201);
         }
     }
 
@@ -358,11 +361,10 @@ class WallaceWhocoolApplicationTests {
             admin.login("admin");
             assertThat(admin.request("GET", "/admin/users?page=0&size=1000", null, false).status()).isEqualTo(400);
             assertThat(admin.request("PUT", "/admin/users/" + memberId + "/roles", Map.of("roleIds", List.of(999999)), true).status()).isEqualTo(400);
-            assertThat(admin.request("PUT", "/admin/users/" + memberId + "/permissions", Map.of("permissionIds", List.of(999999)), true).status()).isEqualTo(400);
             assertThat(admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of(999999)), true).status()).isEqualTo(400);
             assertThat(access.findUserRoles(memberId)).extracting(role -> role.code()).containsExactly("USER");
-            assertThat(admin.request("POST", "/auth/register", Map.of("email", "short@example.com", "password", "short", "displayName", "测试用户"), true).status()).isEqualTo(403);
-            assertThat(users.findByUsername("short@example.com")).isNull();
+            assertThat(admin.request("POST", "/auth/register", Map.of("username", "short", "password", "short"), true).status()).isEqualTo(403);
+            assertThat(users.findByUsername("short")).isNull();
         }
     }
 
@@ -405,22 +407,21 @@ class WallaceWhocoolApplicationTests {
     @Test
     void profileChangesRequirePasswordRejectDuplicatesAndInvalidateEverySession() throws Exception {
         long id = createAccount("profile@example.com", userRoleId);
-        createAccount("taken@example.com", userRoleId);
+        createAccount("taken", userRoleId);
         try (Browser first = new Browser(); Browser second = new Browser()) {
             first.login("profile@example.com");
             second.login("profile@example.com");
-            assertThat(first.request("PUT", "/account/profile", Map.of("email", "new@example.com", "displayName", "新姓名", "currentPassword", "incorrect"), true).status()).isEqualTo(400);
-            assertThat(first.request("PUT", "/account/profile", Map.of("email", "taken@example.com", "displayName", "新姓名", "currentPassword", PASSWORD), true).status()).isEqualTo(409);
+            assertThat(first.request("PUT", "/account/profile", Map.of("username", "new-member", "currentPassword", "incorrect"), true).status()).isEqualTo(400);
+            assertThat(first.request("PUT", "/account/profile", Map.of("username", " TAKEN ", "currentPassword", PASSWORD), true).body().path("code").asString()).isEqualTo("USERNAME_EXISTS");
             assertThat(users.findById(id).username()).isEqualTo("profile@example.com");
-            assertThat(first.request("PUT", "/account/profile", Map.of("email", "new@example.com", "displayName", "新姓名", "currentPassword", PASSWORD, "username", "admin"), true).status()).isEqualTo(403);
-            assertThat(first.request("PUT", "/account/profile", Map.of("email", " NEW@Example.com ", "displayName", " 新姓名 ", "currentPassword", PASSWORD, "roles", List.of("SUPER_ADMIN")), true).status()).isEqualTo(204);
-            assertThat(users.findById(id).username()).isEqualTo("new@example.com");
-            assertThat(users.findById(id).displayName()).isEqualTo("新姓名");
+            assertThat(first.request("PUT", "/account/profile", Map.of("username", "admin", "currentPassword", PASSWORD), true).status()).isEqualTo(409);
+            assertThat(first.request("PUT", "/account/profile", Map.of("username", " NEW-Member ", "currentPassword", PASSWORD, "roles", List.of("SUPER_ADMIN")), true).status()).isEqualTo(204);
+            assertThat(users.findById(id).username()).isEqualTo("new-member");
             assertThat(access.findUserRoles(id)).extracting(role -> role.code()).containsExactly("USER");
             assertThat(first.request("GET", "/auth/me", null, false).status()).isEqualTo(401);
             assertThat(second.request("GET", "/auth/me", null, false).status()).isEqualTo(401);
             assertThat(first.login("profile@example.com").status()).isEqualTo(401);
-            assertThat(first.login("new@example.com").status()).isEqualTo(200);
+            assertThat(first.login("new-member").status()).isEqualTo(200);
         }
     }
 
@@ -449,8 +450,8 @@ class WallaceWhocoolApplicationTests {
         try (Browser admin = new Browser(); Browser otherSession = new Browser()) {
             admin.login("admin");
             otherSession.login("admin");
-            assertThat(admin.request("PUT", "/account/profile", Map.of("displayName", "超级管理员", "currentPassword", PASSWORD, "username", "occupied"), true).body().path("code").asString()).isEqualTo("USERNAME_EXISTS");
-            assertThat(admin.request("PUT", "/account/profile", Map.of("displayName", "超级管理员", "currentPassword", PASSWORD, "username", "Changed"), true).status()).isEqualTo(204);
+            assertThat(admin.request("PUT", "/account/profile", Map.of("currentPassword", PASSWORD, "username", "occupied"), true).body().path("code").asString()).isEqualTo("USERNAME_EXISTS");
+            assertThat(admin.request("PUT", "/account/profile", Map.of("currentPassword", PASSWORD, "username", "Changed"), true).status()).isEqualTo(204);
             assertThat(users.findById(adminId).username()).isEqualTo("changed");
             assertThat(otherSession.request("GET", "/auth/me", null, false).status()).isEqualTo(401);
             assertThat(admin.login("admin").status()).isEqualTo(401);
@@ -464,32 +465,126 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
-    void administratorsCanAssignTheirRoleAndOnlyManageAccountsWithinTheirPermissions() throws Exception {
+    void accountManagersCanOnlyListAndManageOrdinaryAccountsTheyCreated() throws Exception {
         long managerId = createAccount("manager@example.com", adminRoleId);
+        long peerId = createAccount("peer-manager@example.com", adminRoleId);
+        long ordinaryId = createAccount("existing@example.com", userRoleId, managerId);
+        long foreignId = createAccount("foreign@example.com", userRoleId, peerId);
+        long unknownCreatorId = createAccount("legacy@example.com", userRoleId);
+        var ids = access.findPermissions().stream().collect(
+                java.util.stream.Collectors.toMap(permission -> permission.code(), permission -> permission.id()));
         try (Browser owner = new Browser(); Browser manager = new Browser(); Browser member = new Browser()) {
             owner.login("admin");
             manager.login("manager@example.com");
-            var payload = Map.of("email", "created@example.com", "displayName", "新建用户", "password", PASSWORD, "roleIds", List.of(userRoleId));
+            var ordinaryPage = manager.request("GET", "/admin/users", null, false);
+            assertThat(ordinaryPage.body().path("total").asLong()).isEqualTo(1);
+            assertThat(ordinaryPage.raw()).contains("existing@example.com")
+                    .doesNotContain("peer-manager@example.com", "foreign@example.com", "legacy@example.com");
+            var hiddenSearch = manager.request("GET", "/admin/users?query=foreign", null, false);
+            assertThat(hiddenSearch.body().path("total").asLong()).isZero();
+            assertThat(hiddenSearch.body().path("items").size()).isZero();
+            assertThat(owner.request("GET", "/admin/users?query=foreign", null, false)
+                    .body().path("total").asLong()).isEqualTo(1);
+            var delegated = owner.request("POST", "/admin/roles",
+                    Map.of("name", "货物资料", "permissionIds", List.of(ids.get("catalog:manage"))), true);
+            assertThat(delegated.status()).isEqualTo(201);
+            long delegatedId = delegated.body().path("id").asLong();
+            String managerRole = "/admin/roles/" + adminRoleId;
+            var managerPermissions = access.findRolePermissions(adminRoleId).stream().map(p -> p.id()).toList();
+            var before = manager.request("PUT", "/admin/users/" + ordinaryId + "/roles", Map.of("roleIds", List.of(delegatedId)), true);
+            assertThat(before.status()).isEqualTo(403);
+            assertThat(owner.request("PUT", managerRole, Map.of("name", "管理员", "permissionIds", managerPermissions,
+                    "assignableRoleIds", List.of(userRoleId, delegatedId)), true).status()).isEqualTo(200);
+            assertThat(manager.request("GET", "/admin/roles", null, false).raw()).contains("货物资料").doesNotContain("超级管理员");
+            assertThat(manager.request("PUT", "/admin/users/" + ordinaryId + "/roles",
+                    Map.of("roleIds", List.of(delegatedId)), true).status()).isEqualTo(200);
+            assertThat(access.findUserPermissions(ordinaryId)).contains("catalog:manage");
+            assertThat(access.findUserPermissions(managerId)).doesNotContain("catalog:manage");
+
+            var payload = Map.of("username", " Created-User ", "password", PASSWORD, "roleIds", List.of(userRoleId));
             var created = manager.request("POST", "/admin/users", payload, true);
             assertThat(created.status()).isEqualTo(201);
-            assertThat(created.raw()).doesNotContain("password", "passwordHash");
+            assertThat(created.raw()).doesNotContain("password", "passwordHash", "email", "displayName");
+            assertThat(created.body().path("username").asString()).isEqualTo("created-user");
             long id = created.body().path("id").asLong();
+            assertThat(users.findById(id).createdByUserId()).isEqualTo(managerId);
             assertThat(manager.request("POST", "/admin/users", payload, true).status()).isEqualTo(409);
-            assertThat(manager.request("PUT", "/admin/users/" + id + "/roles", Map.of("roleIds", List.of(adminRoleId)), true).status()).isEqualTo(200);
+            assertThat(manager.request("PUT", "/admin/users/" + id + "/roles", Map.of("roleIds", List.of(adminRoleId)), true).status()).isEqualTo(403);
             assertThat(manager.request("PATCH", "/admin/users/" + id + "/status", Map.of("enabled", true), true).status()).isEqualTo(200);
             assertThat(owner.request("PUT", "/admin/users/" + id + "/roles", Map.of("roleIds", List.of(access.findRoleByCode("SUPER_ADMIN").id())), true).status()).isEqualTo(409);
-            long catalog = access.findPermissions().stream().filter(p -> p.code().equals("catalog:manage")).findFirst().orElseThrow().id();
-            assertThat(owner.request("PUT", "/admin/users/" + id + "/permissions", Map.of("permissionIds", List.of(catalog)), true).status()).isEqualTo(200);
-            assertThat(manager.request("PATCH", "/admin/users/" + id + "/status", Map.of("enabled", false), true).status()).isEqualTo(403);
-            assertThat(manager.request("PUT", "/admin/users/" + id + "/password", Map.of("newPassword", PASSWORD), true).status()).isEqualTo(403);
-            assertThat(manager.request("PUT", "/admin/users/" + id + "/permissions", Map.of("permissionIds", List.of()), true).status()).isEqualTo(403);
-            assertThat(manager.request("DELETE", "/admin/users/" + id, null, true).status()).isEqualTo(403);
+            for (long protectedId : List.of(adminId, peerId, managerId, foreignId, unknownCreatorId)) {
+                String target = "/admin/users/" + protectedId;
+                assertThat(manager.request("PATCH", target + "/status", Map.of("enabled", false), true).status()).isEqualTo(404);
+                assertThat(manager.request("PUT", target + "/password", Map.of("newPassword", PASSWORD), true).status()).isEqualTo(404);
+                assertThat(manager.request("PUT", target + "/roles", Map.of("roleIds", List.of()), true).status()).isEqualTo(404);
+                assertThat(manager.request("DELETE", target, null, true).status()).isEqualTo(404);
+            }
+
+            assertThat(owner.request("PUT", managerRole, Map.of("name", "管理员", "permissionIds", managerPermissions,
+                    "assignableRoleIds", List.of(userRoleId)), true).status()).isEqualTo(200);
+            assertThat(manager.request("PUT", "/admin/users/" + ordinaryId + "/roles",
+                    Map.of("roleIds", List.of(userRoleId)), true).status()).isEqualTo(200);
+            assertThat(access.findUserRoles(ordinaryId).stream().map(role -> role.id())).containsExactlyInAnyOrder(userRoleId, delegatedId);
+            assertThat(manager.request("PUT", "/admin/users/" + id + "/roles",
+                    Map.of("roleIds", List.of(delegatedId)), true).status()).isEqualTo(403);
+
             assertThat(owner.request("PATCH", "/admin/users/" + id + "/status", Map.of("enabled", false), true).status()).isEqualTo(200);
             assertThat(owner.request("DELETE", "/admin/users/" + id, null, true).status()).isEqualTo(204);
             assertThat(owner.request("DELETE", "/admin/users/" + managerId, null, true).status()).isEqualTo(204);
             assertThat(users.findById(managerId)).isNull();
+            assertThat(users.findById(ordinaryId).createdByUserId()).isNull();
             assertThat(users.findById(adminId).enabled()).isTrue();
             assertThat(member.request("POST", "/admin/users", payload, true).status()).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void onlySuperAdminCanTransferOrdinaryAccountOwnership() throws Exception {
+        long firstId = createAccount("first-manager@example.com", adminRoleId);
+        long secondId = createAccount("second-manager@example.com", adminRoleId);
+        long disabledId = createAccount("disabled-manager@example.com", adminRoleId);
+        users.setEnabled(disabledId, false);
+        long userId = createAccount("transfer@example.com", userRoleId, firstId);
+        String path = "/admin/users/" + userId;
+        String list = "/admin/users?query=transfer";
+        String owners = "/admin/users/eligible-owners";
+        var transfer = Map.of("ownerId", secondId);
+
+        try (Browser superAdmin = new Browser(); Browser first = new Browser(); Browser second = new Browser()) {
+            superAdmin.login("admin");
+            first.login("first-manager@example.com");
+            second.login("second-manager@example.com");
+            assertThat(superAdmin.request("GET", list, null, false)
+                    .body().at("/items/0/owner/id").asLong()).isEqualTo(firstId);
+            assertThat(first.request("GET", list, null, false).body().at("/items/0/owner").isMissingNode()).isTrue();
+            assertThat(superAdmin.request("GET", owners, null, false).raw())
+                    .contains("first-manager@example.com", "second-manager@example.com")
+                    .doesNotContain("disabled-manager@example.com", "transfer@example.com", "password");
+            assertThat(first.request("GET", owners, null, false).status()).isEqualTo(403);
+            assertThat(first.request("PUT", path + "/owner", transfer, true).status()).isEqualTo(403);
+            assertThat(superAdmin.request("PUT", path + "/owner", transfer, false).status()).isEqualTo(403);
+            assertThat(superAdmin.request("PUT", path + "/owner", Map.of(), true).status()).isEqualTo(400);
+            assertThat(superAdmin.request("PUT", path + "/owner",
+                    java.util.Collections.singletonMap("ownerId", null), true).status()).isEqualTo(400);
+            assertThat(superAdmin.request("PUT", path + "/owner", Map.of("ownerId", userId), true).status()).isEqualTo(400);
+            assertThat(superAdmin.request("PUT", path + "/owner", Map.of("ownerId", disabledId), true).status()).isEqualTo(400);
+            assertThat(superAdmin.request("PUT", "/admin/users/" + firstId + "/owner", transfer, true).status()).isEqualTo(409);
+            assertThat(superAdmin.request("PUT", "/admin/users/" + adminId + "/owner", transfer, true).status()).isEqualTo(409);
+
+            assertThat(superAdmin.request("PUT", path + "/owner", transfer, true).status()).isEqualTo(204);
+            assertThat(first.request("GET", list, null, false).body().path("total").asLong()).isZero();
+            assertThat(first.request("PATCH", path + "/status", Map.of("enabled", false), true).status()).isEqualTo(404);
+            assertThat(second.request("GET", list, null, false).body().path("total").asLong()).isEqualTo(1);
+            assertThat(second.request("PATCH", path + "/status", Map.of("enabled", true), true).status()).isEqualTo(200);
+            assertThat(superAdmin.request("GET", list, null, false)
+                    .body().at("/items/0/owner/id").asLong()).isEqualTo(secondId);
+
+            assertThat(superAdmin.request("PUT", path + "/owner", Map.of("ownerId", adminId), true).status()).isEqualTo(204);
+            assertThat(second.request("GET", list, null, false).body().path("total").asLong()).isZero();
+            assertThat(superAdmin.request("GET", list, null, false)
+                    .body().at("/items/0/owner/id").asLong()).isEqualTo(adminId);
+            assertThat(users.findById(userId).createdByUserId()).isEqualTo(adminId);
+            assertThat(access.findUserRoles(userId).stream().map(role -> role.id())).containsExactly(userRoleId);
         }
     }
 
@@ -508,29 +603,27 @@ class WallaceWhocoolApplicationTests {
             assertThat(admin.request("DELETE", "/admin/users/" + id, null, true).status()).isEqualTo(204);
             assertThat(users.findById(id)).isNull();
             assertThat(access.findUserRoles(id)).isEmpty();
-            assertThat(access.findDirectPermissions(id)).isEmpty();
         }
     }
 
     @Test
-    void directPermissionsAreAdditiveRevocableAndCannotBeSelfEscalated() throws Exception {
-        long id = createAccount("direct@example.com", userRoleId);
-        long reader = access.findPermissions().stream().filter(p -> p.code().equals("users:read")).findFirst().orElseThrow().id();
-        long writer = access.findPermissions().stream().filter(p -> p.code().equals("users:write")).findFirst().orElseThrow().id();
-        long roleWriter = access.findPermissions().stream().filter(p -> p.code().equals("roles:write")).findFirst().orElseThrow().id();
-        try (Browser admin = new Browser(); Browser member = new Browser()) {
-            admin.login("admin");
-            member.login("direct@example.com");
-            assertThat(member.request("PUT", "/admin/users/" + id + "/permissions", Map.of("permissionIds", List.of(writer)), true).status()).isEqualTo(403);
-            assertThat(admin.request("PUT", "/admin/users/" + id + "/permissions", Map.of("permissionIds", List.of(reader, writer)), true).status()).isEqualTo(200);
-            assertThat(member.request("GET", "/admin/users", null, false).status()).isEqualTo(200);
-            assertThat(member.request("PUT", "/admin/users/" + id + "/permissions", Map.of("permissionIds", List.of(roleWriter)), true).status()).isEqualTo(403);
-            assertThat(member.request("PUT", "/admin/users/" + id + "/roles", Map.of("roleIds", List.of(adminRoleId)), true).status()).isEqualTo(403);
-            admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of(reader)), true);
-            admin.request("PUT", "/admin/users/" + id + "/permissions", Map.of("permissionIds", List.of()), true);
-            assertThat(member.request("GET", "/admin/users", null, false).status()).isEqualTo(200);
-            admin.request("PUT", "/admin/roles/" + userRoleId + "/permissions", Map.of("permissionIds", List.of()), true);
-            assertThat(member.request("GET", "/admin/users", null, false).status()).isEqualTo(403);
+    void promotingARoleRemovesItFromDelegationsAndProtectsExistingMembers() throws Exception {
+        long managerId = createAccount("manager@example.com", adminRoleId);
+        long memberId = createAccount("member@example.com", userRoleId, managerId);
+        access.allowRoleAssignment(adminRoleId, userRoleId);
+        long manage = access.findPermissions().stream().filter(p -> p.code().equals("users:manage")).findFirst().orElseThrow().id();
+        String role = "/admin/roles/" + userRoleId + "/permissions";
+        String target = "/admin/users/" + memberId;
+        try (Browser owner = new Browser(); Browser manager = new Browser()) {
+            assertThat(owner.login("admin").status()).isEqualTo(200);
+            assertThat(manager.login("manager@example.com").status()).isEqualTo(200);
+            assertThat(manager.request("GET", "/admin/roles", null, false).raw()).contains("普通用户");
+            assertThat(owner.request("PUT", role, Map.of("permissionIds", List.of(manage)), true).status()).isEqualTo(200);
+            assertThat(access.findRoleDelegations(adminRoleId)).isEmpty();
+            assertThat(manager.request("PUT", target + "/roles", Map.of("roleIds", List.of()), true).status()).isEqualTo(403);
+            assertThat(owner.request("PUT", role, Map.of("permissionIds", List.of()), true).status()).isEqualTo(200);
+            assertThat(access.findRoleDelegations(adminRoleId)).isEmpty();
+            assertThat(owner.request("PUT", target + "/roles", Map.of("roleIds", List.of()), true).status()).isEqualTo(200);
         }
     }
 
@@ -1932,7 +2025,11 @@ class WallaceWhocoolApplicationTests {
     }
 
     private long createAccount(String username, long roleId) {
-        var user = users.create(username, username.contains("@") ? username : null, "测试用户", passwords.encode(PASSWORD));
+        return createAccount(username, roleId, null);
+    }
+
+    private long createAccount(String username, long roleId, Long createdByUserId) {
+        var user = users.create(username, passwords.encode(PASSWORD), createdByUserId);
         access.assignRole(user.id(), roleId);
         return user.id();
     }

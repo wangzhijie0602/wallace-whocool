@@ -2,6 +2,7 @@ package com.wallace.whocool.mapper;
 
 import java.util.List;
 import com.wallace.whocool.entity.UserAccount;
+import com.wallace.whocool.vo.AccountOwnerView;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -10,7 +11,13 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface UserMapper {
-    String COLUMNS = "id, username, email, display_name, password_hash, enabled, created_at, credential_version";
+    String COLUMNS = "id, username, password_hash, enabled, created_at, credential_version, created_by_user_id";
+    String USER_SEARCH = """
+         FROM app_users u
+        WHERE (#{superAdmin} OR (u.created_by_user_id = #{actorId}
+            AND NOT EXISTS (SELECT 1 FROM app_protected_accounts a WHERE a.user_id = u.id)))
+          AND username ILIKE #{search}
+        """;
 
     @Select("SELECT " + COLUMNS + " FROM app_users WHERE id = #{id}")
     UserAccount findById(long id);
@@ -20,23 +27,34 @@ public interface UserMapper {
 
     // 通过 RETURNING 读取数据库生成的主键和时间，避免由应用自行推算。
     @Select(value = """
-        INSERT INTO app_users (username, email, display_name, password_hash)
-        VALUES (#{username}, #{email}, #{displayName}, #{passwordHash})
-        RETURNING id, username, email, display_name, password_hash, enabled, created_at, credential_version
-        """, affectData = true)
-    UserAccount create(@Param("username") String username, @Param("email") String email,
-                       @Param("displayName") String displayName, @Param("passwordHash") String passwordHash);
+        INSERT INTO app_users (username, password_hash, created_by_user_id)
+        VALUES (#{username}, #{passwordHash}, #{createdByUserId,jdbcType=BIGINT})
+        RETURNING
+        """ + COLUMNS, affectData = true)
+    UserAccount create(@Param("username") String username, @Param("passwordHash") String passwordHash,
+                       @Param("createdByUserId") Long createdByUserId);
+
+    @Select("SELECT " + COLUMNS + USER_SEARCH + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}")
+    List<UserAccount> findPage(@Param("search") String search, @Param("size") int size,
+                               @Param("offset") long offset, @Param("actorId") long actorId,
+                               @Param("superAdmin") boolean superAdmin);
+
+    @Select("SELECT count(*)" + USER_SEARCH)
+    long count(@Param("search") String search, @Param("actorId") long actorId, @Param("superAdmin") boolean superAdmin);
+
+    @Select("SELECT id, username FROM app_users WHERE id = #{id}")
+    AccountOwnerView findOwner(long id);
 
     @Select("""
-        SELECT id, username, email, display_name, password_hash, enabled, created_at, credential_version FROM app_users
-        WHERE username ILIKE #{search} OR email ILIKE #{search} OR display_name ILIKE #{search}
-        ORDER BY id DESC LIMIT #{size} OFFSET #{offset}
+        SELECT u.id, u.username FROM app_users u
+        WHERE u.enabled AND EXISTS (SELECT 1 FROM app_protected_accounts a WHERE a.user_id = u.id)
+        ORDER BY u.username
         """)
-    List<UserAccount> findPage(@Param("search") String search, @Param("size") int size,
-                               @Param("offset") long offset);
+    List<AccountOwnerView> findEligibleOwners();
 
-    @Select("SELECT count(*) FROM app_users WHERE username ILIKE #{search} OR email ILIKE #{search} OR display_name ILIKE #{search}")
-    long count(String search);
+    // V51 initializes the management scope from the creator. A super administrator can reassign it.
+    @Update("UPDATE app_users SET created_by_user_id = #{ownerId} WHERE id = #{id}")
+    void updateOwner(@Param("id") long id, @Param("ownerId") long ownerId);
 
     @Update("UPDATE app_users SET enabled = #{enabled}, credential_version = credential_version + 1 WHERE id = #{id}")
     void setEnabled(@Param("id") long id, @Param("enabled") boolean enabled);
@@ -44,9 +62,8 @@ public interface UserMapper {
     @Delete("DELETE FROM spring_session WHERE principal_name = #{username}")
     void deleteSessions(String username);
 
-    @Update("UPDATE app_users SET email = #{email}, username = #{username}, display_name = #{displayName}, credential_version = credential_version + 1 WHERE id = #{id}")
-    void updateProfile(@Param("id") long id, @Param("email") String email,
-                       @Param("username") String username, @Param("displayName") String displayName);
+    @Update("UPDATE app_users SET username = #{username}, credential_version = credential_version + 1 WHERE id = #{id}")
+    void updateUsername(@Param("id") long id, @Param("username") String username);
 
     @Update("UPDATE app_users SET password_hash = #{hash}, credential_version = credential_version + 1 WHERE id = #{id}")
     void updatePassword(@Param("id") long id, @Param("hash") String hash);

@@ -2,16 +2,15 @@ import type { Worksheet, CellValue } from 'exceljs'
 import type { TableCell, TDocumentDefinitions } from 'pdfmake/interfaces'
 import type { InventoryMaterial, Numeric } from '../types/inventory'
 import type { LedgerExportData } from './inventory-export'
-import { inputColumns, ledgerColumns } from './inventory-calculator'
+import { inputColumns, isLedgerMoneyColumn, ledgerColumns } from './inventory-calculator'
 
-const ledgerHeaders = ['名称', ...ledgerColumns.map(([, label]) => label)]
 const sourceHeaders = ['序号', '物料编码', '名称', '单位', '实盘数量', '理论数量', '调整后数量', '账面数量']
-const ledgerWidths = [42, ...ledgerColumns.map(([column]) => ['J', 'K', 'L', 'M', 'N'].includes(column) ? 16 : 12)]
+const ledgerHeaders = (data: LedgerExportData) => ['名称', ...data.columns.map(([, label]) => label)]
+const ledgerWidths = (data: LedgerExportData) => [42, ...data.columns.map(([column]) => ['J', 'K', 'L', 'M', 'N'].includes(column) ? 16 : 12)]
 type LedgerColumn = typeof ledgerColumns[number][0]
 // 存储键保持稳定，Excel 的实际列随显示顺序变化。
 const excelColumns = Object.fromEntries(ledgerColumns.map(([column], index) => [column, String.fromCharCode(66 + index)])) as Record<LedgerColumn, string>
-const lastExcelColumn = excelColumns.P
-const moneyColumn = (column: LedgerColumn) => column === 'O' || column === 'P'
+const lastExcelColumn = (data: LedgerExportData) => excelColumns[data.columns.at(-1)![0]]
 const sourceWidths = [14, 18, 38, 14, 14, 14, 14, 14]
 const theme = { text: '20283E', header: '24374C', adjustmentHeader: '63477E', border: 'CAD4E0', negative: 'C43C45' }
 const rowLabel = (source: InventoryMaterial) => `${source.index + 1}-${source.name}${source.unit ? `（${source.unit}）` : ''}`
@@ -59,7 +58,7 @@ function formulas(row: number): Record<string, string> {
 }
 
 function prepareSheet(sheet: Worksheet, data: LedgerExportData, raw: boolean) {
-  const headers = raw ? sourceHeaders : ledgerHeaders, widths = raw ? sourceWidths : ledgerWidths
+  const headers = raw ? sourceHeaders : ledgerHeaders(data), widths = raw ? sourceWidths : ledgerWidths(data)
   const headerRow = raw ? 1 : 3
   if (!raw) {
     sheet.mergeCells(1, 1, 1, headers.length)
@@ -80,7 +79,7 @@ function prepareSheet(sheet: Worksheet, data: LedgerExportData, raw: boolean) {
   })
   widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width })
   sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: Math.max(headerRow, data.rows.length + headerRow), column: headers.length } }
-  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: `1:${headerRow}`, printArea: `A1:${raw ? 'H' : lastExcelColumn}${data.rows.length + headerRow}` }
+  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: `1:${headerRow}`, printArea: `A1:${raw ? 'H' : lastExcelColumn(data)}${data.rows.length + headerRow}` }
   sheet.headerFooter.oddFooter = '&L' + data.storeName.replace(/&/g, '&&') + '&R第 &P 页 / 共 &N 页'
 }
 
@@ -95,25 +94,26 @@ export async function exportLedgerExcel(data: LedgerExportData) {
   const raw = workbook.addWorksheet('原始数据', { views: [{ state: 'frozen', ySplit: 1 }], properties: { tabColor: { argb: 'FF' + theme.adjustmentHeader } } })
   prepareSheet(sheet, data, false)
   prepareSheet(raw, data, true)
+  const widths = ledgerWidths(data)
   for (const [index, item] of data.rows.entries()) {
     const rowNumber = index + 4, snapshot = precise.has(item.source.index), rowFormulas = formulas(rowNumber)
     const values: CellValue[] = [rowLabel(item.source), ...item.cells.map((value, position) => {
-      const formula = rowFormulas[ledgerColumns[position]![0]]
+      const formula = rowFormulas[data.columns[position]![0]]
       const result = excelNumber(value)
       return formula && !snapshot ? { formula, result: result ?? '' } : result
     })]
     const row = sheet.addRow(values)
     const textWidth = [...rowLabel(item.source)].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0)
-    const numericLines = Math.max(1, ...item.cells.map((value, position) => Math.ceil((value?.length ?? 0) / ledgerWidths[position + 1]!)))
+    const numericLines = Math.max(1, ...item.cells.map((value, position) => Math.ceil((value?.length ?? 0) / widths[position + 1]!)))
     row.height = Math.max(25, Math.ceil(textWidth / 42) * 14 + 6, snapshot ? numericLines * 14 + 6 : 25)
     if (snapshot) row.getCell(1).note = '本行包含超过 Excel 15 位有效数字的值，按网页当前结果保留为只读快照。请在网页修改后重新导出。'
-    for (let column = 1; column <= ledgerHeaders.length; column++) {
+    for (let column = 1; column <= widths.length; column++) {
       const cell = row.getCell(column), input = inputColumns.includes(ledgerColumns[column - 2]?.[0] as typeof inputColumns[number])
       cell.font = { name: 'Microsoft YaHei', size: 10, color: { argb: 'FF' + (snapshot && column > 1 && item.cells[column - 2]?.startsWith('-') ? theme.negative : theme.text) } }
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + bodyColor(index, column) } }
       cell.alignment = { vertical: 'middle', horizontal: column === 1 ? 'left' : 'right', wrapText: true }
       cell.numFmt = snapshot && column > 1 && typeof excelNumber(item.cells[column - 2] ?? null) === 'string'
-        ? '@' : column > 1 && moneyColumn(ledgerColumns[column - 2]![0]) ? '0.00;[Red]-0.00;0.00' : 'General'
+        ? '@' : column > 1 && isLedgerMoneyColumn(data.columns[column - 2]![0]) ? '0.00;[Red]-0.00;0.00' : 'General'
       cell.protection = { locked: !input || snapshot }
       cell.border = Object.fromEntries(['top', 'bottom', 'left', 'right'].map((side) => [side, { style: 'thin', color: { argb: 'FF' + theme.border } }]))
     }
@@ -129,7 +129,7 @@ export async function exportLedgerExcel(data: LedgerExportData) {
       cell.border = row.getCell(1).border
     }
   }
-  if (data.rows.length) sheet.addConditionalFormatting({ ref: `H4:${lastExcelColumn}${data.rows.length + 3}`, rules: [{ type: 'cellIs', operator: 'lessThan', formulae: [0], priority: 1, style: { font: { color: { argb: 'FF' + theme.negative } } } }] })
+  if (data.rows.length) sheet.addConditionalFormatting({ ref: `H4:${lastExcelColumn(data)}${data.rows.length + 3}`, rules: [{ type: 'cellIs', operator: 'lessThan', formulae: [0], priority: 1, style: { font: { color: { argb: 'FF' + theme.negative } } } }] })
   for (const target of [sheet, raw]) await target.protect('123456', { autoFilter: true, selectLockedCells: true, selectUnlockedCells: true, spinCount: 10000 })
   sheet.getCell('A1').note = '工作表保护口令：123456。保护用于避免误改来源数据和公式，不用于数据加密。'
   const buffer = await workbook.xlsx.writeBuffer()
@@ -164,10 +164,10 @@ export async function exportLedgerPdf(data: LedgerExportData) {
     footer: (page, count) => ({ text: `${data.storeName} · 第 ${page} / ${count} 页`, alignment: 'right', margin: [24, 8, 24, 0], fontSize: 8, color: '#75827b' }),
     content: [
       { text: data.name, fontSize: 16, margin: [0, 0, 0, 20] },
-      { table: { headerRows: 1, dontBreakRows: true, widths: widths(ledgerWidths),
-        body: [header(ledgerHeaders), ...data.rows.map((item, index): TableCell[] => [
+      { table: { headerRows: 1, dontBreakRows: true, widths: widths(ledgerWidths(data)),
+        body: [header(ledgerHeaders(data)), ...data.rows.map((item, index): TableCell[] => [
           { text: rowLabel(item.source), fillColor: '#' + bodyColor(index, 1) },
-          ...item.cells.map((value, position): TableCell => ({ text: moneyColumn(ledgerColumns[position]![0]) ? money(value) : value ?? '', fillColor: '#' + bodyColor(index, position + 2), alignment: 'right', color: '#' + (value?.startsWith('-') ? theme.negative : theme.text) })),
+          ...item.cells.map((value, position): TableCell => ({ text: isLedgerMoneyColumn(data.columns[position]![0]) ? money(value) : value ?? '', fillColor: '#' + bodyColor(index, position + 2), alignment: 'right', color: '#' + (value?.startsWith('-') ? theme.negative : theme.text) })),
         ])],
       }, layout },
       { pageBreak: 'before', table: { headerRows: 1, dontBreakRows: true, widths: widths(sourceWidths),

@@ -14,10 +14,10 @@ export function excelQuantity(value: string | null): ExportCell {
   return digits <= 15 ? Number(value) : value
 }
 
-function reports(summary: DemandSummary, excel: boolean): Report[] {
+function reports(summary: DemandSummary, excel: boolean, showPrices: boolean): Report[] {
   const numeric = excel ? excelQuantity : quantity
   const amount = (value: string | null) => value === null ? '-' : numeric(formatAmount(value))
-  return [
+  const reports: Report[] = [
     { title: '货物汇总', headers: ['配送编码', '货物名称', '规格', '配送数量', '配送单位', '数量', '单价'],
       widths: [15, 33, 48, 16, 15, 29, 26], align: ['center', 'left', 'left', 'right', 'center', 'right', 'right'],
       rows: summary.goods.map(row => [row.code, row.name, row.specification || '—', numeric(row.quantity), row.unit || '—',
@@ -30,6 +30,11 @@ function reports(summary: DemandSummary, excel: boolean): Report[] {
           : info.upBillNo && info.upBillNo !== info.billNo ? `${info.upBillNo}\n${info.billNo}` : info.billNo,
         info.deliverDate, line.code, line.name, numeric(line.quantity), line.unit || '—', numeric(line.price), amount(line.amount)])) },
   ]
+  if (showPrices) return reports
+  return reports.map(({ title, headers, widths, align, rows }) => ({
+    title, headers: headers.slice(0, 6), widths: widths.slice(0, 6),
+    align: align.slice(0, 6), rows: rows.map(row => row.slice(0, 6)),
+  }))
 }
 
 export function download(blob: Blob, name: string) {
@@ -40,16 +45,16 @@ export function download(blob: Blob, name: string) {
 }
 const filename = () => `货物汇总_${new Date().toISOString().replace(/[:.]/g, '-')}`
 
-export async function exportDemandExcel(summary: DemandSummary) {
+export async function exportDemandExcel(summary: DemandSummary, showPrices: boolean) {
   const { default: ExcelJS } = await import('exceljs')
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Wallace WhoCool'; workbook.title = '货物汇总'
-  for (const report of reports(summary, true)) {
+  for (const report of reports(summary, true, showPrices)) {
     const sheet = workbook.addWorksheet(report.title, { views: [{ state: 'frozen', ySplit: 1 }] })
     sheet.columns = report.headers.map((header, index) => ({ header, width: report.widths[index] }))
     sheet.addRows(report.rows)
     sheet.autoFilter = `A1:${String.fromCharCode(64 + report.headers.length)}${Math.max(1, sheet.rowCount)}`
-    if (report.title === '货物汇总') summary.goods.forEach((row, index) => {
+    if (showPrices && report.title === '货物汇总') summary.goods.forEach((row, index) => {
       if (row.priceVaries) sheet.getCell(index + 2, 7).note = '加权均价：按汇总金额与配送数量计算。'
     })
     sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' }
@@ -72,11 +77,11 @@ export async function exportDemandExcel(summary: DemandSummary) {
   download(new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename() + '.xlsx')
 }
 
-export async function exportDemandPdf(summary: DemandSummary) {
+export async function exportDemandPdf(summary: DemandSummary, showPrices: boolean) {
   const { default: pdfMake } = await import('pdfmake/build/pdfmake')
   const font = new URL(`${import.meta.env.BASE_URL}fonts/NotoSansCJKsc-Regular.otf`, location.origin).href
   pdfMake.addFonts({ NotoCJK: { normal: font, bold: font, italics: font, bolditalics: font } })
-  const content: Content[] = reports(summary, false).flatMap((report, index): Content[] => {
+  const content: Content[] = reports(summary, false, showPrices).flatMap((report, index): Content[] => {
     const available = 841.89 - 48 - report.headers.length * 8 - (report.headers.length + 1) * .4
     const weight = report.widths.reduce((sum, width) => sum + width, 0)
     return [

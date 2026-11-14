@@ -10,7 +10,7 @@ async function setup(page: Page) {
   const stores = new Map([[3, [11, 22]], [4, [33, 44]]])
   const calls: { module: string; account: number }[] = []
   let listings = 0
-  const user = () => ({ id: userId, username: `member${userId}`, displayName: `用户${userId}`,
+  const user = () => ({ id: userId, username: `member${userId}`,
     roles: ['USER'], permissions: ['inventory:access', 'demand:access', 'sales:access', 'scrap:access', 'marinade:access', 'work-hours:access', 'schedules:access'], directPermissions: [], enabled: true, superAdmin: false })
   await page.context().route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
@@ -38,7 +38,7 @@ async function setup(page: Page) {
 
 async function login(page: Page, userId: number) {
   await accountAction(page, '退出登录')
-  await page.getByLabel('登录账号', { exact: true }).fill(String(userId))
+  await page.getByLabel('用户名', { exact: true }).fill(String(userId))
   await page.getByLabel('密码', { exact: true }).fill('test-password')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(selector(page)).toBeEnabled()

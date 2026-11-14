@@ -21,7 +21,7 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '测试用户', roles: ['USER'], permissions: ['sales:access'], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: ['sales:access'], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.noAccounts ? [] : [11, 22].map(id => ({ id, username: `store${id}`, remark: `门店${id}`, createdAt: '', updatedAt: '' })), total: options.noAccounts ? 0 : 2 } })
     const listing = path.match(/^\/manyibao-accounts\/(\d+)\/sales$/)

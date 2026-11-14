@@ -5,6 +5,11 @@ import type { DemandSummary } from '../types/demand'
 import DemandLedgerDialog from './DemandLedgerDialog.vue'
 import { exportDemandExcel, exportDemandPdf } from '../utils/demand-export'
 import { formatUnitPrice } from '../utils/demand-price'
+import { useAuthStore } from '../stores/auth'
+import { viewUnitPricePermission } from '../utils/roles'
+
+const auth = useAuthStore()
+const showPrices = computed(() => auth.can(viewUnitPricePermission))
 const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
@@ -15,7 +20,7 @@ async function exportSummary(format: 'excel' | 'pdf') {
   // 捕获完整数据，搜索和切换页签不会改变本次导出的内容。
   const summary = JSON.parse(JSON.stringify(props.summary)) as DemandSummary
   exporting.value = format; exportError.value = ''
-  try { await (format === 'excel' ? exportDemandExcel(summary) : exportDemandPdf(summary)) }
+  try { await (format === 'excel' ? exportDemandExcel(summary, showPrices.value) : exportDemandPdf(summary, showPrices.value)) }
   catch { exportError.value = '导出失败，请重试。' }
   finally { exporting.value = null }
 }
@@ -50,8 +55,8 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
       </div>
       <div class="summary-scroll">
         <table v-if="tab === 'goods'" class="summary-table summary-goods-table" aria-label="货物汇总">
-          <thead><tr><th>配送编码</th><th class="textual">货物名称</th><th class="textual">规格</th><th class="numeric">配送数量</th><th>配送单位</th><th class="numeric">数量</th><th class="numeric">单价</th></tr></thead>
-          <tbody><tr v-for="row in goods" :key="row.code + ':' + row.unit"><td>{{ row.code }}</td><td class="textual">{{ row.name }}</td><td class="textual">{{ row.specification || '—' }}</td><td class="numeric">{{ number(row.quantity) }}</td><td>{{ row.unit || '—' }}</td><td class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td><td class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td></tr></tbody>
+          <thead><tr><th>配送编码</th><th class="textual">货物名称</th><th class="textual">规格</th><th class="numeric">配送数量</th><th>配送单位</th><th class="numeric">数量</th><th v-if="showPrices" class="numeric">单价</th></tr></thead>
+          <tbody><tr v-for="row in goods" :key="row.code + ':' + row.unit"><td>{{ row.code }}</td><td class="textual">{{ row.name }}</td><td class="textual">{{ row.specification || '—' }}</td><td class="numeric">{{ number(row.quantity) }}</td><td>{{ row.unit || '—' }}</td><td class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td><td v-if="showPrices" class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td></tr></tbody>
         </table>
         <table v-else class="summary-table" aria-label="货物来源明细">
           <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th>货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th></tr></thead>

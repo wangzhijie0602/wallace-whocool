@@ -20,7 +20,7 @@ test('unit prices adapt precision for small values without floating point loss',
   expect(formatAmount('2.5')).toBe('2.50')
   expect(formatAmount('1.005')).toBe('1.01')
 })
-const user = { id: 3, username: 'member@example.com', displayName: '普通成员', roles: ['USER'], permissions: ['demand:access'], directPermissions: [], enabled: true }
+const user = { id: 3, username: 'member@example.com', roles: ['USER'], permissions: ['demand:access', 'goods:price:view'], directPermissions: [], enabled: true }
 function delivery(index: number, account = 11): DemandDelivery {
   return { id: String(9000 + index), storeId: String(account), storeName: '门店' + account,
     billNo: 'PS' + index, upBillNo: index < 2 || index === 30 ? 'YH-MERGED' : '',
@@ -28,7 +28,7 @@ function delivery(index: number, account = 11): DemandDelivery {
     supplierId: index < 2 || index === 30 ? '1' : '2', supplierName: index < 2 || index === 30 ? '供应商甲' : '供应商乙',
     billType: index < 2 || index === 30 ? 'YQS' : 'DQS' }
 }
-type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger }
+type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean }
 async function setup(page: Page, options: Options = {}) {
   let release = () => {}, failed = false, summaryFailed = false, reportFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -42,7 +42,7 @@ async function setup(page: Page, options: Options = {}) {
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: user })
+    if (path === '/auth/me') return route.fulfill({ json: options.hidePrices ? { ...user, permissions: ['demand:access'] } : user })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
     const reportMatch = path.match(/^\/manyibao-accounts\/(\d+)\/demand\/report-unmatched$/)
@@ -546,6 +546,22 @@ test('summaries automatically handle missing data without a manual report reques
   await expect.poll(() => details.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   expect(summaries).toHaveLength(1)
   expect(reports).toHaveLength(0)
+})
+
+test('无查看单价权限时，要货汇总和 Excel 都保留数量并省略价格', async ({ page }) => {
+  await setup(page, { hidePrices: true })
+  await page.goto('/demand')
+  await loadTwoPageFixture(page)
+  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('columnheader', { name: '数量', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('columnheader', { name: '单价', exact: true })).toHaveCount(0)
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: '导出 Excel', exact: true }).click()
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.readFile((await (await download).path())!)
+  expect(workbook.worksheets.map(sheet => sheet.columnCount)).toEqual([6, 6])
+  expect(workbook.getWorksheet('明细')!.getCell('E1').value).toBe('配送数量')
 })
 
 test('exports complete goods and details despite search and aligns actions to the right', async ({ page }, testInfo) => {

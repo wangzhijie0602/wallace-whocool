@@ -6,7 +6,7 @@ export const employeeId = '22222222-2222-4222-8222-222222222222'
 export const otherId = '33333333-3333-4333-8333-333333333333'
 export const dayId = '44444444-4444-4444-8444-444444444444'
 export const nightId = '55555555-5555-4555-8555-555555555555'
-const user = { id: 1, username: 'member', email: 'member@example.com', displayName: '测试用户', enabled: true, createdAt: '2026-10-01T00:00:00Z', roles: ['USER'], permissions: ['schedules:access'] }
+const user = { id: 1, username: 'member', enabled: true, createdAt: '2026-10-01T00:00:00Z', roles: ['USER'], permissions: ['schedules:access'] }
 export function plan(): ScheduleDetail {
   return {
     record: { id: planId, name: '人民路店 · 第 1 周排班', version: 0, startDate: '2026-11-02', endDate: '2026-11-08', status: 'DRAFT', employeeCount: 2, assignedDays: 0, plannedMinutes: 0, createdAt: '2026-11-01T02:00:00Z', updatedAt: '2026-11-01T02:00:00Z' },

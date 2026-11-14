@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { openNavigationMenu } from './helpers/main-navigation'
 import path from 'node:path'
 
-const owner = { id: 1, username: 'renamed-owner', displayName: '超级管理员', email: null, enabled: true, superAdmin: true, createdAt: '2026-10-27T00:00:00Z', roles: ['SUPER_ADMIN'], permissions: ['users:read','users:write','roles:read','roles:write','catalog:manage'], directPermissions: [] }
+const owner = { id: 1, username: 'renamed-owner', enabled: true, superAdmin: true, createdAt: '2026-10-27T00:00:00Z', roles: ['SUPER_ADMIN'], permissions: ['users:manage','roles:read','roles:write','catalog:manage'], directPermissions: [] }
 const field = (name: string, label: string, required = false, editable = true, type = 'text') => ({ name, label, required, editable, type })
 const tables = [
   { name:'catalog_pending_items',label:'待完善',description:'待补齐资料',editable:false,keys:['id'],generatedKey:true,fields:[field('target_label','资料类型',false,false),field('record_code','编码',false,false),field('record_name','名称',false,false),field('missing_labels','待补内容',false,false),field('created_at','上报时间',false,false)] },
@@ -111,7 +111,7 @@ for (const identity of ['普通用户','其他管理员']) {
     await page.goto('/catalog')
     await expect(page).toHaveURL('/')
     const administration = await openNavigationMenu(page, '网站管理')
-    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '权限管理'])
+    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理'])
     expect(state.calls()).toBe(0)
   })
 }
@@ -122,7 +122,7 @@ test('admin 可以搜索、翻页和增删改，编辑不会改变编码', async
   await setup(page)
   await page.goto('/')
   const administration = await openNavigationMenu(page, '网站管理')
-  await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '权限管理', '货物资料'])
+  await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理', '货物资料'])
   await administration.getByRole('menuitem', { name: '货物资料', exact: true }).click()
   await expect(page.getByRole('navigation',{name:'资料分类'})).toBeVisible()
   await expect(page.getByText('共 21 条')).toBeVisible()

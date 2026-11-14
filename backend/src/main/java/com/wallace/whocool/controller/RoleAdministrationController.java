@@ -25,16 +25,17 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 @RequestMapping("/admin")
 public class RoleAdministrationController {
     private final RoleAdministrationService roles;
-
-    public RoleAdministrationController(RoleAdministrationService roles) { this.roles = roles; }
+    public RoleAdministrationController(RoleAdministrationService roles) {
+        this.roles = roles;
+    }
 
     @GetMapping("/roles")
-    @PreAuthorize("hasAuthority('roles:read') or hasAuthority('users:write')")
-    public List<RoleView> list() { return roles.list(); }
+    @PreAuthorize("hasAuthority('roles:read') or hasAuthority('users:manage')")
+    public List<RoleView> list(@AuthenticationPrincipal SessionPrincipal actor) { return roles.list(actor.id()); }
 
     @GetMapping("/permissions")
-    @PreAuthorize("hasAuthority('roles:read') or hasAuthority('users:write')")
-    public List<Permission> permissions() { return roles.permissions(); }
+    @PreAuthorize("hasAuthority('roles:write')")
+    public List<Permission> permissions(@AuthenticationPrincipal SessionPrincipal actor) { return roles.permissions(actor.id()); }
 
     @PostMapping("/roles")
     @ResponseStatus(HttpStatus.CREATED)

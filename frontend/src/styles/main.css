@@ -382,14 +382,10 @@ h2 {
   padding: 18px 20px;
 }
 .user-cell {
-  display: grid;
-  gap: 6px;
+  overflow-wrap: anywhere;
 }
 .user-cell strong {
   font-weight: 500;
-}
-.user-cell small {
-  color: #75827b;
 }
 .table-pagination {
   display: flex;

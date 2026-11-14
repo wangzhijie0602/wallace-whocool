@@ -50,14 +50,14 @@ async function submit() {
     />
     <form class="account-form" @submit.prevent="submit">
       <label for="account">
-        登录账号
+        用户名
         <input
           id="account"
           v-model="form.account"
           type="text"
           autocomplete="username"
           maxlength="254"
-          placeholder="邮箱或管理员用户名"
+          placeholder="请输入用户名"
           required
           :disabled="pending"
         />

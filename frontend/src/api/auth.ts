@@ -7,10 +7,8 @@ export const authApi = {
     http.post<CurrentUser>('/auth/login', credentials),
   logout: () => http.post<void>('/auth/logout'),
   updateProfile: (profile: {
-    email: string
-    displayName: string
+    username: string
     currentPassword: string
-    username?: string
   }) => http.put<void>('/account/profile', profile),
   changePassword: (password: {
     currentPassword: string

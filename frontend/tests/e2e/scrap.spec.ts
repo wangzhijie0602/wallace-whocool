@@ -30,13 +30,13 @@ function bill(index: number, account = 11): ScrapBill {
   return { id: String(9000 + index), storeId: String(account), storeName: '门店' + account, billNo: 'BF' + index,
     billDate: index === 0 ? '2026-10-29' : '2026-09-28', status: 'approved', reason: '过期', amount: '1.005' }
 }
-async function setup(page: Page, options: { dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[] } = {}) {
+async function setup(page: Page, options: { dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[]; hidePrices?: boolean } = {}) {
   const calls: { account: number; page: number }[] = [], summaries: { account: number; ids: string[] }[] = []
   let release = () => {}, failed = false, summaryFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', displayName: '普通成员', roles: ['USER'], permissions: ['scrap:access'], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: options.hidePrices ? ['scrap:access'] : ['scrap:access', 'goods:price:view'], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
     const query = path.match(/^\/manyibao-accounts\/(\d+)\/scrap\/query$/)
@@ -253,6 +253,21 @@ test('审核中单据列表和明细中的占位零金额及单价显示横线',
   const detail = dialog.getByRole('table', { name: '报废来源明细' }).getByRole('row').nth(1)
   await expect(detail.getByRole('cell').nth(7)).toHaveText('-')
   await expect(detail.getByRole('cell').nth(8)).toHaveText('-')
+})
+
+test('无查看单价权限时，报废列表、汇总和明细都隐藏价格', async ({ page }) => {
+  await setup(page, { reference: true, total: 1, hidePrices: true })
+  await page.goto('/scrap?accountId=11')
+  const list = page.getByRole('table', { name: '报废单据' })
+  await expect(list.getByRole('columnheader', { name: '报废金额（元）' })).toHaveCount(0)
+  await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('columnheader', { name: '报废数量' })).toBeVisible()
+  await expect(dialog.getByRole('columnheader', { name: '报废金额（元）' })).toHaveCount(0)
+  await expect(dialog.getByLabel('报废金额合计', { exact: true })).toHaveCount(0)
+  await dialog.getByRole('tab', { name: '报废明细' }).click()
+  await expect(dialog.getByRole('columnheader', { name: '数量', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('columnheader', { name: /单价|金额/ })).toHaveCount(0)
 })
 
 test('已审核单据真实零金额仍显示0.00', async ({ page }) => {

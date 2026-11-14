@@ -25,7 +25,7 @@ import {
   formatQuantity,
   inputColumns,
   invalidQuantity,
-  ledgerColumns,
+  visibleLedgerColumns,
   parseQuantity,
 } from '../utils/inventory-calculator'
 import { errorMessage } from '../api/errors'
@@ -37,8 +37,12 @@ import InventoryCalculator from './InventoryCalculator.vue'
 import InventoryImportDrawer from './InventoryImportDrawer.vue'
 import type { InventoryImportKind, InventoryImportPayload } from '../utils/inventory-import'
 import { useAuthStore } from '../stores/auth'
+import { viewUnitPricePermission } from '../utils/roles'
 
 const auth = useAuthStore()
+const showPrices = computed(() => auth.can(viewUnitPricePermission))
+const displayedColumns = computed(() => visibleLedgerColumns(showPrices.value))
+const editableColumns = computed(() => inputColumns.filter(column => showPrices.value || column !== 'O'))
 const props = defineProps<{
   account: ManyibaoAccount
   document?: InventoryDocument
@@ -240,7 +244,8 @@ async function save() {
     for (const row of value.rows) {
       const cells: Record<string, string | null> = {}
       for (const column of inputColumns) {
-        const amount = parseQuantity(inputs[row.source.index]?.[column] || '')
+        const input = column === 'O' && !showPrices.value ? row.inputs.O : inputs[row.source.index]?.[column]
+        const amount = parseQuantity(input || '')
         if (amount !== null) cells[column] = formatQuantity(amount)
       }
       if (Object.keys(cells).length) values[row.source.index] = cells
@@ -274,7 +279,7 @@ async function exportFile(format: 'excel' | 'pdf') {
   if (!ledger.value || busy.value || exporting.value) return
   let data
   try {
-    data = captureLedgerExport(ledger.value, inputs, account.value.username, dirty.value)
+    data = captureLedgerExport(ledger.value, inputs, account.value.username, dirty.value, showPrices.value)
   } catch {
     error.value = '请先修正标红单元格中的无效数字，再保存为文件。'
     return
@@ -322,7 +327,7 @@ function focusCell(index: number, column: string) {
 function keydown(event: KeyboardEvent, index: number, column: string) {
   const rows = visibleRows.value,
     position = rows.findIndex((row) => row.source.index === index),
-    col = inputColumns.findIndex((item) => item === column)
+    col = editableColumns.value.findIndex((item) => item === column)
   if (
     event.key === 'Enter' ||
     event.key === 'ArrowDown' ||
@@ -340,7 +345,7 @@ function keydown(event: KeyboardEvent, index: number, column: string) {
         : input.selectionStart !== input.value.length)
     )
       return
-    const next = inputColumns[col + (event.key === 'ArrowLeft' ? -1 : 1)]
+    const next = editableColumns.value[col + (event.key === 'ArrowLeft' ? -1 : 1)]
     if (next) {
       event.preventDefault()
       focusCell(index, next)
@@ -359,12 +364,12 @@ function paste(event: ClipboardEvent, index: number, column: string) {
   const rowStart = visibleRows.value.findIndex(
       (row) => row.source.index === index,
     ),
-    colStart = inputColumns.findIndex((item) => item === column)
+    colStart = editableColumns.value.findIndex((item) => item === column)
   if (
     rowStart + lines.length > visibleRows.value.length ||
     lines.some(
       (line) =>
-        colStart + line.length > inputColumns.length || line.some(invalidQuantity),
+        colStart + line.length > editableColumns.value.length || line.some(invalidQuantity),
     )
   ) {
     error.value = '粘贴范围超出可填写区域或包含无效数字，未修改单元格。'
@@ -373,7 +378,7 @@ function paste(event: ClipboardEvent, index: number, column: string) {
   lines.forEach((line, offset) =>
     line.forEach((value, col) => {
       inputs[visibleRows.value[rowStart + offset]!.source.index]![
-        inputColumns[colStart + col]!
+        editableColumns.value[colStart + col]!
       ] = value.trim()
     }),
   )
@@ -496,7 +501,7 @@ defineExpose({ confirmClose: discard })
             <p>{{ row.source.code }} · {{ row.source.unit }}</p>
           </header>
           <dl class="inventory-card-fields">
-            <div v-for="[column, label] in ledgerColumns" :key="column">
+            <div v-for="[column, label] in displayedColumns" :key="column">
               <dt>{{ label }}</dt>
               <dd>
                 <InventoryLedgerCell
@@ -520,12 +525,12 @@ defineExpose({ confirmClose: discard })
       </div>
       <div v-else ref="grid" class="inventory-grid-scroll">
         <table class="inventory-grid" aria-label="盘点台账">
-          <colgroup><col style="width: 196px" /><col v-for="[column] in ledgerColumns" :key="column" /></colgroup>
+          <colgroup><col style="width: 196px" /><col v-for="[column] in displayedColumns" :key="column" /></colgroup>
           <thead>
             <tr>
               <th scope="col">物料 / 单位</th>
               <th
-                v-for="[column, label] in ledgerColumns"
+                v-for="[column, label] in displayedColumns"
                 :key="column"
                 :data-label="label"
                 scope="col"
@@ -541,7 +546,7 @@ defineExpose({ confirmClose: discard })
                 <small>{{ row.source.code }} · {{ row.source.unit }}</small>
               </th>
               <td
-                v-for="[column, label] in ledgerColumns"
+                v-for="[column, label] in displayedColumns"
                 :key="column"
                 :data-label="label"
                 :class="{

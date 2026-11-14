@@ -26,7 +26,7 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(AuthenticationException.class)
     ResponseEntity<ApiError> authenticationError() {
-        return ResponseEntity.status(401).body(new ApiError("INVALID_CREDENTIALS", "邮箱或密码错误，或账号不可用"));
+        return ResponseEntity.status(401).body(new ApiError("INVALID_CREDENTIALS", "用户名或密码错误，或账号不可用"));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

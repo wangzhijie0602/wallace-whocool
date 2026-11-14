@@ -136,6 +136,136 @@ class UserModuleMigrationTests {
         }
     }
 
+    @Test
+    void v48UpgradePreservesBusinessGrantsAndRequiresExplicitRoleDelegation() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("48");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                jdbc.update("""
+                    INSERT INTO app_users(id, username, display_name, password_hash) VALUES
+                    (901, 'legacy-manager@example.com', '旧管理员', 'hash'),
+                    (902, 'legacy-user@example.com', '旧用户', 'hash'),
+                    (903, 'legacy-peer@example.com', '旧用户二', 'hash')
+                    """);
+                jdbc.update("INSERT INTO app_user_roles SELECT 901, id FROM app_roles WHERE code = 'ADMIN'");
+                jdbc.update("""
+                    INSERT INTO app_user_permissions (user_id, permission_id)
+                    SELECT u.id, p.id FROM app_users u CROSS JOIN app_permissions p
+                    WHERE u.id IN (902, 903) AND p.code IN ('catalog:manage', 'users:write', 'roles:write')
+                    """);
+                var oldRolePermissions = jdbc.queryForList("""
+                    SELECT p.code FROM app_role_permissions rp JOIN app_roles r ON r.id = rp.role_id
+                    JOIN app_permissions p ON p.id = rp.permission_id
+                    WHERE r.code = 'ADMIN' AND p.code NOT IN ('users:write', 'roles:read', 'roles:create', 'roles:write', 'roles:delete')
+                    """, String.class);
+
+                database.migrate("49");
+                assertThat(jdbc.queryForList("""
+                    SELECT p.code FROM app_role_permissions rp JOIN app_roles r ON r.id = rp.role_id
+                    JOIN app_permissions p ON p.id = rp.permission_id WHERE r.code = 'ADMIN'
+                    """, String.class)).containsAll(oldRolePermissions)
+                        .contains("users:create", "users:status", "users:password", "users:delete", "roles:assign")
+                        .doesNotContain("roles:read", "roles:write", "users:write");
+                assertThat(jdbc.queryForList("""
+                    SELECT p.code FROM app_user_roles ur JOIN app_role_permissions rp ON rp.role_id = ur.role_id
+                    JOIN app_permissions p ON p.id = rp.permission_id WHERE ur.user_id = 902
+                    """, String.class)).containsExactlyInAnyOrder(
+                            "catalog:manage", "users:create", "users:status", "users:password", "users:delete", "roles:assign");
+                assertThat(jdbc.queryForObject("SELECT count(DISTINCT role_id) FROM app_user_roles WHERE user_id IN (902, 903)",
+                        Long.class)).isEqualTo(1L);
+                assertThat(jdbc.queryForList("SELECT user_id FROM app_protected_accounts", Long.class))
+                        .containsExactlyInAnyOrder(901L, 902L, 903L);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM app_role_delegations", Long.class)).isZero();
+            }
+        }
+    }
+
+    @Test
+    void v49UpgradeConsolidatesManagementAndKeepsDelegationWithoutPromotingReaders() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("49");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                jdbc.update("""
+                    INSERT INTO app_roles(code, name) VALUES ('READ_ONLY', '仅查看'), ('RESET_ONLY', '旧密码维护')
+                    """);
+                jdbc.update("""
+                    INSERT INTO app_role_permissions(role_id, permission_id)
+                    SELECT r.id, p.id FROM app_roles r CROSS JOIN app_permissions p
+                    WHERE (r.code = 'READ_ONLY' AND p.code = 'users:read')
+                       OR (r.code = 'RESET_ONLY' AND p.code = 'users:password')
+                    """);
+                jdbc.update("""
+                    INSERT INTO app_role_delegations(administrator_role_id, assignable_role_id)
+                    SELECT a.id, u.id FROM app_roles a CROSS JOIN app_roles u WHERE a.code = 'ADMIN' AND u.code = 'USER'
+                    """);
+
+                database.migrate("50");
+
+                assertThat(jdbc.queryForList("""
+                    SELECT r.code FROM app_protected_roles pr JOIN app_roles r ON r.id = pr.id
+                    """, String.class)).containsExactlyInAnyOrder("SUPER_ADMIN", "ADMIN", "RESET_ONLY");
+                assertThat(jdbc.queryForList("""
+                    SELECT p.code FROM app_role_permissions rp JOIN app_roles r ON r.id = rp.role_id
+                    JOIN app_permissions p ON p.id = rp.permission_id WHERE r.code = 'RESET_ONLY'
+                    """, String.class)).containsExactly("users:manage");
+                assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM app_role_delegations d
+                    JOIN app_roles a ON a.id = d.administrator_role_id
+                    JOIN app_roles u ON u.id = d.assignable_role_id WHERE a.code = 'ADMIN' AND u.code = 'USER'
+                    """, Long.class)).isEqualTo(1L);
+            }
+        }
+    }
+
+    @Test
+    void v50UpgradeBackfillsOnlyAccountsWithMatchingCreationAudit() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("50");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                jdbc.update("""
+                    INSERT INTO app_users(id, username, display_name, password_hash, created_at) VALUES
+                    (901, 'creator@example.com', '创建人', 'hash', '2026-01-01T00:00:00Z'),
+                    (902, 'audited@example.com', '有审计', 'hash', '2026-01-02T00:00:00Z'),
+                    (903, 'legacy@example.com', '历史账号', 'hash', '2026-01-03T00:00:00Z'),
+                    (904, 'orphan@example.com', '创建人已删除', 'hash', '2026-01-04T00:00:00Z')
+                    """);
+                jdbc.update("""
+                    INSERT INTO app_access_audit(actor_id, action, target_id, before_value, after_value, occurred_at) VALUES
+                    (901, 'USER_CREATED', 902, 'null', '{}', '2026-01-02T00:00:00Z'),
+                    (901, 'USER_CREATED', 903, 'null', '{}', '2026-01-02T00:00:00Z'),
+                    (999, 'USER_CREATED', 904, 'null', '{}', '2026-01-04T00:00:00Z')
+                    """);
+
+                database.migrate("51");
+
+                assertThat(jdbc.queryForObject("SELECT created_by_user_id FROM app_users WHERE id = 902", Long.class))
+                        .isEqualTo(901L);
+                assertThat(jdbc.queryForList("SELECT id FROM app_users WHERE created_by_user_id IS NULL", Long.class))
+                        .containsExactlyInAnyOrder(901L, 903L, 904L);
+                database.migrate("52");
+                assertThat(jdbc.queryForObject("SELECT to_regclass('app_access_audit') IS NULL", Boolean.class)).isTrue();
+                assertThat(jdbc.queryForObject("SELECT created_by_user_id FROM app_users WHERE id = 902", Long.class))
+                        .isEqualTo(901L);
+                jdbc.update("UPDATE app_users SET email = 'contact@example.com' WHERE id = 902");
+                database.migrate("53");
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*) FROM information_schema.columns
+                        WHERE table_schema = current_schema() AND table_name = 'app_users'
+                            AND column_name IN ('email', 'display_name')
+                        """, Long.class)).isZero();
+                assertThat(jdbc.queryForMap("SELECT username, password_hash, created_by_user_id FROM app_users WHERE id = 902"))
+                        .containsEntry("username", "audited@example.com").containsEntry("password_hash", "hash")
+                        .containsEntry("created_by_user_id", 901L);
+                jdbc.update("DELETE FROM app_users WHERE id = 901");
+                assertThat(jdbc.queryForObject("SELECT created_by_user_id FROM app_users WHERE id = 902", Long.class))
+                        .isNull();
+            }
+        }
+    }
+
     private static class IsolatedDatabase implements AutoCloseable {
         private final String schema = "user_migration_it_" + UUID.randomUUID().toString().replace("-", "");
         private final String url;

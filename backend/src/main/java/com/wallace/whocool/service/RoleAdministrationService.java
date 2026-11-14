@@ -1,6 +1,5 @@
 package com.wallace.whocool.service;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -15,28 +14,36 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import static com.wallace.whocool.service.AccountAuthorization.USER_MANAGEMENT;
 
 @Service
 public class RoleAdministrationService {
     private final AccessMapper access;
     private final AccountAuthorization authorization;
-
     public RoleAdministrationService(AccessMapper access, AccountAuthorization authorization) {
         this.access = access;
         this.authorization = authorization;
     }
 
-    public List<RoleView> list() {
-        return access.findRoles().stream().map(this::view).toList();
+    public List<RoleView> list(long actorId) {
+        if (access.isSuperAdmin(actorId)) return access.findRoles().stream().map(this::view).toList();
+        authorization.requireAuthority(actorId, USER_MANAGEMENT);
+        var assignable = Set.copyOf(access.findAssignableRoleIds(actorId));
+        return access.findRoles().stream().filter(role -> assignable.contains(role.id()))
+                .map(role -> new RoleView(role.id(), role.code(), role.name(), List.of(), List.of(), false, 0, 0, List.of()))
+                .toList();
     }
 
-    public List<Permission> permissions() { return access.findPermissions(); }
+    public List<Permission> permissions(long actorId) {
+        authorization.requireSuperAdmin(actorId);
+        return authorization.configurablePermissions();
+    }
 
     @Transactional
     public RoleView create(long actorId, SaveRoleRequest request) {
         access.lockAccessChanges();
-        authorization.requireAuthority(actorId, "roles:create");
-        authorization.validatePermissions(actorId, request.permissionIds());
+        authorization.requireSuperAdmin(actorId);
+        authorization.validatePermissions(request.permissionIds());
         Role role;
         try {
             String code = "CUSTOM_" + UUID.randomUUID().toString().replace("-", "");
@@ -45,13 +52,15 @@ public class RoleAdministrationService {
             throw duplicateName();
         }
         request.permissionIds().forEach(id -> access.grantPermission(role.id(), id));
+        updateDelegations(role.id(), request.assignableRoleIds());
         return view(role);
     }
 
     @Transactional
     public RoleView update(long actorId, long roleId, SaveRoleRequest request) {
         Role role = lockEditableRole(actorId, roleId);
-        replacePermissions(actorId, role, request.permissionIds());
+        replacePermissions(role, request.permissionIds());
+        updateDelegations(roleId, request.assignableRoleIds());
         try {
             access.renameRole(roleId, request.name());
         } catch (DuplicateKeyException error) {
@@ -63,13 +72,11 @@ public class RoleAdministrationService {
     @Transactional
     public void delete(long actorId, long roleId) {
         access.lockAccessChanges();
-        authorization.requireAuthority(actorId, "roles:delete");
+        authorization.requireSuperAdmin(actorId);
         Role role = requireRole(roleId);
         if (role.code().equals("SUPER_ADMIN")) {
             throw new ApiException(HttpStatus.CONFLICT, "BUILTIN_ROLE", "超级管理员角色无法删除");
         }
-        authorization.validatePermissions(actorId, access.findRolePermissions(roleId).stream()
-                .map(Permission::id).collect(Collectors.toSet()));
         if (access.roleInUse(roleId)) {
             throw new ApiException(HttpStatus.CONFLICT, "ROLE_IN_USE", "仍有用户使用这个角色，请先在用户管理中调整这些用户的角色");
         }
@@ -79,13 +86,14 @@ public class RoleAdministrationService {
     @Transactional
     public RoleView updatePermissions(long actorId, long roleId, Set<Long> permissionIds) {
         Role role = lockEditableRole(actorId, roleId);
-        replacePermissions(actorId, role, permissionIds);
+        replacePermissions(role, permissionIds);
+        updateDelegations(roleId, null);
         return view(role);
     }
 
     private Role lockEditableRole(long actorId, long roleId) {
         access.lockAccessChanges();
-        authorization.requireAuthority(actorId, "roles:write");
+        authorization.requireSuperAdmin(actorId);
         Role role = requireRole(roleId);
         if (role.code().equals("SUPER_ADMIN")) {
             throw new ApiException(HttpStatus.CONFLICT, "BUILTIN_ADMIN", "超级管理员始终拥有全部权限");
@@ -93,14 +101,22 @@ public class RoleAdministrationService {
         return role;
     }
 
-    private void replacePermissions(long actorId, Role role, Set<Long> permissionIds) {
-        var changes = new HashSet<>(permissionIds);
-        for (Permission permission : access.findRolePermissions(role.id())) {
-            if (!changes.remove(permission.id())) changes.add(permission.id());
-        }
-        authorization.validatePermissions(actorId, changes);
+    private void replacePermissions(Role role, Set<Long> permissionIds) {
+        authorization.validatePermissions(permissionIds);
         access.clearRolePermissions(role.id());
         permissionIds.forEach(id -> access.grantPermission(role.id(), id));
+    }
+
+    private void updateDelegations(long roleId, Set<Long> requested) {
+        var protectedIds = Set.copyOf(access.findProtectedRoleIds());
+        if (protectedIds.contains(roleId)) access.removeDelegatedRole(roleId);
+        boolean canAssign = access.findRolePermissions(roleId).stream().anyMatch(p -> p.code().equals(USER_MANAGEMENT));
+        if (requested != null && !requested.isEmpty() && (!canAssign || requested.stream().anyMatch(protectedIds::contains)
+                || !access.findRoles().stream().map(Role::id).collect(Collectors.toSet()).containsAll(requested))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ROLE_DELEGATION", "可分配清单只接受普通角色，且账号管理员角色需拥有用户管理权限");
+        }
+        if (!canAssign || requested != null) access.clearRoleDelegations(roleId);
+        if (canAssign && requested != null) requested.forEach(id -> access.allowRoleAssignment(roleId, id));
     }
 
     private Role requireRole(long id) {
@@ -115,6 +131,8 @@ public class RoleAdministrationService {
 
     private RoleView view(Role role) {
         return new RoleView(role.id(), role.code(), role.name(), role.code().equals("SUPER_ADMIN")
-                ? access.findPermissions() : access.findRolePermissions(role.id()));
+                ? authorization.configurablePermissions() : access.findRolePermissions(role.id()), access.findRoleDelegations(role.id()),
+                access.findProtectedRoleIds().contains(role.id()), access.countRoleMembers(role.id()),
+                access.countMembersWithoutOtherManagementRoles(role.id()), access.findDelegatingRoleIds(role.id()));
     }
 }

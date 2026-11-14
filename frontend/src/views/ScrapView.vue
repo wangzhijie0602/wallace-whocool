@@ -10,12 +10,16 @@ import { useManyibaoStore } from '../stores/manyibao'
 import { scrapApi } from '../api/scrap'
 import type { ScrapBill } from '../types/scrap'
 import { formatAmount } from '../utils/demand-price'
+import { useAuthStore } from '../stores/auth'
+import { viewUnitPricePermission } from '../utils/roles'
 import { scrapAwaitingAmounts, scrapStatus } from '../utils/scrap'
 import { errorMessage } from '../api/errors'
 
 const route = useRoute(), router = useRouter()
 const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
 const loading = ref(false), error = ref('')
+const auth = useAuthStore()
+const showPrices = computed(() => auth.can(viewUnitPricePermission))
 const rows = ref<ScrapBill[]>([]), total = ref(0), loadedPage = ref(0)
 const needsRefresh = ref(false)
 const pendingPage = ref(0)
@@ -215,13 +219,13 @@ onBeforeUnmount(() => {
         <table class="data-table demand-table" aria-label="报废单据">
           <thead><tr>
             <th><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
-            <th>报废单号</th><th>报废日期</th><th>门店</th><th>单据状态</th><th>报废原因</th><th>报废金额（元）</th><th>物料明细</th>
+            <th>报废单号</th><th>报废日期</th><th>门店</th><th>单据状态</th><th>报废原因</th><th v-if="showPrices">报废金额（元）</th><th>物料明细</th>
           </tr></thead>
           <tbody>
             <tr v-for="bill in visible" :key="bill.id" :class="{ 'demand-selected': selected.has(bill.id) }">
               <td><input type="checkbox" :aria-label="'选择报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="loading || needsRefresh" @change="toggle(bill.id)" /></td>
               <td class="demand-order">{{ bill.billNo }}</td><td>{{ bill.billDate }}</td><td>{{ bill.storeName }}</td>
-              <td>{{ scrapStatus(bill.status) }}</td><td>{{ bill.reason || '未标注' }}</td><td>{{ scrapAwaitingAmounts(bill.status) || bill.amount === null ? '-' : formatAmount(bill.amount) }}</td>
+              <td>{{ scrapStatus(bill.status) }}</td><td>{{ bill.reason || '未标注' }}</td><td v-if="showPrices">{{ scrapAwaitingAmounts(bill.status) || bill.amount === null ? '-' : formatAmount(bill.amount) }}</td>
               <td><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + bill.billNo + ' ' + bill.id" @click="summarize([bill.id], bill.billNo + ' · 报废明细')">查看明细</ElButton></td>
             </tr>
           </tbody>

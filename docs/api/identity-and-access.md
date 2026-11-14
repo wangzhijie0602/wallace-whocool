@@ -20,19 +20,18 @@
 ```json
 {
   "id": 1,
-  "username": "member@example.com",
-  "email": "member@example.com",
-  "displayName": "示例用户",
+  "username": "member",
   "enabled": true,
   "createdAt": "2026-10-25T12:00:00Z",
   "roles": ["USER"],
   "permissions": [],
+  "permissionNames": {},
   "directPermissions": [],
   "superAdmin": false
 }
 ```
 
-超级管理员的 `email` 可为 null，`roles` 为 `["SUPER_ADMIN"]`。`username` 是当前登录名。`directPermissions` 表示额外授予此用户的权限，`permissions` 是其与角色权限合并后的有效权限。
+超级管理员的 `roles` 为 `["SUPER_ADMIN"]`。`username` 是当前登录名。`permissions` 列出有效权限的代码，`permissionNames` 提供这些代码对应的显示名称。兼容字段 `directPermissions` 返回空数组。
 响应从不包含密码、密码哈希或会话标识。
 
 ## 认证接口
@@ -52,34 +51,36 @@
 {"account":"admin","password":"your-initial-password"}
 ```
 
-普通用户将 `account` 设为账号邮箱。账号不存在、密码错误、账号禁用均返回相同的 401 错误内容。
+登录时将 `account` 设为用户名。账号不存在、密码错误、账号禁用均返回相同的 401 错误内容。
 
 ## 管理接口
 
 | 方法和路径 | 权限 | 请求或响应 |
 | --- | --- | --- |
-| `GET /admin/users?page=1&size=20&query=` | users:read | `{items,total,page,size}`；items 为用户响应数组 |
-| `POST /admin/users` | users:write | `email`、`displayName`、`password`、非空 `roleIds`；201，用户响应 |
-| `PUT /admin/users/{id}/roles` | users:write | `{"roleIds":[1,2]}`；200，更新后的用户响应 |
-| `PUT /admin/users/{id}/permissions` | users:write | `{"permissionIds":[1,2]}`；200，更新后的用户响应；仅替换个人额外权限 |
-| `PUT /admin/users/{id}/password` | users:write | `{"newPassword":"a-long-new-password"}`；204，所有旧登录失效 |
-| `PATCH /admin/users/{id}/status` | users:write | `{"enabled":false}`；200，更新后的用户响应 |
-| `DELETE /admin/users/{id}` | users:write | 204，删除账号、角色关联、个人授权与登录会话 |
-| `GET /admin/roles` | roles:read 或 users:write | 角色数组，每项含 id、code、name、permissions |
-| `GET /admin/permissions` | roles:read 或 users:write | 权限数组，每项含 id、code、name |
-| `PUT /admin/roles/{id}/permissions` | roles:write | `{"permissionIds":[1,2]}`；200，更新后的角色 |
-| `POST /admin/roles` | roles:create | `{"name":"盘点员","permissionIds":[1,2]}`，201，创建的角色 |
-| `PUT /admin/roles/{id}` | roles:write | `{"name":"盘点主管","permissionIds":[1,2]}`，200，更新后的角色 |
-| `DELETE /admin/roles/{id}` | roles:delete | 204 |
+| `GET /admin/users?page=1&size=20&query=` | users:manage | `{items,total,page,size}`，超级管理员可看到有归属账号的 `owner: {id,username}`。 |
+| `POST /admin/users` | users:manage | `username`、`password`、`roleIds`。初始角色可为空，账号管理员可从清单内选择。 |
+| `GET /admin/users/eligible-owners` | 超级管理员 | 返回可接管普通账号的启用管理员列表，每项包含 `id`、`username`。 |
+| `PUT /admin/users/{id}/owner` | 超级管理员 | `{"ownerId":2}` 转移普通账号的管理归属，接收方须为启用的管理员。超级管理员可指定自己的账号 ID。成功返回 204。 |
+| `PUT /admin/users/{id}/roles` | users:manage | `{"roleIds":[1,2]}`。账号管理员替换清单内的角色，清单外的已有角色保留。 |
+| `PUT /admin/users/{id}/password` | users:manage | `{"newPassword":"a-long-new-password"}`。204，旧登录失效。 |
+| `PATCH /admin/users/{id}/status` | users:manage | `{"enabled":false}`。200，更新后的用户响应。 |
+| `DELETE /admin/users/{id}` | users:manage | 204，删除账号、角色关联与登录会话。 |
+| `GET /admin/roles` | 超级管理员或 users:manage | 超级管理员查看所有角色和配置。账号管理员获取可分配角色。 |
+| `GET /admin/permissions` | 超级管理员 | 可配置的权限清单。 |
+| `PUT /admin/roles/{id}/permissions` | 超级管理员 | `{"permissionIds":[1,2]}`。200，更新后的角色。 |
+| `POST /admin/roles` | 超级管理员 | `{"name":"盘点员","permissionIds":[1,2],"assignableRoleIds":[]}`。201，创建的角色。 |
+| `PUT /admin/roles/{id}` | 超级管理员 | 同创建角色请求。200，更新后的角色。省略可分配清单时保留已有清单。 |
+| `DELETE /admin/roles/{id}` | 超级管理员 | 204。 |
 
-用户分页从 1 开始，每页 1–100 条；query 最长 100 字符，按登录名、邮箱或显示名称不区分大小写进行字面子串匹配。
+用户分页从 1 开始，每页 1–100 条。query 最长 100 字符，按用户名进行不区分大小写的字面子串匹配。
 `%`、`_` 和反斜杠作为普通搜索字符处理，SQL 始终使用参数绑定。
-用户角色替换必须非空；角色权限替换允许空数组。不存在的角色/权限 ID 会使整个操作失败，不部分保存。
+用户角色和角色权限替换均允许空数组。不存在的角色或权限 ID 会使整个操作失败。
 SUPER_ADMIN 固定分配给唯一的超级管理员账号，该账号受删除、封禁、密码重置和授权变更保护。ADMIN 和 USER 是数据库初始化提供的角色，适用同样的角色编辑、删除和授权规则。
 
-角色名称最长 80 个字符，去除首尾空白后按不区分大小写校验唯一性。SUPER_ADMIN 和已分配给用户的角色受删除保护。用户响应中的 `roleNames` 将角色代码映射到当前显示名称。
+角色名称最长 80 个字符，去除首尾空白后按不区分大小写校验唯一性。SUPER_ADMIN 和已分配给用户的角色受删除保护。用户响应中的 `roleNames` 将角色代码映射到当前角色名称。
 
-授予角色权限或个人额外权限时，只能授予操作者自己当前拥有的权限。普通用户不能通过这些接口自行提升权限。
+账号管理员仅能查看、搜索和管理当前归自己管理的普通账号，分页总数也按该范围计算。管理其他归属或未分配归属的账号时返回 `404 USER_NOT_FOUND`。创建账号时默认归创建人管理，超级管理员可查看所有账号并调整普通账号的归属。管理类角色仅由超级管理员分配。角色升级为管理类角色时，会同步移除其他角色清单中对该角色的分配资格。
+V49 将已有个人直授迁入补充角色。用户响应中的 `directPermissions` 为空，`permissions` 由当前角色计算。V50 合并用户管理权限，已有角色分配清单继续生效。
 
 ## 个人主页接口
 
@@ -87,12 +88,12 @@ SUPER_ADMIN 固定分配给唯一的超级管理员账号，该账号受删除�
 
 | 方法和路径 | 请求 | 成功响应 |
 | --- | --- | --- |
-| `PUT /account/profile` | `email`、`displayName`、`currentPassword`。超级管理员可传 `username`，`email` 可空 | 204，已有登录全部失效 |
+| `PUT /account/profile` | `username`、`currentPassword` | 204，已有登录全部失效 |
 | `PUT /account/password` | `currentPassword`、`newPassword` | 204，已有登录全部失效 |
 
-邮箱最长 254 字符，去首尾空白并转小写。显示名称去首尾空白后为 2–40 字符，新密码为 12–128 字符。邮箱账号的用户名随邮箱更新。超级管理员用户名以字母开头，允许 3–40 个字母、数字、点、下划线和连字符，保存为小写。
+用户名去除首尾空白后转为小写，最长 254 字符，内部不含空白或控制字符。新密码为 12–128 字符。
 
-修改资料与密码前验证当前密码，错误时返回 400 `CURRENT_PASSWORD_INVALID`，不清除会话、不写入资料。重复邮箱返回 409，整个事务回滚。
+修改用户名与密码前验证当前密码，错误时返回 400 `CURRENT_PASSWORD_INVALID`，保留原资料和会话。重复用户名返回 409，整个事务回滚。
 凭据版本在资料、密码、密码重置和状态修改时递增，即使并发请求保留了旧会话记录，也会在下一次访问被拒绝。
 
 ## 错误格式
@@ -111,8 +112,7 @@ SUPER_ADMIN 固定分配给唯一的超级管理员账号，该账号受删除�
 | 403 | CSRF_INVALID | 缺少/失效的 CSRF 令牌 |
 | 403 | FORBIDDEN | 已登录但权限不足 |
 | 404 | USER_NOT_FOUND / ROLE_NOT_FOUND | 目标记录不存在 |
-| 409 | EMAIL_EXISTS | 邮箱已注册 |
-| 409 | USERNAME_EXISTS | 超级管理员修改的用户名已被占用 |
+| 409 | USERNAME_EXISTS | 用户名已被占用 |
 | 409 | PROTECTED_SUPER_ADMIN | 尝试管理受保护的超级管理员 |
 | 409 | RESERVED_ROLE | 尝试分配 SUPER_ADMIN 给其他账号 |
 | 409 | BUILTIN_ADMIN | 尝试修改超级管理员角色 |

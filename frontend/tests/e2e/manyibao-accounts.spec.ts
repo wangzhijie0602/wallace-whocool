@@ -4,8 +4,6 @@ import { navigationGroup } from './helpers/main-navigation'
 const currentUser = {
   id: 31,
   username: 'member@example.com',
-  email: 'member@example.com',
-  displayName: '普通成员',
   roles: ['USER'],
   permissions: [],
   directPermissions: [],

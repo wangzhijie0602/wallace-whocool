@@ -9,7 +9,8 @@ import jakarta.validation.constraints.Size;
 
 public record SaveRoleRequest(
         @NotBlank @Size(max = 80) String name,
-        @NotNull @Size(max = ValidationLimits.ROLE_PERMISSIONS_MAX_COUNT) Set<@NotNull @Positive Long> permissionIds) {
+        @NotNull @Size(max = ValidationLimits.ROLE_PERMISSIONS_MAX_COUNT) Set<@NotNull @Positive Long> permissionIds,
+        @Size(max = ValidationLimits.ROLE_PERMISSIONS_MAX_COUNT) Set<@NotNull @Positive Long> assignableRoleIds) {
     public SaveRoleRequest {
         name = name == null ? null : name.strip();
     }

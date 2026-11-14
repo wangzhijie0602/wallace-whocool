@@ -5,7 +5,7 @@ import java.util.Locale;
 public final class AccountIdentifier {
     private AccountIdentifier() { }
 
-    public static String normalize(String email) {
-        return email == null ? null : email.strip().toLowerCase(Locale.ROOT);
+    public static String normalize(String username) {
+        return username == null ? null : username.strip().toLowerCase(Locale.ROOT);
     }
 }

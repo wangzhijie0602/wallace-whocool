@@ -4,6 +4,11 @@ import { ElAlert, ElButton, ElDialog } from 'element-plus'
 import type { ScrapSummary } from '../types/scrap'
 import { formatAmount, formatUnitPrice } from '../utils/demand-price'
 import { scrapPricedTotal, scrapQuantity, scrapStatus } from '../utils/scrap'
+import { useAuthStore } from '../stores/auth'
+import { viewUnitPricePermission } from '../utils/roles'
+
+const auth = useAuthStore()
+const showPrices = computed(() => auth.can(viewUnitPricePermission))
 const props = defineProps<{ open: boolean; title: string; summary: ScrapSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
@@ -29,19 +34,19 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
       </div>
       <div class="summary-scroll">
         <table v-if="tab === 'goods'" class="data-table" aria-label="报废品类汇总">
-          <thead><tr><th>品类编号</th><th>物料编码</th><th>物料名称</th><th>单位</th><th>报废数量</th><th>报废金额（元）</th></tr></thead>
-          <tbody><tr v-for="row in goods" :key="row.materialId + ':' + row.unit"><td>{{ row.materialId }}</td><td>{{ row.code || '—' }}</td><td>{{ row.name || '未匹配品类' }}</td><td>{{ row.unit || '未标注' }}</td><td>{{ scrapQuantity(row.quantity) }}</td><td>{{ row.amount === null ? '-' : formatAmount(row.amount) }}</td></tr></tbody>
+          <thead><tr><th>品类编号</th><th>物料编码</th><th>物料名称</th><th>单位</th><th>报废数量</th><th v-if="showPrices">报废金额（元）</th></tr></thead>
+          <tbody><tr v-for="row in goods" :key="row.materialId + ':' + row.unit"><td>{{ row.materialId }}</td><td>{{ row.code || '—' }}</td><td>{{ row.name || '未匹配品类' }}</td><td>{{ row.unit || '未标注' }}</td><td>{{ scrapQuantity(row.quantity) }}</td><td v-if="showPrices">{{ row.amount === null ? '-' : formatAmount(row.amount) }}</td></tr></tbody>
         </table>
         <table v-else class="data-table" aria-label="报废来源明细">
-          <thead><tr><th>报废单号</th><th>日期</th><th>状态</th><th>物料编码</th><th>物料名称</th><th>单位</th><th>数量</th><th>单价（元）</th><th>金额（元）</th></tr></thead>
-          <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td>{{ source.info.billNo }}</td><td>{{ source.info.billDate }}</td><td>{{ scrapStatus(source.info.status) }}</td><td>{{ line.code || '—' }}</td><td>{{ line.name || line.materialId }}</td><td>{{ line.unit || '未标注' }}</td><td>{{ scrapQuantity(line.quantity) }}</td><td>{{ line.price === null ? '-' : formatUnitPrice(line.price) }}</td><td>{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
+          <thead><tr><th>报废单号</th><th>日期</th><th>状态</th><th>物料编码</th><th>物料名称</th><th>单位</th><th>数量</th><th v-if="showPrices">单价（元）</th><th v-if="showPrices">金额（元）</th></tr></thead>
+          <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td>{{ source.info.billNo }}</td><td>{{ source.info.billDate }}</td><td>{{ scrapStatus(source.info.status) }}</td><td>{{ line.code || '—' }}</td><td>{{ line.name || line.materialId }}</td><td>{{ line.unit || '未标注' }}</td><td>{{ scrapQuantity(line.quantity) }}</td><td v-if="showPrices">{{ line.price === null ? '-' : formatUnitPrice(line.price) }}</td><td v-if="showPrices">{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
         </table>
         <p v-if="tab === 'goods' ? !goods.length : !lines.length">没有符合搜索条件的物料。</p>
       </div>
     </template>
     <template #footer>
       <div class="summary-footer">
-        <output v-if="summary && !loading && !error" class="priced-total" aria-label="报废金额合计">
+        <output v-if="showPrices && summary && !loading && !error" class="priced-total" aria-label="报废金额合计">
           合计（元）：<strong>{{ pricedTotal === null ? '-' : formatAmount(pricedTotal) }}</strong>
         </output>
         <div class="summary-actions">

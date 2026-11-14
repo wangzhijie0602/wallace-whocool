@@ -2,15 +2,14 @@ import { expect, test, type Page } from '@playwright/test'
 import { accountAction } from './helpers/account-menu'
 import { navigateFromHeader, navigationGroup, openNavigationMenu } from './helpers/main-navigation'
 
-const permissions = ['users:read', 'users:write', 'roles:read', 'roles:write']
+const permissions = ['users:manage']
 const admin = {
   id: 1,
   username: 'admin',
-  email: null,
-  displayName: '测试管理员',
   enabled: true,
   createdAt: '2026-10-25T00:00:00Z',
-  roles: ['ADMIN'],
+  roles: ['SUPER_ADMIN'],
+  superAdmin: true,
   permissions,
 }
 const availablePermissions = permissions.map((code, index) => ({
@@ -19,8 +18,9 @@ const availablePermissions = permissions.map((code, index) => ({
   name: code,
 }))
 const roles = [
-  { id: 1, code: 'ADMIN', name: '管理员', permissions: availablePermissions },
-  { id: 2, code: 'USER', name: '普通用户', permissions: [] },
+  { id: 1, code: 'ADMIN', name: '管理员', permissions: availablePermissions, protectedRole: true },
+  { id: 2, code: 'USER', name: '普通用户', permissions: [], protectedRole: false },
+  { id: 4, code: 'STOCK', name: '库存专员', permissions: [], protectedRole: false },
 ]
 
 function deferred() {
@@ -66,18 +66,24 @@ test.beforeEach(async ({ page }) => {
 test('角色列表可新建、编辑并删除角色，权限按菜单分组', async ({ page }) => {
   const options = [
     { id: 20, code: 'inventory:access', name: '店铺运营 · 盘点' },
-    { id: 21, code: 'roles:create', name: '创建角色' },
-    { id: 22, code: 'roles:delete', name: '删除角色' },
+    { id: 1, code: 'users:manage', name: '网站管理 · 用户管理' },
+    { id: 22, code: 'catalog:manage', name: '网站管理 · 货物资料' },
+    { id: 23, code: 'sales:access', name: '店铺运营 · 销售' },
+    { id: 24, code: 'schedules:access', name: '日常运营 · 排班' },
   ]
-  const current = { ...admin, permissions: [...permissions, ...options.map(option => option.code)] }
-  let custom: (typeof roles)[number] | null = null
-  const changes: { name: string; permissionIds: number[] }[] = []
+  const configuredRoles = [
+    ...roles.map(role => role.code === 'ADMIN' ? { ...role, permissions: options.slice(0, 4) } : role),
+    { id: 5, code: 'SUPER_ADMIN', name: '超级管理员', permissions: options, protectedRole: true },
+  ]
+  const current = { ...admin, permissions: options.map(option => option.code) }
+  let custom: ((typeof roles)[number] & { assignableRoleIds: number[] }) | null = null
+  const changes: { name: string; permissionIds: number[]; assignableRoleIds: number[] }[] = []
   await page.route('**/api/auth/me', route => route.fulfill({ json: current }))
   await page.route('**/api/admin/permissions', route =>
-    route.fulfill({ json: [...availablePermissions, ...options] }))
+    route.fulfill({ json: options }))
   await page.route(/\/api\/admin\/roles(?:\/3)?$/, async route => {
     const method = route.request().method()
-    if (method === 'GET') return route.fulfill({ json: custom ? [...roles, custom] : roles })
+    if (method === 'GET') return route.fulfill({ json: custom ? [...configuredRoles, custom] : configuredRoles })
     if (method === 'DELETE') {
       custom = null
       return route.fulfill({ status: 204 })
@@ -85,11 +91,34 @@ test('角色列表可新建、编辑并删除角色，权限按菜单分组', as
     const payload = route.request().postDataJSON()
     changes.push(payload)
     custom = { id: 3, code: 'CUSTOM_STOCK', name: payload.name,
+      assignableRoleIds: payload.assignableRoleIds, protectedRole: payload.permissionIds.includes(1),
       permissions: options.filter(option => payload.permissionIds.includes(option.id)) }
     return route.fulfill({ status: method === 'POST' ? 201 : 200, json: custom })
   })
   await page.goto('/roles')
   const table = page.getByRole('table', { name: '角色列表' })
+  await expect(page.getByRole('heading', { name: /权限管理|角色管理/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0)
+  await expect(table.getByRole('button', { name: '查看', exact: true })).toHaveCount(0)
+  const managerPermissions = table.getByRole('group', { name: '管理员的权限', exact: true })
+  await expect(managerPermissions).toContainText('共 4 项')
+  await managerPermissions.hover()
+  const tooltip = page.getByRole('tooltip')
+  const storePermissions = tooltip.getByRole('group', { name: '店铺运营' })
+  const websitePermissions = tooltip.getByRole('group', { name: '网站管理' })
+  await expect(storePermissions.getByText('盘点', { exact: true })).toBeVisible()
+  await expect(storePermissions.getByText('销售', { exact: true })).toBeVisible()
+  await expect(websitePermissions.getByText('用户管理', { exact: true })).toBeVisible()
+  await expect(websitePermissions.getByText('货物资料', { exact: true })).toBeVisible()
+  await expect(tooltip.getByRole('group', { name: '日常运营' })).toHaveCount(0)
+  const superRow = table.getByRole('row').filter({ has: page.getByRole('cell', { name: '超级管理员', exact: true }) })
+  await expect(superRow.getByRole('button')).toHaveCount(0)
+  const superPermissions = superRow.getByRole('group', { name: '超级管理员的权限' })
+  await expect(superPermissions).toContainText('共 5 项')
+  await superPermissions.hover()
+  await expect(tooltip.getByRole('group', { name: '日常运营' }).getByText('排班', { exact: true })).toBeVisible()
+  await expect(tooltip.locator('.el-tag--small.el-tag--plain')).toHaveCount(5)
+  await expect(tooltip.getByRole('checkbox')).toHaveCount(0)
   for (const roleName of ['管理员', '普通用户']) {
     const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: roleName, exact: true }) })
     await expect(row.getByRole('button', { name: '删除', exact: true })).toBeVisible()
@@ -100,25 +129,40 @@ test('角色列表可新建、编辑并删除角色，权限按菜单分组', as
   await dialog.getByRole('group', { name: '店铺运营' }).getByRole('checkbox', { name: '盘点' }).check()
   await dialog.getByRole('button', { name: '保存角色' }).click()
   const row = table.getByRole('row').filter({ hasText: '盘点员' })
-  await expect(row).toContainText('店铺运营 · 盘点')
+  await expect(row.getByText('盘点', { exact: true })).toBeVisible()
   await row.getByRole('button', { name: '编辑' }).click()
   await dialog.getByLabel('角色名称').fill('值班主管')
-  await dialog.getByRole('group', { name: '网站管理' }).getByRole('checkbox', { name: '创建角色' }).check()
+  const administration = dialog.getByRole('group', { name: '网站管理' })
+  await expect(administration.getByRole('checkbox')).toHaveCount(2)
+  await administration.getByRole('checkbox', { name: '用户管理' }).check()
+  await expect(administration.getByRole('checkbox', { name: '货物资料' })).not.toBeChecked()
+  const delegation = dialog.getByRole('combobox', { name: '可分配角色' })
+  await expect(delegation).toBeEnabled()
+  await dialog.getByText('选择可分配的角色', { exact: true }).click()
+  await page.getByRole('option', { name: '普通用户', exact: true }).click()
+  await page.getByRole('option', { name: '库存专员', exact: true }).click()
+  await dialog.getByRole('heading', { name: '编辑角色' }).click()
   await dialog.getByRole('button', { name: '保存角色' }).click()
+  await page.getByRole('button', { name: '保存变更' }).click()
   const updated = table.getByRole('row').filter({ hasText: '值班主管' })
-  await expect(updated).toContainText('创建角色')
+  await expect(updated).toContainText('用户管理')
+  await updated.getByRole('button', { name: '编辑' }).click()
+  const savedDelegation = dialog.getByRole('group', { name: '可分配角色' })
+  await expect(savedDelegation.getByText('普通用户', { exact: true })).toBeVisible()
+  await expect(savedDelegation.getByText('库存专员', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await updated.getByRole('button', { name: '删除' }).click()
   await page.getByRole('button', { name: '确认删除' }).click()
   await expect(updated).toHaveCount(0)
   expect(changes).toEqual([
-    { name: '盘点员', permissionIds: [20] },
-    { name: '值班主管', permissionIds: [20, 21] },
+    { name: '盘点员', permissionIds: [20], assignableRoleIds: [] },
+    { name: '值班主管', permissionIds: [20, 1], assignableRoleIds: [2, 4] },
   ])
 })
 
 test('只显示有权限的业务入口，直接访问未授权的详情会回到首页', async ({ page }) => {
   await page.route('**/api/auth/me', route => route.fulfill({
-    json: { ...admin, roles: ['USER'], permissions: ['inventory:access'] },
+    json: { ...admin, roles: ['USER'], superAdmin: false, permissions: ['inventory:access'] },
   }))
   await page.goto('/work-hours/fd8f5772-5859-4b78-b969-2dd05a294966')
   await expect(page).toHaveURL('/')
@@ -142,19 +186,19 @@ test('会话查询缓慢时仍能切换两个管理页面，并合并重复查�
   try {
     await page.goto('/')
     await expect(
-      page.getByRole('heading', { name: '你好，测试管理员。' }),
+      page.getByRole('heading', { name: `你好，${admin.username}。` }),
     ).toBeVisible()
     const administration = await openNavigationMenu(page, '网站管理')
-    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '权限管理'])
+    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理'])
     await administration.getByRole('menuitem', { name: '用户管理', exact: true }).press('Enter')
     await expect(page).toHaveURL('/users', { timeout: 1500 })
     await expect(
-      page.getByRole('heading', { name: '用户管理', exact: true }),
+      page.getByRole('region', { name: '用户管理', exact: true }),
     ).toBeVisible()
-    await navigateFromHeader(page, '网站管理', '权限管理')
+    await navigateFromHeader(page, '网站管理', '角色管理')
     await expect(page).toHaveURL('/roles', { timeout: 1500 })
     await expect(
-      page.getByRole('heading', { name: '权限管理', exact: true }),
+      page.getByRole('region', { name: '角色管理', exact: true }),
     ).toBeVisible()
     await expect.poll(() => queries).toBe(2)
   } finally {
@@ -177,7 +221,7 @@ test('后台会话查询失败时保留已登录页面并显示可恢复错误',
   await navigateFromHeader(page, '网站管理', '用户管理')
   await expect(page).toHaveURL('/users')
   await expect(page.getByRole('alert')).toContainText('服务暂时不可用')
-  await navigateFromHeader(page, '网站管理', '权限管理')
+  await navigateFromHeader(page, '网站管理', '角色管理')
   await expect(page).toHaveURL('/roles')
 })
 
@@ -187,7 +231,7 @@ test('权限撤销后移除管理菜单并离开不再允许访问的页面', as
     queries += 1
     await route.fulfill({
       json:
-        queries === 1 ? admin : { ...admin, roles: ['USER'], permissions: [] },
+        queries === 1 ? admin : { ...admin, roles: ['USER'], superAdmin: false, permissions: [] },
     })
   })
   await page.goto('/')
@@ -208,7 +252,7 @@ test('后台确认会话过期后进入登录页且不产生循环跳转', async
       })
   })
   await page.goto('/')
-  await navigateFromHeader(page, '网站管理', '权限管理')
+  await navigateFromHeader(page, '网站管理', '角色管理')
   await expect(page).toHaveURL('/login')
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible()
   expect(queries).toBe(2)

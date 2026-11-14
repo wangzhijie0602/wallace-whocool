@@ -48,7 +48,8 @@ class UserModulePolicyTests {
     private final ProfileService profile = new ProfileService(users, access, profiles, passwords);
     private final UserAccount owner = account(1, "admin", 0);
     private final UserAccount manager = account(2, "manager@example.com", 0);
-    private final UserAccount member = account(3, "member@example.com", 0);
+    private final UserAccount member = new UserAccount(3, "member@example.com",
+            "encoded-password", true, OffsetDateTime.now(), 0, manager.id());
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }
@@ -57,18 +58,19 @@ class UserModulePolicyTests {
     void noManagerIncludingOwnerCanUseAdministrativeEndpointsToAlterTheBuiltInOwner() {
         when(users.findById(1)).thenReturn(owner);
         when(access.isSuperAdmin(1)).thenReturn(true);
-        when(access.findUserPermissions(1)).thenReturn(List.of("users:write"));
+        when(access.findUserPermissions(1)).thenReturn(List.of("users:manage"));
         assertThatThrownBy(() -> authorization.manage(1, owner))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("PROTECTED_SUPER_ADMIN"));
     }
 
     @Test
-    void administratorCanManageAccountsWithinTheirPermissionScope() {
+    void administratorCanOnlyManageOrdinaryAccountsTheyCreated() {
         when(users.findById(2)).thenReturn(manager);
-        when(access.findUserPermissions(2)).thenReturn(List.of("users:write"));
-        authorization.manage(2, manager);
+        when(access.findUserPermissions(2)).thenReturn(List.of("users:manage"));
+        assertThatThrownBy(() -> authorization.manage(2, manager))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("USER_NOT_FOUND"));
         authorization.manage(2, member);
-        when(access.findUserPermissions(3)).thenReturn(List.of("catalog:manage"));
+        when(access.isProtectedAccount(3)).thenReturn(true);
         assertThatThrownBy(() -> authorization.manage(2, member)).isInstanceOf(ApiException.class);
     }
 
@@ -77,11 +79,10 @@ class UserModulePolicyTests {
         when(users.findById(1)).thenReturn(owner);
         when(access.isSuperAdmin(1)).thenReturn(true);
         when(users.findById(2)).thenReturn(manager);
-        when(access.findUserPermissions(anyLong())).thenReturn(List.of("users:write"));
+        when(access.findUserPermissions(anyLong())).thenReturn(List.of("users:manage"));
         when(access.findRoles()).thenReturn(List.of(new Role(10, "ADMIN", "管理员"), new Role(20, "USER", "普通用户"), new Role(30, "SUPER_ADMIN", "超级管理员")));
-        when(access.findRolePermissions(10)).thenReturn(List.of(new Permission(1, "roles:write", "修改角色")));
         assertThatThrownBy(() -> authorization.validateRoles(2, Set.of(10L))).isInstanceOf(ApiException.class);
-        when(access.findUserPermissions(2)).thenReturn(List.of("users:write", "roles:write"));
+        when(access.findAssignableRoleIds(2)).thenReturn(List.of(10L));
         authorization.validateRoles(2, Set.of(10L));
         authorization.validateRoles(1, Set.of(10L));
         assertThatThrownBy(() -> authorization.validateRoles(1, Set.of(30L)))
@@ -91,12 +92,11 @@ class UserModulePolicyTests {
     }
 
     @Test
-    void delegatedManagerCannotGrantPermissionsTheyDoNotHold() {
-        when(access.findPermissions()).thenReturn(List.of(new Permission(1, "users:write", "管理用户"), new Permission(2, "roles:write", "管理权限")));
-        when(access.findUserPermissions(3)).thenReturn(List.of("users:write"));
-        assertThatThrownBy(() -> authorization.validatePermissions(3, Set.of(2L))).isInstanceOf(ApiException.class);
-        authorization.validatePermissions(3, Set.of(1L));
-        authorization.validatePermissions(3, Set.of());
+    void legacySuperAdminOnlyPermissionCannotBeConfiguredOnCustomRoles() {
+        when(access.findPermissions()).thenReturn(List.of(new Permission(1, "users:manage", "用户管理"), new Permission(2, "roles:write", "管理权限")));
+        assertThatThrownBy(() -> authorization.validatePermissions(Set.of(2L))).isInstanceOf(ApiException.class);
+        authorization.validatePermissions(Set.of(1L));
+        authorization.validatePermissions(Set.of());
     }
 
     @Test
@@ -104,20 +104,19 @@ class UserModulePolicyTests {
         when(users.findById(3)).thenReturn(member);
         when(passwords.matches("incorrect", member.passwordHash())).thenReturn(false);
         var principal = new SessionPrincipal(3, member.username(), 0);
-        assertThatThrownBy(() -> profile.update(principal, new UpdateProfileRequest("new@example.com", "新姓名", "incorrect", null))).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> profile.update(principal, new UpdateProfileRequest("new-member", "incorrect"))).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> profile.changePassword(principal, new ChangePasswordRequest("incorrect", "New-password-42!"))).isInstanceOf(ApiException.class);
-        verify(users, never()).updateProfile(anyLong(), anyString(), anyString(), anyString());
+        verify(users, never()).updateUsername(anyLong(), anyString());
         verify(users, never()).updatePassword(anyLong(), anyString());
         verify(users, never()).deleteSessions(anyString());
     }
 
     @Test
-    void superAdminCanChangeTheirUsernameWithoutBindingAnEmail() {
+    void superAdminCanChangeTheirUsername() {
         when(users.findById(1)).thenReturn(owner);
-        when(access.isSuperAdmin(1)).thenReturn(true);
         when(passwords.matches("correct", owner.passwordHash())).thenReturn(true);
-        profile.update(new SessionPrincipal(1, "admin", 0), new UpdateProfileRequest("", " 超级管理员 ", "correct", " Store.Owner "));
-        verify(users).updateProfile(1, null, "store.owner", "超级管理员");
+        profile.update(new SessionPrincipal(1, "admin", 0), new UpdateProfileRequest(" Store.Owner ", "correct"));
+        verify(users).updateUsername(1, "store.owner");
         verify(users).deleteSessions("admin");
     }
 
@@ -148,7 +147,7 @@ class UserModulePolicyTests {
                 .doInTransaction(mock(TransactionStatus.class)));
         when(access.findSuperAdminId()).thenReturn(null);
         when(passwords.encode(anyString())).thenReturn("hash");
-        when(users.create("admin", null, "超级管理员", "hash")).thenReturn(owner);
+        when(users.create("admin", "hash", null)).thenReturn(owner);
         when(access.findRoleByCode("SUPER_ADMIN")).thenReturn(new Role(30, "SUPER_ADMIN", "超级管理员"));
 
         var bootstrap = new AdminBootstrap(users, access, passwords, transactions);
@@ -168,6 +167,7 @@ class UserModulePolicyTests {
     }
 
     private UserAccount account(long id, String name, long version) {
-        return new UserAccount(id, name, name.contains("@") ? name : null, "测试用户", "encoded-password", true, OffsetDateTime.now(), version);
+        return new UserAccount(id, name, "encoded-password", true,
+                OffsetDateTime.now(), version, null);
     }
 }

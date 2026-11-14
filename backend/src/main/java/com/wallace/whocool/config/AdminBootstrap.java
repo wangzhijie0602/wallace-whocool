@@ -51,7 +51,7 @@ public class AdminBootstrap implements ApplicationRunner {
         byte[] randomBytes = new byte[24];
         new SecureRandom().nextBytes(randomBytes);
         String password = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
-        var account = users.create(INITIAL_USERNAME, null, "超级管理员", passwords.encode(password));
+        var account = users.create(INITIAL_USERNAME, passwords.encode(password), null);
         access.assignRole(account.id(), access.findRoleByCode("SUPER_ADMIN").id());
         return password;
     }

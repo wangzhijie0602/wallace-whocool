@@ -6,7 +6,7 @@ import type { WorkHoursDetail } from '../../src/types/work-hours'
 
 const firstId = '11111111-1111-4111-8111-111111111111'
 const employee = { name: '员工甲', userId: '0001234567890123456789', department: '一店' }
-const user = { id: 1, username: 'member', email: 'member@example.com', displayName: '测试用户', enabled: true, createdAt: '2026-10-01T00:00:00Z', roles: ['USER'], permissions: ['marinade:access', 'work-hours:access', 'schedules:access'] }
+const user = { id: 1, username: 'member', enabled: true, createdAt: '2026-10-01T00:00:00Z', roles: ['USER'], permissions: ['marinade:access', 'work-hours:access', 'schedules:access'] }
 function report(id = firstId): WorkHoursDetail {
   return {
     record: { id, name: '八月考勤 工时', version: 0, sourceFilename: '八月考勤.xlsx', startDate: '2026-08-23', endDate: '2026-08-23', recordCount: 3, employeeCount: 1, totalHours: 4.5, nightHours: 2.5, tripleHours: 2.5, subsidyDays: 1, anomalyCount: 1, createdAt: '2026-10-30T02:00:00Z', updatedAt: '2026-10-30T02:00:00Z' },

@@ -31,26 +31,10 @@ public class ProfileService {
     public void update(SessionPrincipal principal, UpdateProfileRequest request) {
         access.lockAccessChanges();
         var user = verify(principal, request.currentPassword());
-        boolean superAdmin = access.isSuperAdmin(user.id());
-        if (!superAdmin && request.email() == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "请填写邮箱");
-        }
-        if (!superAdmin && request.username() != null) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "只有超级管理员可以直接修改登录用户名");
-        }
-        String username = user.username();
-        if (superAdmin && request.username() != null) {
-            username = request.username();
-            if (!username.equals(user.username()) && users.findByUsername(username) != null) {
-                throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "该用户名已被使用");
-            }
-        } else if (!superAdmin && username.equals(user.email())) {
-            username = request.email();
-        }
         try {
-            users.updateProfile(user.id(), request.email(), username, request.displayName());
+            users.updateUsername(user.id(), request.username());
         } catch (DuplicateKeyException error) {
-            throw new ApiException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "该邮箱已被使用");
+            throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "该用户名已被使用");
         }
         users.deleteSessions(user.username());
     }

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElMessage, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTag } from 'element-plus'
 import { administrationApi } from '../api/administration'
 import { errorMessage } from '../api/errors'
 import { useAuthStore } from '../stores/auth'
-import type { CurrentUser, Permission, Role } from '../types/auth'
-import { canAssignRole, canManageUser, roleName } from '../utils/roles'
+import type { CurrentUser, Role } from '../types/auth'
+import { canAssignRole, canManageUser, permissionLabel, roleName, userManagementPermission } from '../utils/roles'
 
 const props = defineProps<{ user: CurrentUser }>()
 const emit = defineEmits<{
@@ -14,35 +14,26 @@ const emit = defineEmits<{
 }>()
 const auth = useAuthStore()
 const roles = ref<Role[]>([])
-const permissions = ref<Permission[]>([])
 const roleIds = ref<number[]>([])
-const permissionIds = ref<number[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const manageable = computed(() => canManageUser(auth.user, props.user))
+const manageable = computed(() => auth.can(userManagementPermission) && canManageUser(auth.user, props.user))
 const assignableRoles = computed(() =>
   roles.value.filter(role => canAssignRole(auth.user, role)),
+)
+const readOnlyRoles = computed(() =>
+  props.user.roles.filter(code => !assignableRoles.value.some(role => role.code === code)),
 )
 async function load() {
   if (!manageable.value) return
   loading.value = true
   error.value = ''
   try {
-    const [roleResult, permissionResult] = await Promise.all([
-      administrationApi.roles(),
-      administrationApi.permissions(),
-    ])
-    roles.value = roleResult.data
-    permissions.value = permissionResult.data
-    roleIds.value = roles.value
+    roles.value = (await administrationApi.roles()).data
+    roleIds.value = assignableRoles.value
       .filter((role) => props.user.roles.includes(role.code))
       .map((role) => role.id)
-    permissionIds.value = permissions.value
-      .filter((permission) =>
-        (props.user.directPermissions || []).includes(permission.code),
-      )
-      .map((permission) => permission.id)
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -50,21 +41,14 @@ async function load() {
   }
 }
 
-async function save(kind: 'roles' | 'permissions') {
+async function save() {
   saving.value = true
   emit('busy', true)
   error.value = ''
   try {
-    const response =
-      kind === 'roles'
-        ? await administrationApi.updateUserRoles(props.user.id, roleIds.value)
-        : await administrationApi.updateUserPermissions(
-            props.user.id,
-            permissionIds.value,
-          )
-    if (response.data.id === auth.user?.id) auth.replaceSession(response.data)
+    const response = await administrationApi.updateUserRoles(props.user.id, roleIds.value)
     emit('saved', response.data)
-    ElMessage.success(kind === 'roles' ? '角色已更新' : '个人权限已更新')
+    ElMessage.success('角色已更新')
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -78,15 +62,12 @@ onMounted(load)
 
 <template>
   <div class="access-editor" :aria-busy="loading">
-    <div class="tag-list">
+    <div v-if="!manageable && user.roles.length" class="tag-list">
       <ElTag v-for="role in user.roles" :key="role" effect="plain">{{
         roleName(user, role)
       }}</ElTag>
     </div>
-    <p v-if="user.superAdmin" class="description">
-      超级管理员始终拥有全部权限。
-    </p>
-    <p v-else-if="!manageable" class="description">
+    <p v-if="!user.superAdmin && !manageable" class="description">
       角色与权限由具有用户管理权限的人员维护，无法自行提升权限。
     </p>
     <ElAlert
@@ -97,73 +78,46 @@ onMounted(load)
       class="page-alert"
     />
     <p v-if="loading" role="status">正在加载授权选项…</p>
-    <template v-if="manageable && !loading && roles.length">
-      <h3>所属角色</h3>
-      <fieldset class="checkbox-stack" :disabled="saving">
-        <legend class="sr-only">用户角色</legend>
-        <label
-          v-for="role in assignableRoles"
-          :key="role.id"
-          class="checkbox-option"
-        >
-          <input v-model="roleIds" type="checkbox" :value="role.id" />
-          <span>{{ role.name }}</span>
-        </label>
-      </fieldset>
-      <ElButton
-        class="role-save"
-        type="primary"
-        :loading="saving"
-        :disabled="!roleIds.length"
-        @click="save('roles')"
-        >保存角色</ElButton
-      >
-      <h3>个人额外权限</h3>
-      <p class="description">
-        仅影响此用户；取消额外授权不会移除角色本身包含的权限。
-      </p>
-      <fieldset class="checkbox-stack" :disabled="saving">
-        <legend class="sr-only">个人额外权限</legend>
-        <label
-          v-for="permission in permissions"
-          :key="permission.id"
-          class="checkbox-option"
-        >
-          <input
-            v-model="permissionIds"
-            type="checkbox"
-            :value="permission.id"
-            :disabled="
-              !auth.can(permission.code) &&
-              !permissionIds.includes(permission.id)
-            "
-          />
-          <span>{{ permission.name }}</span>
-        </label>
-      </fieldset>
-      <ElButton
-        class="role-save"
-        type="primary"
-        :loading="saving"
-        @click="save('permissions')"
-        >保存个人权限</ElButton
-      >
-    </template>
-    <h3>当前有效权限</h3>
+    <h3>当前权限</h3>
     <div v-if="user.permissions.length" class="tag-list">
-      <ElTag
-        v-for="code in user.permissions"
-        :key="code"
-        type="info"
-        effect="plain"
-      >
-        {{
-          permissions.find((permission) => permission.code === code)?.name ||
-          code
-        }}
+      <ElTag v-for="code in user.permissions" :key="code" size="small" effect="plain">
+        {{ permissionLabel(user.permissionNames?.[code] ?? code) }}
       </ElTag>
     </div>
     <p v-else class="muted">暂无管理权限，可以维护自己的资料和密码。</p>
+    <template v-if="manageable && !loading && !error">
+      <h3>所属角色</h3>
+      <p v-if="readOnlyRoles.length" class="description">
+        只读角色：{{ readOnlyRoles.map(code => roleName(user, code)).join('、') }}
+      </p>
+      <p v-if="!assignableRoles.length" class="description">暂无可分配角色。</p>
+      <ElSelect
+        v-else
+        v-model="roleIds"
+        aria-label="所属角色"
+        placeholder="选择角色"
+        placement="top-start"
+        multiple
+        filterable
+        clearable
+        :disabled="saving"
+      >
+        <ElOption
+          v-for="role in assignableRoles"
+          :key="role.id"
+          :label="role.name"
+          :value="role.id"
+        />
+      </ElSelect>
+      <ElButton
+        v-if="assignableRoles.length"
+        class="role-save"
+        type="primary"
+        :loading="saving"
+        @click="save"
+        >保存</ElButton
+      >
+    </template>
     <ElButton v-if="manageable && error" :loading="loading" @click="load"
       >重新加载</ElButton
     >
