@@ -4,6 +4,7 @@ import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.dto.RenameSalesRecordRequest;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.MarinadeModels;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.SalesModels;
@@ -40,16 +41,20 @@ public class MarinadeService {
     private final SalesRecordService records;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final ManyibaoBusinessCache sharedCache;
+    private final Object[] cacheLocks = java.util.stream.IntStream.range(0,64).mapToObj(ignored -> new Object()).toArray();
     private final JsonMapper json;
 
     public MarinadeService(ManyibaoAccountMapper accounts, ManyibaoPasswordCipher cipher, ManyibaoClient client,
-            SalesRecordService records, JdbcTemplate jdbc, TransactionTemplate transactions, JsonMapper json) {
+            SalesRecordService records, JdbcTemplate jdbc, TransactionTemplate transactions, JsonMapper json,
+            ManyibaoBusinessCache sharedCache) {
         this.accounts = accounts;
         this.cipher = cipher;
         this.client = client;
         this.records = records;
         this.jdbc = jdbc;
         this.transactions = transactions;
+        this.sharedCache = sharedCache;
         this.json = json;
     }
 
@@ -64,21 +69,9 @@ public class MarinadeService {
 
         var account = requireAccount(owner, accountId);
         var dailySales = new ArrayList<MarinadeCalculator.DailySales>();
-        String password = null;
-        for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1)) {
-            boolean historical = date.isBefore(today);
-            var rows = historical ? cachedRows(account, date) : null;
-            MarinadeCalculator.DailySales day;
-            if (rows != null) {
-                day = new MarinadeCalculator.DailySales(date, true, rows);
-            } else {
-                DemandService.unchanged(account, accounts.find(owner, accountId));
-                if (password == null) password = cipher.decrypt(owner, account.username(), account.passwordCiphertext());
-                rows = fetchDay(account, password, date);
-                day = historical ? cacheDay(account, date, rows) : new MarinadeCalculator.DailySales(date, false, rows);
-            }
-            dailySales.add(day);
-        }
+        var reader = new DailySalesReader(account);
+        for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1))
+            dailySales.add(reader.read(date, date.isBefore(today)));
         UUID id = UUID.randomUUID();
         var record = new MarinadeModels.Record(id, start, end, OffsetDateTime.now(STORE_TIME_ZONE),
             dailySales.stream().mapToLong(day -> day.rows().size()).sum(),
@@ -185,14 +178,50 @@ public class MarinadeService {
         return MarinadeCalculator.calculate(dailySales, records.loadProducts(productCodes));
     }
 
-    private List<SalesModels.Row> fetchDay(ManyibaoAccount account, String password, LocalDate date) {
-        try {
-            var report = client.sales(account, password, date, date);
-            if (!date.equals(report.startDate()) || !date.equals(report.endDate())) throw SalesReportProtocol.invalid();
-            return report.rows();
-        } catch (ApiException error) {
-            throw new ApiException(error.status(), error.code(), date + " 获取销售失败：" + error.getMessage());
+    private final class DailySalesReader {
+        private final ManyibaoAccount account;
+        private String password;
+        private ManyibaoClient.SalesCacheScope scope;
+
+        private DailySalesReader(ManyibaoAccount account) {
+            this.account = account;
         }
+
+        private MarinadeCalculator.DailySales read(LocalDate date, boolean historical) {
+            try {
+                if (!historical) {
+                    var rows = checkedRows(client.sales(account, password(), date, date), date);
+                    return new MarinadeCalculator.DailySales(date, false, rows);
+                }
+                var local = cachedRows(account, date);
+                if (local != null) return new MarinadeCalculator.DailySales(date, true, local);
+                synchronized (cacheLocks[Math.floorMod(account.username().hashCode(), cacheLocks.length)]) {
+                    local = cachedRows(account, date);
+                    if (local != null) return new MarinadeCalculator.DailySales(date, true, local);
+                    String credential = password();
+                    if (scope == null) scope = client.salesCacheScope(account, credential);
+                    var shared = sharedCache.find(Kind.DAILY_SALES, scope.identity(), date.toString(), scope.reportContext());
+                    if (shared != null)
+                        return new MarinadeCalculator.DailySales(date, true, json.readValue(shared.raw(), SALES_ROWS));
+                    var fetched = client.salesWithScope(account, credential, date, date);
+                    scope = fetched.scope();
+                    return cacheDay(account, date, checkedRows(fetched.report(), date), scope);
+                }
+            } catch (ApiException error) {
+                throw new ApiException(error.status(), error.code(), date + " 获取销售失败：" + error.getMessage());
+            }
+        }
+
+        private String password() {
+            DemandService.unchanged(account, accounts.find(account.ownerId(), account.id()));
+            if (password == null) password = cipher.decrypt(account.ownerId(), account.username(), account.passwordCiphertext());
+            return password;
+        }
+    }
+
+    private static List<SalesModels.Row> checkedRows(SalesModels.Report report, LocalDate date) {
+        if (!date.equals(report.startDate()) || !date.equals(report.endDate())) throw SalesReportProtocol.invalid();
+        return report.rows();
     }
 
     private List<SalesModels.Row> cachedRows(ManyibaoAccount account, LocalDate date) {
@@ -203,7 +232,8 @@ public class MarinadeService {
         return matches.isEmpty() ? null : json.readValue(matches.getFirst(), SALES_ROWS);
     }
 
-    private MarinadeCalculator.DailySales cacheDay(ManyibaoAccount account, LocalDate date, List<SalesModels.Row> rows) {
+    private MarinadeCalculator.DailySales cacheDay(ManyibaoAccount account, LocalDate date, List<SalesModels.Row> rows,
+            ManyibaoClient.SalesCacheScope scope) {
         String serialized = json.writeValueAsString(rows);
         return transactions.execute(status -> {
             DemandService.unchanged(account, accounts.lock(account.ownerId(), account.id()));
@@ -212,6 +242,8 @@ public class MarinadeService {
                 VALUES (?, ?, ?, CAST(? AS jsonb))
                 ON CONFLICT (account_id, owner_id, sales_date) DO NOTHING
                 """, account.id(), account.ownerId(), date, serialized);
+            if (inserted == 1)
+                sharedCache.save(Kind.DAILY_SALES, scope.identity(), serialized, date.toString(), scope.reportContext());
             return inserted == 1 ? new MarinadeCalculator.DailySales(date, false, rows)
                 : new MarinadeCalculator.DailySales(date, true, cachedRows(account, date));
         });

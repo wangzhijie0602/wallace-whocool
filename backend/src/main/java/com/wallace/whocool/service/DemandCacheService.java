@@ -3,8 +3,8 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.mapper.DemandMapper;
+import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.DemandModels;
-import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -12,29 +12,43 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DemandCacheService {
     private final ManyibaoAccountMapper accounts;
     private final DemandMapper documents;
+    private final ManyibaoClient client;
+    private final ManyibaoBusinessCache sharedCache;
     private final ManyibaoPasswordCipher cipher;
     private final DemandGateway gateway;
     private final TransactionTemplate transactions;
     private final ManyibaoResponseParser parser;
     private final Object[] locks=java.util.stream.IntStream.range(0,64).mapToObj(ignored->new Object()).toArray();
     public DemandCacheService(ManyibaoAccountMapper accounts,DemandMapper documents,ManyibaoPasswordCipher cipher,
-            DemandGateway gateway,TransactionTemplate transactions,ManyibaoResponseParser parser) {
+            DemandGateway gateway,TransactionTemplate transactions,ManyibaoResponseParser parser,
+            ManyibaoClient client,ManyibaoBusinessCache sharedCache) {
+        this.client=client;
+        this.sharedCache=sharedCache;
         this.accounts=accounts;this.documents=documents;this.cipher=cipher;this.gateway=gateway;this.transactions=transactions;this.parser=parser;
     }
     public DemandModels.CachedDetail detail(long owner,long accountId,String id) {
         // 本地命中先返回，不进入远端请求防重锁，更不等待满意堡的随机间隔或重试窗口。
-        if (accounts.find(owner,accountId)==null) throw DemandService.missing();
+        var binding=accounts.find(owner,accountId);
+        if (binding==null) throw DemandService.missing();
         var initialDocument=documents.document(owner,accountId,id);
         if (initialDocument==null) throw DemandService.missing();
         if (initialDocument.rawDetailJson()!=null) return cached(initialDocument);
-        synchronized (locks[Math.floorMod(Objects.hash(owner,accountId),locks.length)]) {
+        synchronized (locks[Math.floorMod(binding.username().hashCode(),locks.length)]) {
             ManyibaoAccount account=accounts.find(owner,accountId);
-            if (account==null) throw DemandService.missing();
+            DemandService.unchanged(binding,account);
             var document=documents.document(owner,accountId,id);
             if (document==null) throw DemandService.missing();
             // 未命中时等待其他获取完成后再次查缓存，防止重复发送远端请求。
             if (document.rawDetailJson()!=null) return cached(document);
-            var fetched=gateway.demandDetails(account,cipher.decrypt(owner,account.username(),account.passwordCiphertext()),document.info());
+            String password=cipher.decrypt(owner,account.username(),account.passwordCiphertext());
+            var identity=client.cacheIdentity(account,password,document.storeId());
+            var shared=sharedCache.find(Kind.DEMAND,identity,cacheKey(document.info()));
+            if (shared!=null) {
+                DemandService.unchanged(account,accounts.find(owner,accountId));
+                return new DemandModels.CachedDetail(parse(shared.raw(),document.info()),shared.fetchedAt(),true);
+            }
+            var fetched=gateway.demandDetails(account,password,document.info());
+            client.confirmCacheIdentity(account,password,identity);
             if (fetched==null || fetched.stream().noneMatch(item->item.info().id().equals(id))) throw DemandService.mismatch();
             transactions.executeWithoutResult(status -> {
                 DemandService.unchanged(account,accounts.lock(owner,accountId));
@@ -44,6 +58,7 @@ public class DemandCacheService {
                     if (saved==null) throw DemandService.mismatch();
                     // 缓存前用同一解析器校验原始回复；只保存原件，不保存整理结果。
                     parse(item.rawResponseJson(),item.info());
+                    sharedCache.save(Kind.DEMAND,identity,item.rawResponseJson(),cacheKey(item.info()));
                     documents.cache(owner,accountId,item.info().id(),item.rawResponseJson());
                 }
             });
@@ -53,13 +68,17 @@ public class DemandCacheService {
         }
     }
     private DemandModels.CachedDetail cached(com.wallace.whocool.entity.DemandDocument document) {
-        return new DemandModels.CachedDetail(parse(document.rawDetailJson(),document.info()),document.detailFetchedAt());
+        return new DemandModels.CachedDetail(parse(document.rawDetailJson(),document.info()),document.detailFetchedAt(),false);
     }
     private DemandModels.Detail parse(String raw,DemandModels.Delivery info) {
         if (info.usesDriverDetails()) return parser.driverDetail(raw,info);
         return parser.demand(raw,info).stream().filter(item->item.info().id().equals(info.id()))
             .findFirst().orElseThrow(DemandService::mismatch);
     }
+    private static Object[] cacheKey(DemandModels.Delivery info) {
+        return new Object[]{info.id(),info.billNo(),info.upBillNo(),info.deliverDate().toString(),info.supplierId(),info.billType()};
+    }
+
     private boolean sameGroup(DemandModels.Delivery a,DemandModels.Delivery b) {
         return a.storeId().equals(b.storeId()) && a.upBillNo().equals(b.upBillNo()) && a.deliverDate().equals(b.deliverDate())
             && a.supplierId().equals(b.supplierId()) && (a.usesMergedDetails() || a.id().equals(b.id()));

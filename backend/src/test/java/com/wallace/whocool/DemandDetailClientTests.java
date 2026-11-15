@@ -20,6 +20,27 @@ import static org.assertj.core.api.Assertions.*;
 class DemandDetailClientTests {
     final JsonMapper json=JsonMapper.builder().build();
     ManyibaoAccount account(){return new ManyibaoAccount(1,1,"fixture","encrypted","",OffsetDateTime.now(),OffsetDateTime.now());}
+    @Test
+    void sharedCacheIdentityRequiresEachBindingsOwnLoginAndExpectedStore() throws Exception {
+        try (var upstream=new Upstream()) {
+            var client=upstream.client();
+            var first=account();
+            var second=new ManyibaoAccount(2,2,"fixture","other-ciphertext","",first.createdAt(),first.updatedAt());
+            var invalid=new ManyibaoAccount(3,3,"fixture","invalid-ciphertext","",first.createdAt(),first.updatedAt());
+            var identity=client.cacheIdentity(first,"password","101");
+            assertThat(identity).isEqualTo(new ManyibaoClient.CacheIdentity("1","101"));
+            assertThat(client.cacheIdentity(second,"password","101")).isEqualTo(identity);
+            assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(()->client.cacheIdentity(second,"password","999"))
+                .satisfies(error->assertThat(error.code()).isEqualTo("MANYIBAO_STORE_CHANGED"));
+            assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(()->client.cacheIdentity(invalid,"invalid-password","101"))
+                .satisfies(error->assertThat(error.code()).isEqualTo("MANYIBAO_AUTH_REJECTED"));
+            assertThat(upstream.paths).containsExactly(ManyibaoClient.LOGIN,ManyibaoClient.PROFILE,
+                ManyibaoClient.LOGIN,ManyibaoClient.PROFILE,ManyibaoClient.LOGIN);
+        }
+    }
+
     DemandModels.Delivery requested(boolean single){return requested(single?"":"YH001");}
     DemandModels.Delivery requested(String orderNo){return new DemandModels.Delivery("1001","101","门店","PS1001",orderNo,LocalDate.of(2026,10,27),"9","供应商","YQS");}
     @ParameterizedTest
@@ -135,7 +156,14 @@ class DemandDetailClientTests {
                 String path=exchange.getRequestURI().getPath();paths.add(path);
                 String body=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8);
                 Object data;
-                if(path.equals(ManyibaoClient.LOGIN))data=Map.of("token","synthetic-token");
+                if(path.equals(ManyibaoClient.LOGIN)){
+                    if ("invalid-password".equals(json.readTree(body).path("passWord").asString())) {
+                        exchange.sendResponseHeaders(401,-1);
+                        exchange.close();
+                        return;
+                    }
+                    data=Map.of("token","synthetic-token");
+                }
                 else if(path.equals(ManyibaoClient.PROFILE))data=Map.of("loginUser",Map.of("sysUser",Map.of("id",1,"username","fixture","storeId","101")));
                 else if (path.equals(ManyibaoClient.DRIVER_LIST)) {
                     assertThat(exchange.getRequestMethod()).isEqualTo("POST");

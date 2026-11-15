@@ -30,7 +30,8 @@ class ScrapCacheConcurrencyTests {
         @Override public <T> T execute(TransactionCallback<T> callback) {return callback.doInTransaction(new SimpleTransactionStatus());}
     };
     private final ScrapService service=new ScrapService(accounts,documents,cipher,gateway,transactions,prices,
-        new ManyibaoResponseParser(JsonMapper.builder().build()),listings);
+        new ManyibaoResponseParser(JsonMapper.builder().build()),listings,
+        mock(ManyibaoClient.class),mock(ManyibaoBusinessCache.class));
     private ScrapModels.Bill bill(String status) {
         return new ScrapModels.Bill("1001","101","门店","BF1001",LocalDate.of(2026,10,29),status,"",BigDecimal.TEN);
     }

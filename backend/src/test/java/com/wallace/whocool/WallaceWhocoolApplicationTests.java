@@ -94,12 +94,17 @@ class WallaceWhocoolApplicationTests {
 
     @BeforeEach
     void resetOnlyTheIsolatedSchema() {
+        when(salesClient.cacheIdentity(any(),anyString(),anyString())).thenAnswer(call -> {
+            com.wallace.whocool.entity.ManyibaoAccount binding=call.getArgument(0);
+            return new com.wallace.whocool.service.ManyibaoClient.CacheIdentity(Long.toString(binding.id()),call.getArgument(2));
+        });
         // 在任何清理操作之前核对连接实际 schema；绝不允许回落到业务 public。
         assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
         assertThat(access.findRolePermissions(access.findRoleByCode("SUPER_ADMIN").id())).isEmpty();
         jdbc.update("DELETE FROM spring_session");
         jdbc.update("DELETE FROM app_user_roles");
         jdbc.execute("TRUNCATE app_users CASCADE");
+        jdbc.execute("TRUNCATE manyibao_business_cache");
         jdbc.update("DELETE FROM app_roles WHERE code NOT IN ('ADMIN', 'SUPER_ADMIN', 'USER')");
         jdbc.update("INSERT INTO app_roles (code, name) VALUES ('ADMIN', '管理员'), ('USER', '普通用户') ON CONFLICT (code) DO NOTHING");
         jdbc.update("DELETE FROM app_role_permissions");
@@ -1223,6 +1228,38 @@ class WallaceWhocoolApplicationTests {
         }
     }
     @Test
+    void demandSharesOnlyWithinTheVerifiedUpstreamIdentityAndStore() throws Exception {
+        createAccount("shared-demand-first@example.com",userRoleId);
+        createAccount("shared-demand-second@example.com",userRoleId);
+        var delivery=demandDelivery("9003","","101");
+        when(demandGateway.demandPage(any(),anyString(),anyInt()))
+            .thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30));
+        when(demandGateway.demandDetails(any(),anyString(),any())).thenReturn(List.of(demandDetail(delivery,"4")));
+        when(salesClient.cacheIdentity(any(),eq("shared-password"),eq("101")))
+            .thenReturn(new com.wallace.whocool.service.ManyibaoClient.CacheIdentity("701","101"));
+        try (Browser first=new Browser(); Browser second=new Browser()) {
+            first.login("shared-demand-first@example.com");
+            second.login("shared-demand-second@example.com");
+            var binding=Map.of("username","shared-demand-store","password","shared-password","remark","");
+            long firstId=first.request("POST","/manyibao-accounts",binding,true).body().path("id").asLong();
+            long secondId=second.request("POST","/manyibao-accounts",binding,true).body().path("id").asLong();
+            String firstPath="/manyibao-accounts/"+firstId+"/demand";
+            String secondPath="/manyibao-accounts/"+secondId+"/demand";
+            var selection=Map.of("deliveryIds",List.of("9003"));
+            assertThat(first.request("POST",firstPath+"/query",null,true).status()).isEqualTo(200);
+            assertThat(first.request("POST",firstPath+"/summary",selection,true).status()).isEqualTo(200);
+            assertThat(second.request("POST",firstPath+"/summary",selection,true).status()).isEqualTo(404);
+            assertThat(second.request("POST",secondPath+"/summary",selection,true).status()).isEqualTo(404);
+            assertThat(second.request("POST",secondPath+"/query",null,true).status()).isEqualTo(200);
+            var shared=second.request("POST",secondPath+"/summary",selection,true);
+            assertThat(shared.status()).isEqualTo(200);
+            assertThat(shared.body().path("cachedCount").asInt()).isEqualTo(1);
+            assertThat(shared.body().path("goods").get(0).path("quantity").asString()).isEqualTo("4");
+            verify(demandGateway).demandDetails(any(),anyString(),any());
+        }
+    }
+
+    @Test
     void demandSummaryPersistsYsMergedDetailsReusesDatabaseCacheAndHonorsSelection() throws Exception {
         createAccount("cache-owner@example.com",userRoleId);
         long foreignOwner=createAccount("cache-other@example.com",userRoleId);
@@ -1321,7 +1358,8 @@ class WallaceWhocoolApplicationTests {
             assertThat(fetches.get()).isEqualTo(2);
             // A newly constructed cache service has no in-memory state and must still use the database.
             var mapper=demandDocuments;
-            var newCache=new com.wallace.whocool.service.DemandCacheService(businessAccounts,mapper,businessCipher,demandGateway,transactions,new com.wallace.whocool.service.ManyibaoResponseParser(JSON));
+            var newCache=new com.wallace.whocool.service.DemandCacheService(businessAccounts,mapper,businessCipher,demandGateway,transactions,new com.wallace.whocool.service.ManyibaoResponseParser(JSON),salesClient,
+                new com.wallace.whocool.service.ManyibaoBusinessCache(jdbc,JSON));
             long actualOwner=jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id=?",Long.class,account);
             assertThat(newCache.detail(actualOwner,account,"9001").detail().lines().getFirst().quantity()).isEqualByComparingTo("2");
             assertThat(other.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(404);
@@ -2045,7 +2083,9 @@ class WallaceWhocoolApplicationTests {
         jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES(?,'21003',1)", product);
         LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         LocalDate first = today.minusDays(2), empty = today.minusDays(1), tomorrow = today.plusDays(1);
-        when(salesClient.sales(any(), anyString(), any(), any())).thenAnswer(call -> {
+        var scope = new com.wallace.whocool.service.ManyibaoClient.SalesCacheScope(
+            new com.wallace.whocool.service.ManyibaoClient.CacheIdentity("987", "101"), Map.of("ifWholeStore", "true"));
+        org.mockito.stubbing.Answer<SalesModels.Report> dailyReport = call -> {
             LocalDate start = call.getArgument(2), end = call.getArgument(3);
             assertThat(start).isEqualTo(end);
             var rows = new java.util.ArrayList<SalesModels.Row>();
@@ -2055,7 +2095,14 @@ class WallaceWhocoolApplicationTests {
                 rows.add(new SalesModels.Row(newProduct, "同编码的其他名称", BigDecimal.ONE));
             }
             return new SalesModels.Report(start, end, java.time.OffsetDateTime.now(), rows);
-        });
+        };
+        when(salesClient.sales(any(), anyString(), any(), any())).thenAnswer(dailyReport);
+        when(salesClient.salesCacheScope(any(), eq("private-password"))).thenReturn(scope);
+        when(salesClient.salesCacheScope(any(), eq("wrong-password")))
+            .thenThrow(new com.wallace.whocool.common.ApiException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "MANYIBAO_AUTH_REJECTED", "无效的满意堡凭据"));
+        when(salesClient.salesWithScope(any(), anyString(), any(), any())).thenAnswer(call ->
+            new com.wallace.whocool.service.ManyibaoClient.ScopedSales(dailyReport.answer(call), scope));
         try (Browser owner = new Browser(); Browser other = new Browser()) {
             owner.login("marinade-owner@example.com");
             other.login("marinade-other@example.com");
@@ -2101,12 +2148,32 @@ class WallaceWhocoolApplicationTests {
             assertThat(days.get(2).path("cached").asBoolean()).isFalse();
             assertThat(days.get(3).path("cached").asBoolean()).isFalse();
             assertThat(jdbc.queryForObject("SELECT name FROM catalog_products WHERE code=?", String.class, newProduct)).isEqualTo("腌制新商品");
-            verify(salesClient).sales(any(), anyString(), eq(first), eq(first));
-            verify(salesClient).sales(any(), anyString(), eq(empty), eq(empty));
+            verify(salesClient).salesWithScope(any(), anyString(), eq(first), eq(first));
+            verify(salesClient).salesWithScope(any(), anyString(), eq(empty), eq(empty));
             verify(salesClient, times(2)).sales(any(), anyString(), eq(today), eq(today));
             verify(salesClient, times(2)).sales(any(), anyString(), eq(tomorrow), eq(tomorrow));
             assertThat(jdbc.queryForObject("SELECT count(*) FROM daily_sales_cache WHERE account_id=?", Integer.class, account)).isEqualTo(2);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE account_id=?", Integer.class, account)).isZero();
+
+            var secondBinding = other.request("POST", "/manyibao-accounts", Map.of("username", "marinade-store",
+                "password", "wrong-password", "remark", ""), true);
+            assertThat(secondBinding.status()).isEqualTo(201);
+            long secondAccount = secondBinding.body().path("id").asLong();
+            String otherHistory = "/manyibao-accounts/" + secondAccount + "/sales/marinade";
+            var past = Map.of("startDate", first.toString(), "endDate", empty.toString());
+            assertThat(other.request("POST", otherHistory + "/query", past, true).status()).isEqualTo(422);
+            assertThat(other.request("GET", otherHistory, null, false).body().path("total").asInt()).isZero();
+            assertThat(other.request("PUT", "/manyibao-accounts/" + secondAccount, Map.of("username", "marinade-store",
+                "password", "private-password", "remark", ""), true).status()).isEqualTo(200);
+            var reused = other.request("POST", otherHistory + "/query", past, true);
+            assertThat(reused.status()).isEqualTo(200);
+            assertThat(reused.body().path("report").path("days").get(0).path("cached").asBoolean()).isTrue();
+            assertThat(reused.body().path("report").path("days").get(1).path("cached").asBoolean()).isTrue();
+            assertThat(reused.body().path("record").path("id").asString()).isNotEqualTo(firstRecord);
+            assertThat(other.request("GET", otherHistory, null, false).body().path("total").asInt()).isEqualTo(1);
+            assertThat(other.request("GET", otherHistory + "/" + firstRecord, null, false).status()).isEqualTo(404);
+            verify(salesClient, times(2)).salesCacheScope(any(), eq("private-password"));
+            verify(salesClient).salesCacheScope(any(), eq("wrong-password"));
 
             String historyPath = "/manyibao-accounts/" + account + "/sales/marinade";
             var history = owner.request("GET", historyPath, null, false);

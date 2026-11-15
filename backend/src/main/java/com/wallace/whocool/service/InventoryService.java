@@ -8,6 +8,7 @@ import com.wallace.whocool.entity.InventoryLedger;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.InventoryMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.PageView;
 import java.math.BigDecimal;
@@ -26,6 +27,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class InventoryService {
     private final ManyibaoAccountMapper accounts;
     private final InventoryMapper data;
+    private final ManyibaoClient client;
+    private final ManyibaoBusinessCache sharedCache;
     private final ManyibaoPasswordCipher cipher;
     private final InventoryGateway gateway;
     private final InventoryCalculator calculator;
@@ -37,7 +40,10 @@ public class InventoryService {
 
     public InventoryService(ManyibaoAccountMapper accounts, InventoryMapper data, ManyibaoPasswordCipher cipher,
             InventoryGateway gateway, InventoryCalculator calculator, TransactionTemplate transactions, JsonMapper json,
-            InventoryMaterialSyncService materialSync,MaterialPriceService prices,ManyibaoResponseParser parser) {
+            InventoryMaterialSyncService materialSync,MaterialPriceService prices,ManyibaoResponseParser parser,
+            ManyibaoClient client,ManyibaoBusinessCache sharedCache) {
+        this.client=client;
+        this.sharedCache=sharedCache;
         this.accounts = accounts; this.data = data; this.cipher = cipher; this.gateway = gateway;
         this.calculator = calculator; this.transactions = transactions; this.json = json;
         this.materialSync = materialSync;
@@ -95,13 +101,19 @@ public class InventoryService {
     public InventoryModels.Snapshot fetchDetail(long owner, long accountId, long documentId) {
         var account = account(owner, accountId);
         var document = document(owner, accountId, documentId);
-        var fetched = gateway.detail(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()), document.remoteId());
-        var result = parser.inventory(fetched.rawResponseJson(),document.storeId(),document.remoteId());
+        String password = cipher.decrypt(owner, account.username(), account.passwordCiphertext());
+        var identity = client.cacheIdentity(account,password,document.storeId());
+        var key = new Object[]{document.remoteId(),document.billNo(),document.busiDate().toString(),document.storeName(),document.status()};
+        var shared = document.rawDetailJson() == null ? sharedCache.find(Kind.INVENTORY,identity,key) : null;
+        String raw = shared == null ? gateway.detail(account,password,document.remoteId()).rawResponseJson() : shared.raw();
+        if (shared == null) client.confirmCacheIdentity(account,password,identity);
+        var result = parser.inventory(raw,document.storeId(),document.remoteId());
         matches(document, result);
         transactions.executeWithoutResult(status -> {
             unchanged(account);
             matches(document(owner, accountId, documentId), result);
-            if (data.saveRawDetail(owner,accountId,documentId,result.info().orgCode(),fetched.rawResponseJson()) != 1) throw missing();
+            if (data.saveRawDetail(owner,accountId,documentId,result.info().orgCode(),raw) != 1) throw missing();
+            if (shared == null) sharedCache.save(Kind.INVENTORY,identity,raw,key);
             materialSync.synchronize(result);
         });
         return result;

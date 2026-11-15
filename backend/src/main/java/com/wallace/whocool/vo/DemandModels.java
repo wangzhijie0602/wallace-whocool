@@ -53,7 +53,7 @@ public final class DemandModels {
     public record Detail(Delivery info, List<Line> lines, @com.fasterxml.jackson.annotation.JsonIgnore String rawResponseJson) {
         public Detail(Delivery info,List<Line> lines) {this(info,lines,null);}
     }
-    public record CachedDetail(Detail detail, OffsetDateTime fetchedAt) { }
+    public record CachedDetail(Detail detail, OffsetDateTime fetchedAt, boolean shared) { }
     public record Conversion(String deliveryCode, String materialCode, String materialName, String standardUnit,
             String deliveryUnit, BigDecimal conversionFactor, String conversionUnit) { }
     public record Mapping(String materialCode, String materialName, String standardUnit,

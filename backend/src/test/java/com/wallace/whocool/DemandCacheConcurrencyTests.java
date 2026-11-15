@@ -22,7 +22,9 @@ class DemandCacheConcurrencyTests {
     private final ManyibaoPasswordCipher cipher=mock(ManyibaoPasswordCipher.class);
     private final DemandGateway gateway=mock(DemandGateway.class);
     private final TransactionTemplate transactions=mock(TransactionTemplate.class);
-    private final DemandCacheService service=new DemandCacheService(accounts,documents,cipher,gateway,transactions,new ManyibaoResponseParser(json));
+    private final ManyibaoClient client=mock(ManyibaoClient.class);
+    private final ManyibaoBusinessCache sharedCache=mock(ManyibaoBusinessCache.class);
+    private final DemandCacheService service=new DemandCacheService(accounts,documents,cipher,gateway,transactions,new ManyibaoResponseParser(json),client,sharedCache);
     private final OffsetDateTime timestamp=OffsetDateTime.parse("2026-10-28T03:00:00+08:00");
     private DemandDocument document(String id,boolean cached) {
         var info=new DemandModels.Delivery(id,"101","门店","PS"+id,"",LocalDate.of(2026,10,27),"9","供应商","YQS");
@@ -36,7 +38,7 @@ class DemandCacheConcurrencyTests {
     @Test void cacheHitNeverDecryptsLogsInOrEntersTheGateway() {
         account();when(documents.document(1,11,"42")).thenReturn(document("42",true));
         assertThat(service.detail(1,11,"42").detail().lines().getFirst().quantity()).isEqualByComparingTo("1");
-        verifyNoInteractions(cipher,gateway,transactions);
+        verifyNoInteractions(cipher,gateway,transactions,client,sharedCache);
     }
     @Test void cacheHitOnSameAccountReturnsWhileUncachedRemoteRequestIsStillBlocked() throws Exception {
         account();when(documents.document(1,11,"41")).thenReturn(document("41",false));

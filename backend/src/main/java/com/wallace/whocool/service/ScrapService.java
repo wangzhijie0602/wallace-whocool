@@ -4,6 +4,7 @@ import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.mapper.ScrapMapper;
+import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.ScrapModels;
 import java.math.BigDecimal;
@@ -17,6 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ScrapService {
     private final ManyibaoAccountMapper accounts;
     private final ScrapMapper documents;
+    private final ManyibaoClient client;
+    private final ManyibaoBusinessCache sharedCache;
     private final ManyibaoPasswordCipher cipher;
     private final ScrapGateway gateway;
     private final TransactionTemplate transactions;
@@ -26,7 +29,10 @@ public class ScrapService {
     private final Object[] locks=java.util.stream.IntStream.range(0,64).mapToObj(ignored->new Object()).toArray();
     public ScrapService(ManyibaoAccountMapper accounts,ScrapMapper documents,ManyibaoPasswordCipher cipher,
             ScrapGateway gateway,TransactionTemplate transactions,MaterialPriceService prices,
-            ManyibaoResponseParser parser,ScrapListings listings) {
+            ManyibaoResponseParser parser,ScrapListings listings,
+            ManyibaoClient client,ManyibaoBusinessCache sharedCache) {
+        this.client=client;
+        this.sharedCache=sharedCache;
         this.accounts=accounts;this.documents=documents;this.cipher=cipher;this.gateway=gateway;
         this.transactions=transactions;this.prices=prices;this.parser=parser;this.listings=listings;
     }
@@ -36,18 +42,24 @@ public class ScrapService {
         return account;
     }
     private Object lock(ManyibaoAccount account) {
-        return locks[Math.floorMod(Objects.hash(account.ownerId(),account.id()),locks.length)];
+        return locks[Math.floorMod(account.username().hashCode(),locks.length)];
     }
     public PageView<ScrapModels.Bill> query(long owner,long accountId,int page) {
         var account=account(owner,accountId);
         // 列表状态发布和明细获取使用同一账号锁，防止旧明细在审核中清理之后回写。
         synchronized(lock(account)) {
             DemandService.unchanged(account,accounts.find(owner,accountId));
-            var result=gateway.page(account,cipher.decrypt(owner,account.username(),account.passwordCiphertext()),page);
+            String password=cipher.decrypt(owner,account.username(),account.passwordCiphertext());
+            var result=gateway.page(account,password,page);
+            var identity=result.items().stream().filter(ScrapModels.Bill::awaitingAmounts).findFirst()
+                .map(bill->client.cacheIdentity(account,password,bill.storeId())).orElse(null);
             transactions.executeWithoutResult(status->{
                 DemandService.unchanged(account,accounts.lock(owner,accountId));
                 for(var bill:result.items()) {
-                    if(bill.awaitingAmounts()) documents.delete(owner,accountId,bill.id());
+                    if(bill.awaitingAmounts()) {
+                        sharedCache.delete(Kind.SCRAP,identity,cacheKey(bill));
+                        documents.delete(owner,accountId,bill.id());
+                    }
                     else if(documents.upsert(owner,accountId,bill)==null) throw mismatch();
                 }
             });
@@ -84,13 +96,18 @@ public class ScrapService {
         if(source.lines().stream().noneMatch(line->line.code().isEmpty() || line.name().isEmpty() || line.unit().isEmpty())) return source;
         String raw=documents.catalog(account.ownerId(),account.id());
         if(raw==null) {
-            raw=gateway.catalog(account,cipher.decrypt(account.ownerId(),account.username(),account.passwordCiphertext())).rawResponseJson();
+            String password=cipher.decrypt(account.ownerId(),account.username(),account.passwordCiphertext());
+            var identity=client.cacheIdentity(account,password,source.info().storeId());
+            var shared=sharedCache.find(Kind.SCRAP_CATALOG,identity);
+            raw=shared!=null ? shared.raw() : gateway.catalog(account,password).rawResponseJson();
+            if(shared==null) client.confirmCacheIdentity(account,password,identity);
             parser.scrapCatalog(raw);
-            if(!source.info().awaitingAmounts()) {
+            if(shared==null && !source.info().awaitingAmounts()) {
                 String original=raw;
                 transactions.executeWithoutResult(status->{
                     DemandService.unchanged(account,accounts.lock(account.ownerId(),account.id()));
                     documents.saveCatalog(account.ownerId(),account.id(),original);
+                    sharedCache.save(Kind.SCRAP_CATALOG,identity,original);
                 });
             }
         }
@@ -121,21 +138,36 @@ public class ScrapService {
                 var cached=documents.cached(account.ownerId(),account.id(),bill.id());
                 if(cached!=null && cached.rawDetailJson()!=null) return source(cached,true);
             }
-            return fetch(account,bill);
+            String password=cipher.decrypt(account.ownerId(),account.username(),account.passwordCiphertext());
+            var identity=client.cacheIdentity(account,password,bill.storeId());
+            if(!bill.awaitingAmounts()) {
+                var shared=sharedCache.find(Kind.SCRAP,identity,cacheKey(bill));
+                if(shared!=null) {
+                    var detail=parser.scrap(shared.raw(),bill);
+                    return new ScrapModels.Source(detail.info(),detail.lines(),shared.fetchedAt(),true);
+                }
+            }
+            return fetch(account,bill,password,identity);
         }
     }
-    private ScrapModels.Source fetch(ManyibaoAccount account,ScrapModels.Bill bill) {
-        var fetched=gateway.detail(account,cipher.decrypt(account.ownerId(),account.username(),account.passwordCiphertext()),bill);
+    private static Object[] cacheKey(ScrapModels.Bill bill) {
+        return new Object[]{bill.id(),bill.billNo(),bill.billDate().toString()};
+    }
+    private ScrapModels.Source fetch(ManyibaoAccount account,ScrapModels.Bill bill,String password,ManyibaoClient.CacheIdentity identity) {
+        var fetched=gateway.detail(account,password,bill);
+        client.confirmCacheIdentity(account,password,identity);
         if(fetched==null) throw mismatch();
         var detail=parser.scrap(fetched.rawResponseJson(),bill);
         return transactions.execute(status->{
             DemandService.unchanged(account,accounts.lock(account.ownerId(),account.id()));
             if(bill.awaitingAmounts() || detail.info().awaitingAmounts()) {
+                sharedCache.delete(Kind.SCRAP,identity,cacheKey(bill));
                 documents.delete(account.ownerId(),account.id(),bill.id());
                 return new ScrapModels.Source(detail.info(),detail.lines(),OffsetDateTime.now(),false);
             }
             if(documents.upsert(account.ownerId(),account.id(),detail.info())==null) throw mismatch();
             if(documents.cache(account.ownerId(),account.id(),bill.id(),fetched.rawResponseJson())!=1) throw mismatch();
+            sharedCache.save(Kind.SCRAP,identity,fetched.rawResponseJson(),cacheKey(bill));
             return source(documents.cached(account.ownerId(),account.id(),bill.id()),false);
         });
     }

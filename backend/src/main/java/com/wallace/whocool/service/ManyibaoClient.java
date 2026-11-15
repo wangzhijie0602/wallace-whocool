@@ -80,7 +80,7 @@ public class ManyibaoClient {
     private String lastRawResponseJson;
     private record Reply(JsonNode node,String rawJson) {}
 
-    private record Session(long owner, String username, String ciphertext, String token, String storeId) {
+    private record Session(long owner, String username, String ciphertext, String token, String userId, String storeId) {
         @Override public String toString() { return "ManyibaoSession[redacted]"; }
     }
 
@@ -298,11 +298,24 @@ public class ManyibaoClient {
     /** 按账号复用BI会话；每次点击重新确认门店、权限并请求销售报表，不缓存结果。 */
     public synchronized com.wallace.whocool.vo.SalesModels.Report sales(ManyibaoAccount account, String password,
             LocalDate start, LocalDate end) {
+        return salesWithScope(account,password,start,end).report();
+    }
+    public record SalesCacheScope(CacheIdentity identity, Map<String,String> reportContext) { }
+    public record ScopedSales(com.wallace.whocool.vo.SalesModels.Report report, SalesCacheScope scope) { }
+
+    public synchronized SalesCacheScope salesCacheScope(ManyibaoAccount account, String password) {
+        return withProxy(account, () -> salesScope(authorizeSales(account,password)));
+    }
+
+    public synchronized ScopedSales salesWithScope(ManyibaoAccount account, String password, LocalDate start, LocalDate end) {
         return withProxy(account, () -> fetchSales(account,password,start,end));
     }
-    private com.wallace.whocool.vo.SalesModels.Report fetchSales(ManyibaoAccount account,String password,LocalDate start,LocalDate end) {
-        if (start==null || end==null || start.getYear()<2000 || end.getYear()>2099 || start.isAfter(end))
-            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SALES_RANGE","请选择有效的日期范围");
+
+    private static SalesCacheScope salesScope(Map<String,String> context) {
+        return new SalesCacheScope(new CacheIdentity(context.get("userId"),context.get("organId")),Map.copyOf(context));
+    }
+
+    private Map<String,String> authorizeSales(ManyibaoAccount account, String password) {
         Session current=session(account,password);
         // 不经过原始响应缓存通道，BI仅接收当前用户的必要查询字段。
         JsonNode profile=salesMobileRequest(account,current,password,PROFILE,null).path("data").path("loginUser").path("sysUser");
@@ -312,7 +325,14 @@ public class ManyibaoClient {
             salesSessions.remove(account.id());
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SALES_NOT_AUTHORIZED","当前账号没有可用的菜品销售报表，请确认报表权限");
         }
-        current=session(account,password);
+        return context;
+    }
+
+    private ScopedSales fetchSales(ManyibaoAccount account,String password,LocalDate start,LocalDate end) {
+        if (start==null || end==null || start.getYear()<2000 || end.getYear()>2099 || start.isAfter(end))
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SALES_RANGE","请选择有效的日期范围");
+        var context=authorizeSales(account,password);
+        var current=session(account,password);
         String query=context.entrySet().stream().map(e->java.net.URLEncoder.encode(e.getKey(),StandardCharsets.UTF_8)
                 +"="+java.net.URLEncoder.encode(e.getValue(),StandardCharsets.UTF_8).replace("+","%20")).collect(java.util.stream.Collectors.joining("&"));
         String referer=salesOrigin+SalesReportProtocol.DASHBOARD+"?"+query;
@@ -322,11 +342,11 @@ public class ManyibaoClient {
         if (!reused) salesSessions.remove(account.id());
         var bi=reused ? cached : openSalesSession(account.id(),current,context,referer);
         try {
-            return fetchSalesReport(account.id(),bi,referer,start,end);
+            return new ScopedSales(fetchSalesReport(account.id(),bi,referer,start,end),salesScope(context));
         } catch(ApiException error) {
             // 仅已复用会话明确认证或CSRF失效时重建一次；限流、网络及业务错误不自动重试。
             if(reused && (error.code().equals("SALES_AUTH_REJECTED") || error.code().equals("SALES_CSRF_REJECTED")))
-                return fetchSalesReport(account.id(),openSalesSession(account.id(),current,context,referer),referer,start,end);
+                return new ScopedSales(fetchSalesReport(account.id(),openSalesSession(account.id(),current,context,referer),referer,start,end),salesScope(context));
             throw error;
         }
     }
@@ -419,6 +439,22 @@ public class ManyibaoClient {
         } finally { nextRequestAt=Math.max(nextRequestAt,System.currentTimeMillis()+quietIntervalMillis()); }
     }
 
+    public record CacheIdentity(String userId, String storeId) { }
+
+    public synchronized CacheIdentity cacheIdentity(ManyibaoAccount account, String password, String expectedStore) {
+        return withProxy(account, () -> {
+            var active = session(account,password);
+            if (!expectedStore.equals(active.storeId()))
+                throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_STORE_CHANGED","满意堡账号所属门店已变化，请重新获取");
+            return new CacheIdentity(active.userId(),active.storeId());
+        });
+    }
+
+    public synchronized void confirmCacheIdentity(ManyibaoAccount account, String password, CacheIdentity expected) {
+        if (!expected.equals(cacheIdentity(account,password,expected.storeId())))
+            throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_ACCOUNT_CHANGED","满意堡账号身份已变化，请重新获取");
+    }
+
     private Session session(ManyibaoAccount account, String password) {
         Instant now=clock.instant();
         var stale=sessionAccess.entrySet().stream().filter(entry->!now.isBefore(entry.getValue().plus(MOBILE_SESSION_IDLE)))
@@ -441,7 +477,7 @@ public class ManyibaoClient {
         if (!username.isEmpty() && !username.equals(account.username())) throw malformed();
         String storeId = profile.path("storeId").asString("");
         if (!storeId.matches("[0-9]{1,32}") || new BigDecimal(storeId).signum() <= 0) throw malformed();
-        current = new Session(account.ownerId(), account.username(), account.passwordCiphertext(), token, storeId);
+        current = new Session(account.ownerId(), account.username(), account.passwordCiphertext(), token, profile.path("id").asString(), storeId);
         if (sessions.size() >= 512) { sessions.clear(); sessionAccess.clear(); salesSessions.clear(); }
         sessions.put(account.id(), current);
         sessionAccess.put(account.id(),clock.instant());
@@ -480,7 +516,7 @@ public class ManyibaoClient {
     private Reply authenticatedReply(ManyibaoAccount account,Session original,String password,String path,Object body,String userAgent) {
         Session active=session(account,password);
         for(int attempt=0; ;attempt++) {
-            if(!original.storeId().equals(active.storeId())) {
+            if(!original.storeId().equals(active.storeId()) || !original.userId().equals(active.userId())) {
                 forgetSession(account.id());
                 throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_STORE_CHANGED","满意堡账号所属门店已变化，请重新获取");
             }

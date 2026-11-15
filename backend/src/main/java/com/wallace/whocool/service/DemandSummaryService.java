@@ -59,7 +59,7 @@ public class DemandSummaryService {
                 if (driverChildren.contains(childKey(info,info.billNo()))) continue;
                 detail=cache.detail(owner,account,id);
             }
-            sources.add(new DemandModels.Source(info,detail.fetchedAt(),initial.rawDetailJson()!=null,detail.detail().lines()));
+            sources.add(new DemandModels.Source(info,detail.fetchedAt(),initial.rawDetailJson()!=null || detail.shared(),detail.detail().lines()));
         }
         DemandService.unchanged(before,accounts.find(owner,account));
         return new Selection(before,sources);
