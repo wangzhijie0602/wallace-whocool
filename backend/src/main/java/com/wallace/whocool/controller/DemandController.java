@@ -3,9 +3,11 @@ package com.wallace.whocool.controller;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.DemandService;
+import com.wallace.whocool.service.DemandRecordService;
 import com.wallace.whocool.service.DemandReportService;
 import com.wallace.whocool.service.DemandSummaryService;
 import com.wallace.whocool.dto.SummarizeDemandRequest;
+import com.wallace.whocool.dto.RenameDemandRecordRequest;
 import jakarta.validation.Valid;
 import com.wallace.whocool.vo.DemandModels;
 import com.wallace.whocool.vo.PageView;
@@ -25,8 +27,9 @@ public class DemandController {
     private final DemandService demand;
     private final DemandSummaryService summary;
     private final DemandReportService reports;
-    public DemandController(DemandService demand,DemandSummaryService summary,DemandReportService reports) {
-        this.demand=demand;this.summary=summary;this.reports=reports;
+    private final DemandRecordService records;
+    public DemandController(DemandService demand,DemandSummaryService summary,DemandReportService reports,DemandRecordService records) {
+        this.demand=demand;this.summary=summary;this.reports=reports;this.records=records;
     }
     @PostMapping("/report-unmatched")
     public DemandReportService.Result report(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
@@ -42,7 +45,33 @@ public class DemandController {
     @PostMapping("/summary")
     public DemandModels.Summary summarize(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
             @Valid @RequestBody SummarizeDemandRequest body) {
-        return summary.summarize(user.id(),accountId,body.deliveryIds());
+        return summary.summarizeAndSave(user.id(),accountId,body.deliveryIds());
+    }
+
+    @GetMapping("/records")
+    public PageView<DemandModels.SavedRecord> records(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @RequestParam(defaultValue="1") @Min(1) @Max(1000000) int page) {
+        return records.list(user.id(),accountId,page);
+    }
+
+    @GetMapping("/records/{recordId}")
+    public DemandModels.Snapshot record(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long recordId) {
+        return records.get(user.id(),accountId,recordId);
+    }
+
+    @PatchMapping("/records/{recordId}/name")
+    public DemandModels.SavedRecord renameRecord(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long recordId,
+            @Valid @RequestBody RenameDemandRecordRequest body) {
+        return records.rename(user.id(),accountId,recordId,body);
+    }
+
+    @DeleteMapping("/records/{recordId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteRecord(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long recordId) {
+        records.delete(user.id(),accountId,recordId);
     }
 
     @PostMapping("/query")

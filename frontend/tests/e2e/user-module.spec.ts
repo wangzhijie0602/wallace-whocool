@@ -245,6 +245,7 @@ test('顶栏同一行展示，头像菜单只有三个入口，个人主页移�
   await expect(page.getByRole('button', { name: '退出登录', exact: true })).toHaveCount(0)
   await accountMenuTrigger(page).click()
   const menu = page.locator('.header-profile-menu:visible')
+  await expect(menu.getByText(owner.username, { exact: true })).toBeVisible()
   await expect(menu.getByRole('menuitem')).toHaveText(['个人主页', '修改密码', '退出登录'])
   await expect(page.locator('.header-profile-popper:visible')).toHaveCSS('opacity', '1')
   await page.screenshot({ path: info.outputPath('account-menu-desktop.png') })

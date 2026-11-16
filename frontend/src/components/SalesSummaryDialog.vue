@@ -56,12 +56,12 @@ async function exportFile(format: 'excel' | 'pdf') {
       </div>
       <div class="summary-scroll">
         <table v-if="visibleTab === 'materials'" class="summary-table" aria-label="原材料耗用">
-          <thead><tr><th>物料编码</th><th>原材料名称</th><th>单位</th><th class="numeric">耗用数量</th></tr></thead>
-          <tbody><tr v-for="(row, index) in materials" :key="index"><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.unit }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
+          <thead><tr><th>物料编码</th><th>原材料名称</th><th class="unit-column">单位</th><th class="numeric">耗用数量</th></tr></thead>
+          <tbody><tr v-for="(row, index) in materials" :key="index"><td>{{ row.code }}</td><td>{{ row.name }}</td><td class="unit-column">{{ row.unit }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
         </table>
         <table v-else-if="visibleTab === 'details'" class="summary-table details-table" aria-label="耗用明细">
-          <thead><tr><th>菜品编码</th><th>菜品名称</th><th class="numeric">销量</th><th>物料编码</th><th>原材料名称</th><th class="numeric">单份用量</th><th>单位</th><th class="numeric">耗用数量</th></tr></thead>
-          <tbody><tr v-for="(row, index) in details" :key="index"><td>{{ row.productCode }}</td><td>{{ row.productName }}</td><td class="numeric">{{ row.salesQuantity }}</td><td>{{ row.materialCode }}</td><td>{{ row.materialName }}</td><td class="numeric">{{ row.recipeQuantity }}</td><td>{{ row.unit }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
+          <thead><tr><th>菜品编码</th><th>菜品名称</th><th class="numeric">销量</th><th>物料编码</th><th>原材料名称</th><th class="numeric">单份用量</th><th class="unit-column">单位</th><th class="numeric">耗用数量</th></tr></thead>
+          <tbody><tr v-for="(row, index) in details" :key="index"><td>{{ row.productCode }}</td><td>{{ row.productName }}</td><td class="numeric">{{ row.salesQuantity }}</td><td>{{ row.materialCode }}</td><td>{{ row.materialName }}</td><td class="numeric">{{ row.recipeQuantity }}</td><td class="unit-column">{{ row.unit }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
         </table>
         <table v-else-if="visibleTab === 'rows'" class="summary-table" aria-label="原始销售数据">
           <thead><tr><th>菜品编码</th><th>菜品名称</th><th class="numeric">销量</th></tr></thead>
@@ -93,6 +93,7 @@ async function exportFile(format: 'excel' | 'pdf') {
 .details-table { min-width:1050px; }
 .summary-table th, .summary-table td { padding:12px 14px; text-align:left; border-bottom:1px solid #e5ece7; }
 .summary-table th { position:sticky; top:0; background:#f0f5f1; color:#597363; font-weight:500; white-space:nowrap; }
+.summary-table .unit-column { text-align:center; }
 .summary-table .numeric { text-align:right; font-variant-numeric:tabular-nums; }
 .summary-empty { padding:36px; text-align:center; color:#718177; }
 

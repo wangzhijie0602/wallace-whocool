@@ -427,7 +427,7 @@ button:focus-visible, input:focus-visible, .schedule-table-scroll:focus-visible 
 .schedule-table .employee-column { position: sticky; left: 0; width: 175px; z-index: 2; background: #fff; padding: 15px 18px; text-align: left; }
 .schedule-table thead .employee-column { background: #f8faf6; z-index: 4; font-size: 11px; }
 .employee-column > span { margin-left: 5px; color: #a0ad95; font-size: 10px; }
-.schedule-table .total-column { width: 139px; padding: 12px 14px; text-align: left; background: #fcfdfa; }
+.schedule-table .total-column { width: 139px; padding: 12px 14px; text-align: right; background: #fcfdfa; font-variant-numeric: tabular-nums; }
 .total-column > small, .total-column > span, tfoot th > small { display: block; margin-top: 6px; font-size: 10px; font-weight: 400; color: #93a089; line-height: 1.6; }
 .total-column > strong { font-size: 16px; font-weight: 500; color: #4d6b4c; }
 .total-column > strong small { font-size: 10px; color: #95a48b; }

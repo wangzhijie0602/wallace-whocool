@@ -21,11 +21,12 @@ public class DemandSummaryService {
     private final DemandDeliveryPendingService pending;
     private final MaterialPriceService prices;
     private final DemandLedgerService ledgers;
+    private final DemandRecordService records;
     private final org.springframework.transaction.support.TransactionTemplate transactions;
-    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions,MaterialPriceService prices,DemandLedgerService ledgers) {
+    public DemandSummaryService(ManyibaoAccountMapper accounts,DemandMapper documents,DemandCacheService cache,DemandSummaryCalculator calculator,DemandSupplierService suppliers,DemandDeliveryPendingService pending,org.springframework.transaction.support.TransactionTemplate transactions,MaterialPriceService prices,DemandLedgerService ledgers,DemandRecordService records) {
         this.accounts=accounts;this.documents=documents;this.cache=cache;this.calculator=calculator;
         this.suppliers=suppliers;
-        this.pending=pending;this.transactions=transactions;this.prices=prices;this.ledgers=ledgers;
+        this.pending=pending;this.transactions=transactions;this.prices=prices;this.ledgers=ledgers;this.records=records;
     }
     private record Selection(ManyibaoAccount account,List<DemandModels.Source> sources) { }
 
@@ -70,6 +71,14 @@ public class DemandSummaryService {
     }
 
     public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
+        return summarize(owner,account,ids,false);
+    }
+
+    public DemandModels.Summary summarizeAndSave(long owner,long account,List<String> ids) {
+        return summarize(owner,account,ids,true);
+    }
+
+    private DemandModels.Summary summarize(long owner,long account,List<String> ids,boolean save) {
         var selection=readSelection(owner,account,ids);
         var before=selection.account();
         var sources=selection.sources();
@@ -80,6 +89,7 @@ public class DemandSummaryService {
             suppliers.stage(before,sources);
             pending.stage(result);
             prices.observeDemand(sources,conversions);
+            if (save) records.save(before,result,ledgers.build(sources));
         });
         return result;
     }

@@ -154,7 +154,7 @@ onMounted(load)
       </div>
       <div class="surface table-surface table-scroll">
         <table class="users-table roles-table" aria-label="角色列表">
-          <thead><tr><th scope="col">角色名称</th><th scope="col">权限</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">角色名称</th><th scope="col">权限</th><th scope="col" class="actions-column">操作</th></tr></thead>
           <tbody>
             <tr v-if="!roles.length"><td colspan="3">{{ loading ? '正在加载角色…' : '暂无角色' }}</td></tr>
             <tr v-for="role in roles" :key="role.id">
@@ -183,7 +183,7 @@ onMounted(load)
                 </ElTooltip>
                 <span v-else class="muted">未绑定权限</span>
               </td>
-              <td>
+              <td class="actions-column">
                 <div v-if="canEdit(role)" class="row-actions">
                   <ElButton link type="primary" :disabled="loading || busy" @click="open(role)">编辑</ElButton>
                   <ElButton link type="danger" :disabled="loading || busy" @click="remove(role)">删除</ElButton>

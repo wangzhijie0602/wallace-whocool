@@ -4,14 +4,21 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElDatePicker } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
+import DemandHistoryPanel from '../components/DemandHistoryPanel.vue'
 import DemandSummaryDialog from '../components/DemandSummaryDialog.vue'
-import type { DemandSummary } from '../types/demand'
+import type { DemandLedger, DemandSavedRecord, DemandSummary } from '../types/demand'
 import { useManyibaoStore } from '../stores/manyibao'
 import { demandApi, type DemandDelivery } from '../api/demand'
 import { errorMessage } from '../api/errors'
 import { groupDemand, selectedDemandGroups, type DemandGroup } from '../utils/demand'
 
 const route = useRoute(), router = useRouter()
+const showOrders = computed(() => route.query.view === 'fetch')
+function selectPanel(orders: boolean) {
+  if (showOrders.value !== orders) {
+    void router.replace({ query: { ...route.query, view: orders ? 'fetch' : undefined } })
+  }
+}
 const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
 const loading = ref(false), error = ref('')
 const rows = ref<DemandDelivery[]>([]), total = ref(0), loadedPage = ref(0)
@@ -25,22 +32,35 @@ const retained = ref<DemandGroup[]>([])
 let requestedMonth: string | null = null
 const summaryVisible = ref(false), summaryLoading = ref(false), summaryError = ref(''), summaryTitle = ref('货物汇总')
 const summary = ref<DemandSummary | null>(null)
+const savedLedger = ref<DemandLedger | null>(null)
+const activeRecord = ref<DemandSavedRecord>()
 let summaryController = new AbortController(), summaryGeneration = 0, summaryIds: string[] = []
 function closeSummary() {
   summaryVisible.value = false; summaryController.abort(); summaryGeneration++
   summaryLoading.value = false; summaryError.value = ''; summary.value = null
+  savedLedger.value = null; activeRecord.value = undefined
 }
-async function summarize(ids: string[], title = '货物汇总') {
+async function summarize(ids: string[], title = '货物汇总', record?: DemandSavedRecord) {
   const id = accountId.value
-  if (!id || !ids.length) return
+  if (!id || (!ids.length && !record)) return
   closeSummary()
   summaryController = new AbortController()
   const token = ++summaryGeneration
+  activeRecord.value = record
   summaryIds = [...new Set(ids)]; summaryTitle.value = title
   summaryVisible.value = true; summaryLoading.value = true
   try {
-    const { data } = await demandApi.summary(id, summaryIds, summaryController.signal)
-    if (alive && token === summaryGeneration && accountId.value === id) summary.value = data
+    const signal = summaryController.signal
+    if (record) {
+      const { data } = await demandApi.record(id, record.id, signal)
+      if (alive && token === summaryGeneration && accountId.value === id) {
+        savedLedger.value = data.ledger
+        summary.value = data.summary
+      }
+    } else {
+      const { data } = await demandApi.summary(id, summaryIds, signal)
+      if (alive && token === summaryGeneration && accountId.value === id) summary.value = data
+    }
   } catch (cause) {
     if (alive && token === summaryGeneration) summaryError.value = errorMessage(cause)
   } finally {
@@ -48,7 +68,10 @@ async function summarize(ids: string[], title = '货物汇总') {
   }
 }
 function summarizeSelected() { void summarize(selectedGroups.value.flatMap(group => group.children.map(child => child.id))) }
-function retrySummary() { void summarize(summaryIds, summaryTitle.value) }
+function openRecord(record: DemandSavedRecord) {
+  void summarize([], record.name, record)
+}
+function retrySummary() { void summarize(summaryIds, summaryTitle.value, activeRecord.value) }
 
 let generation = 0, alive = true, controller = new AbortController()
 const groups = computed(() => groupDemand(rows.value))
@@ -132,7 +155,7 @@ function isAtBottom() {
   return window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
 }
 function loadAtBottom() {
-  if (accountManagerOpen.value || hasFilters.value || summaryVisible.value || !initialReady.value || loading.value || error.value || needsRefresh.value || !hasMore.value
+  if (!showOrders.value || accountManagerOpen.value || hasFilters.value || summaryVisible.value || !initialReady.value || loading.value || error.value || needsRefresh.value || !hasMore.value
     || document.visibilityState !== 'visible') return
   if (isAtBottom()) void fetchPage()
 }
@@ -163,11 +186,16 @@ function changeAccount(id?: number) {
   clearFilters()
   if (id) {
     void router.replace({ query: { ...route.query, accountId: id } })
-    void fetchPage(true)
+    if (showOrders.value) void fetchPage(true)
   }
 }
 watch(accountId, changeAccount, { immediate: true })
-watch(month, value => { if (accountId.value && value !== requestedMonth) void fetchPage(true, true) })
+watch(showOrders, orders => {
+  if (orders && accountId.value && !loading.value && !loadedPage.value && !error.value) void fetchPage(true)
+})
+watch(month, value => {
+  if (showOrders.value && accountId.value && value !== requestedMonth) void fetchPage(true, true)
+})
 onMounted(() => {
   window.addEventListener('wheel', onWheel, { passive: true })
   window.addEventListener('touchstart', onTouchStart, { passive: true })
@@ -190,13 +218,22 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell>
-    <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
+    <div class="inventory-subnav" role="tablist" aria-label="要货子页面">
+      <ElButton id="my-demand-tab" role="tab" aria-controls="my-demand-panel" :aria-selected="!showOrders"
+        :type="!showOrders ? 'primary' : 'default'" @click="selectPanel(false)">我的要货</ElButton>
+      <ElButton id="fetch-demand-tab" role="tab" aria-controls="fetch-demand-panel" :aria-selected="showOrders"
+        :type="showOrders ? 'primary' : 'default'" @click="selectPanel(true)">要货</ElButton>
+    </div>
+    <ElAlert v-if="showOrders && error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
     <section v-if="!accountLoading && !accounts.length && !error && !accountError" class="surface demand-empty">
       请先添加满意堡账号，再获取货单。
       <ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton>
     </section>
     <template v-if="accountId">
-      <section class="surface demand-panel" :aria-busy="loading">
+      <DemandHistoryPanel v-if="!showOrders" :key="accountId" id="my-demand-panel" role="tabpanel" aria-labelledby="my-demand-tab"
+        :account-id="accountId" @fetch-orders="selectPanel(true)" @open-record="openRecord" />
+      <section v-else id="fetch-demand-panel" role="tabpanel" aria-labelledby="fetch-demand-tab"
+        class="surface demand-panel" :aria-busy="loading">
         <div class="demand-filters">
           <div class="demand-filter-month">
             <label for="demand-month">配送月份</label>
@@ -240,14 +277,15 @@ onBeforeUnmount(() => {
         <small class="demand-loaded-count">已获取 {{ rows.length }} / {{ total }} 张货单，当前显示 {{ visible.length }} 张。</small>
       </section>
     </template>
-    <DemandSummaryDialog :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
+    <DemandSummaryDialog :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary"
+      :saved-ledger="savedLedger" :from-history="Boolean(activeRecord)" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
   </AppShell>
 </template>
 
 <style scoped>
 input:not([type='checkbox']) { border: 1px solid #cbd9cf; border-radius: 7px; background: white; color: #294538; padding: 10px 12px; min-height: 40px; font: inherit; }
 input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
-.demand-panel { margin-top: 24px; overflow: hidden; padding: 0; }
+.demand-panel { overflow: hidden; padding: 0; }
 .demand-filters { display:grid; grid-template-columns:240px minmax(0,1fr) auto; align-items:end; gap:20px; padding:24px; }
 .demand-filters label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #617469; }
 .demand-filter-month { display:flex; flex-direction:column; gap:8px; min-width:0; }
@@ -264,7 +302,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-
 .demand-table th { background: #fafbf9; color: #687d70; font-size: 13px; font-weight: 500; }
 .demand-table td { font-size: 14px; }
 .demand-table th:first-child { width: 48px; }
-.demand-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(4)) { text-align: center; }
+.demand-table :is(th, td):is(:nth-child(1), :nth-child(3)) { text-align: center; }
 .demand-table :is(th, td):last-child { text-align: right; padding-right: 24px; }
 .demand-table th { white-space: nowrap; }
 .demand-table :is(th, td):is(:nth-child(3), :nth-child(4), :last-child) { white-space: nowrap; }
@@ -280,7 +318,6 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #2f7357; curso
 .demand-footer p { margin: 0 0 7px; }
 .demand-footer .muted { font-size: 12px; }
 @media (max-width: 760px) {
-  .demand-filters { grid-template-columns:minmax(0,1fr) auto; gap:16px 12px; }
-  .demand-filter-month { grid-column:1 / -1; }
+  .demand-filters { grid-template-columns:minmax(0,1fr); gap:16px; }
 }
 </style>

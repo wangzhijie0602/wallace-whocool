@@ -1522,9 +1522,46 @@ class WallaceWhocoolApplicationTests {
         try(Browser admin=new Browser()) {
             admin.login("admin");String base="/manyibao-accounts/"+account.id()+"/demand";
             assertThat(admin.request("POST",base+"/query",null,true).status()).isEqualTo(200);
-            assertThat(admin.request("POST",base+"/summary",Map.of("deliveryIds",List.of("15001")),true).status()).isEqualTo(200);
+            var firstSummary=admin.request("POST",base+"/summary",Map.of("deliveryIds",List.of("15001")),true);
+            assertThat(firstSummary.status()).isEqualTo(200);
             doThrow(new IllegalStateException("Local cache must not call upstream")).when(demandGateway).demandDetails(any(),anyString(),any());
             assertThat(admin.request("POST",base+"/summary",Map.of("deliveryIds",List.of("15001")),true).status()).isEqualTo(200);
+
+            var history=admin.request("GET",base+"/records",null,false);
+            assertThat(history.status()).isEqualTo(200);
+            assertThat(history.body().path("total").asInt()).isEqualTo(2);
+            var record=history.body().path("items").get(1);
+            assertThat(record.path("startDate").asString()).isEqualTo("2026-10-27");
+            assertThat(record.path("orderCount").asInt()).isEqualTo(1);
+            assertThat(record.path("name").asString()).isEqualTo(listed.storeName() + " 2026-10-27 要货");
+            assertThat(record.path("version").asLong()).isZero();
+            assertThat(record.path("deliveryDates")).isEqualTo(JSON.readTree("[\"2026-10-27\"]"));
+
+            String recordPath="/demand/records/"+record.path("id").asString();
+            var saved=admin.request("GET","/manyibao-accounts/"+account.id()+recordPath,null,false);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("summary")).isEqualTo(firstSummary.body());
+            assertThat(saved.body().path("ledger").path("unclassified").get(0).path("productName").asString()).isEqualTo("测试货物");
+
+            var other=businessAccounts.create(adminId,"other-store",businessCipher.encrypt(adminId,"other-store","secret"),"");
+            assertThat(admin.request("GET","/manyibao-accounts/"+other.id()+recordPath,null,false).status()).isEqualTo(404);
+            assertThat(admin.request("DELETE","/manyibao-accounts/"+other.id()+recordPath,null,true).status()).isEqualTo(404);
+            String ownedRecord="/manyibao-accounts/"+account.id()+recordPath;
+            var rename=Map.of("name","  十月底补货  ","version",0);
+            assertThat(admin.request("PATCH","/manyibao-accounts/"+other.id()+recordPath+"/name",rename,true).status()).isEqualTo(404);
+            assertThat(admin.request("PATCH",ownedRecord+"/name",rename,false).status()).isEqualTo(403);
+            assertThat(admin.request("PATCH",ownedRecord+"/name",Map.of("name"," ","version",0),true).status()).isEqualTo(400);
+            var renamed=admin.request("PATCH",ownedRecord+"/name",rename,true);
+            assertThat(renamed.status()).isEqualTo(200);
+            assertThat(renamed.body().path("name").asString()).isEqualTo("十月底补货");
+            assertThat(renamed.body().path("version").asLong()).isEqualTo(1);
+            assertThat(admin.request("PATCH",ownedRecord+"/name",rename,true).status()).isEqualTo(409);
+            assertThat(admin.request("GET",base+"/records",null,false).body().path("items").get(1).path("name").asString()).isEqualTo("十月底补货");
+            assertThat(admin.request("GET",ownedRecord,null,false).body()).isEqualTo(saved.body());
+            assertThat(admin.request("DELETE",ownedRecord,null,false).status()).isEqualTo(403);
+            assertThat(admin.request("DELETE",ownedRecord,null,true).status()).isEqualTo(204);
+            assertThat(admin.request("GET",ownedRecord,null,false).status()).isEqualTo(404);
+            assertThat(admin.request("GET",base+"/records",null,false).body().path("total").asInt()).isEqualTo(1);
         }
         assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{data,exact}' FROM demand_documents WHERE account_id=? AND remote_id='15001'",String.class,account.id())).isEqualTo("0.12345678901234567890");
         assertThat(jdbc.queryForObject("SELECT raw_list_json->>'code' FROM demand_documents WHERE account_id=? AND remote_id='15001'",String.class,account.id())).isEqualTo("200");

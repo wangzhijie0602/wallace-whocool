@@ -143,6 +143,11 @@ const shownFields = computed(() => {
     ? [...fields.filter(field => field.name !== 'material_code'), ...fields.filter(field => field.name === 'material_code')]
     : fields
 })
+const centeredFields = new Set(['created_at', 'updated_at', 'standard_unit', 'delivery_unit', 'conversion_unit', 'unit', 'storage_condition'])
+function columnAlignment(field: { name: string; type: string }) {
+  if (field.type === 'decimal') return 'right'
+  return field.type === 'status' || centeredFields.has(field.name) ? 'center' : 'left'
+}
 const sections = [
   ['catalog_products', '商品'], ['catalog_materials', '物料'], ['catalog_recipe_lines', '配方'],
   ['catalog_delivery_options', '配送'], ['catalog_delivery_suppliers', '配送供应商'], ['catalog_supplier_materials', '供应商'], ['catalog_pending_items', '待完善'],
@@ -310,7 +315,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
           <ElButton v-if="active?.editable" type="primary" :disabled="busy || loading" @click="open(null)">{{ isRecipe ? '新增配方' : `新增${active.label}` }}</ElButton>
         </form>
         <ElTable :key="activeName" :data="rows" stripe border :empty-text="loading ? '正在加载资料…' : '暂无符合条件的资料'" max-height="580" class="catalog-table" @filter-change="filterRows">
-          <ElTableColumn v-for="field in shownFields" :key="field.name" :prop="field.name" :label="field.label" :column-key="field.name" :filters="field.name === filterColumn ? filterOptions : undefined" :filter-multiple="false" :filtered-value="field.name === filterColumn && tableFilter ? [tableFilter] : []" :min-width="field.name === 'recipe_summary' ? 500 : field.type === 'json' || ['specification', 'message'].includes(field.name) ? 260 : 150" :show-overflow-tooltip="field.name !== 'recipe_summary'">
+          <ElTableColumn v-for="field in shownFields" :key="field.name" :prop="field.name" :label="field.label" :align="columnAlignment(field)" :column-key="field.name" :filters="field.name === filterColumn ? filterOptions : undefined" :filter-multiple="false" :filtered-value="field.name === filterColumn && tableFilter ? [tableFilter] : []" :min-width="field.name === 'recipe_summary' ? 500 : field.type === 'json' || ['specification', 'message'].includes(field.name) ? 260 : 150" :show-overflow-tooltip="field.name !== 'recipe_summary'">
             <template #default="scope">
               <template v-if="activeName === 'catalog_products' && field.name === 'status'">
                 {{ statusLabel(scope.row.status) }}
@@ -323,7 +328,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
               <span v-else :class="{ 'recipe-summary': field.name === 'recipe_summary' }">{{ ['created_at', 'updated_at'].includes(field.name) ? displayDate(scope.row[field.name]) : scope.row[field.name] ?? '—' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn v-if="active" label="操作" :fixed="compact ? undefined : 'right'" :width="active.editable ? 156 : 80">
+          <ElTableColumn v-if="active" label="操作" align="right" :fixed="compact ? undefined : 'right'" :width="active.editable ? 156 : 80">
             <template #default="scope">
               <ElButton link type="primary" :disabled="busy" @click="open(scope.row)">{{ isPending ? '补充资料' : active.editable ? '编辑' : '查看' }}</ElButton>
               <ElButton v-if="active.editable" link type="danger" :disabled="busy" @click="remove(scope.row)">删除</ElButton>

@@ -144,7 +144,7 @@ async function fetchConsumption() {
           <ElButton link @click="loadHistory()">重试加载</ElButton>
         </ElAlert>
         <div v-if="history.length" class="marinade-table-wrap" :aria-busy="historyLoading">
-          <table class="marinade-table" aria-label="我的腌制消耗">
+          <table class="marinade-table marinade-history-table" aria-label="我的腌制消耗">
             <thead><tr><th>查询名称</th><th>销售日期范围</th><th>保存时间</th><th>销售明细</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="saved in history" :key="saved.id">
@@ -180,6 +180,10 @@ async function fetchConsumption() {
 </template>
 
 <style scoped src="../styles/marinade-table.css"></style>
+<style scoped>
+.marinade-history-table :is(th, td):is(:nth-child(2), :nth-child(3)) { text-align: center; }
+.marinade-history-table :is(th, td):nth-child(n+4) { text-align: right; }
+</style>
 <style scoped>
 .marinade-panel { margin-top: 24px; display: grid; gap: 24px; min-width: 0; }
 .marinade-panel > p { margin: 0; }

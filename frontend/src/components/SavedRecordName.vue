@@ -1,11 +1,11 @@
-<script setup lang="ts" generic="RecordType extends { id: string; name: string; version: number }">
+<script setup lang="ts" generic="RecordType extends { id: string | number; name: string; version: number }">
 import { nextTick, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { errorMessage } from '../api/errors'
 
 const props = withDefaults(defineProps<{
   record: RecordType
-  rename: (id: string, version: number, name: string) => Promise<{ data: RecordType }>
+  rename: (id: RecordType['id'], version: number, name: string) => Promise<{ data: RecordType }>
   label?: string
   disabled?: boolean
 }>(), { label: '销售' })

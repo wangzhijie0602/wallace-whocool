@@ -136,7 +136,10 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
 .hours-empty h3 { color: #203c37; }
 .hours-table-wrap { overflow-x: auto; border: 1px solid #e0e7df; border-radius: 8px; }
 .hours-records-table { width: 100%; min-width: 950px; border-collapse: collapse; font-size: 14px; }
-.hours-records-table th, .hours-records-table td { text-align: center; }
+.hours-records-table :is(th, td) { text-align: left; }
+.hours-records-table :is(th, td):nth-child(2) { text-align: center; }
+.hours-records-table :is(th, td):is(:nth-child(3), :nth-child(4)) { text-align: right; font-variant-numeric: tabular-nums; }
+.hours-records-table :is(th, td):last-child { text-align: right; }
 .hours-records-table th { background: #f5f8f3; font-weight: 600; }
 .hours-records-table th, .hours-records-table td { padding: 14px 16px; border-bottom: 1px solid #e7ede8; }
 .hours-records-table tbody tr:last-child td { border-bottom: 0; }

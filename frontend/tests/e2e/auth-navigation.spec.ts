@@ -167,12 +167,38 @@ test('只显示有权限的业务入口，直接访问未授权的详情会回�
   await page.goto('/work-hours/fd8f5772-5859-4b78-b969-2dd05a294966')
   await expect(page).toHaveURL('/')
   await expect(page.getByText('你没有访问「工时」的权限，已返回首页。')).toBeVisible()
-  await expect(page.getByRole('heading', { name: '盘点与台账' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '工时计算' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '盘点与台账', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '工时计算', exact: true })).toHaveCount(0)
   await expect(navigationGroup(page, '日常运营')).toHaveCount(0)
   await expect(navigationGroup(page, '网站管理')).toHaveCount(0)
-  const operations = await openNavigationMenu(page, '店铺运营')
-  await expect(operations.getByRole('menuitem')).toHaveText(['盘点'])
+  const trigger = navigationGroup(page, '店铺运营')
+  await trigger.hover()
+  const menuId = await trigger.getAttribute('aria-controls')
+  const operations = page.locator(`[id="${menuId}"]`)
+  const inventory = operations.getByRole('menuitem', { name: '盘点', exact: true })
+  await expect(inventory).toBeVisible()
+  await inventory.hover()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '首页' }).hover()
+  await expect(inventory).toBeHidden()
+  await trigger.press('ArrowDown')
+  await expect(inventory).toBeVisible()
+})
+
+test.describe('触屏主导航', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test('点按运营菜单展开可用功能', async ({ page }) => {
+    await page.route('**/api/auth/me', route => route.fulfill({
+      json: { ...admin, roles: ['USER'], superAdmin: false, permissions: ['inventory:access'] },
+    }))
+    await page.goto('/')
+    const trigger = navigationGroup(page, '店铺运营')
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await trigger.tap()
+    const menuId = await trigger.getAttribute('aria-controls')
+    await expect(page.locator(`[id="${menuId}"]`).getByRole('menuitem', { name: '盘点', exact: true })).toBeVisible()
+  })
 })
 
 test('会话查询缓慢时仍能切换两个管理页面，并合并重复查询', async ({ page }) => {
@@ -185,9 +211,7 @@ test('会话查询缓慢时仍能切换两个管理页面，并合并重复查�
   })
   try {
     await page.goto('/')
-    await expect(
-      page.getByRole('heading', { name: `你好，${admin.username}。` }),
-    ).toBeVisible()
+    await expect(page.getByRole('heading', { name: '门店工作台', exact: true })).toBeVisible()
     const administration = await openNavigationMenu(page, '网站管理')
     await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理'])
     await administration.getByRole('menuitem', { name: '用户管理', exact: true }).press('Enter')

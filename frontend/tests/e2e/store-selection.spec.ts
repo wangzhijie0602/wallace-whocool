@@ -26,7 +26,7 @@ async function setup(page: Page) {
       const items = (stores.get(userId!) || []).map(id => ({ id, username: `store-${id}`, remark: `门店${id}`, createdAt: '', updatedAt: '' }))
       return route.fulfill({ json: { items, total: items.length } })
     }
-    const query = path.match(/^\/manyibao-accounts\/(\d+)\/(inventory\/ledgers|demand\/query|scrap\/query|sales)$/)
+    const query = path.match(/^\/manyibao-accounts\/(\d+)\/(inventory\/ledgers|demand\/records|demand\/query|scrap\/query|sales)$/)
     if (query) {
       calls.push({ module: query[2]!, account: Number(query[1]) })
       return route.fulfill({ json: { items: [], total: 0, page: 1, size: query[2] === 'demand/query' ? 30 : 10 } })
@@ -49,7 +49,7 @@ test('顶部选择在各页面共用，刷新和新标签页恢复同一门店',
   await page.goto('/inventory')
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
   await selectStore(page, '22')
-  for (const [name, module] of [['要货', 'demand/query'], ['报废', 'scrap/query'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
+  for (const [name, module] of [['要货', 'demand/records'], ['报废', 'scrap/query'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
     await navigateFromHeader(page, '店铺运营', name)
     await expect(selector(page)).toHaveAttribute('data-store-id', '22')
     await expect.poll(() => fixture.calls.at(-1)).toEqual({ module, account: 22 })
@@ -105,7 +105,7 @@ test('记住的门店失效时回退到可用门店，清空列表后不发送�
   fixture.stores.set(3, [11])
   await page.goto('/demand')
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
-  await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'demand/query', account: 11 })
+  await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'demand/records', account: 11 })
   expect(await page.evaluate(key => localStorage.getItem(key), storageKey(3))).toBe('11')
   const count = fixture.calls.length
   fixture.stores.set(3, [])
@@ -177,6 +177,6 @@ test('门店列表加载失败可重试，不误提示需要添加账号', async
   expect(fixture.calls).toHaveLength(0)
   await page.getByRole('button', { name: '重新加载门店', exact: true }).click()
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
-  await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'demand/query', account: 11 })
+  await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'demand/records', account: 11 })
   await expect(page.getByText('门店列表暂时不可用', { exact: true })).toHaveCount(0)
 })

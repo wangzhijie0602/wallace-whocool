@@ -73,4 +73,7 @@ public final class DemandModels {
     public record Source(Delivery info, OffsetDateTime fetchedAt, boolean previouslyCached, List<Line> lines) { }
     public record Summary(int orderCount, int deliveryCount, int lineCount, int cachedCount, int fetchedCount,
             List<Goods> goods, List<Stock> stock, List<Source> sources) { }
+    public record SavedRecord(long id, String name, long version, OffsetDateTime savedAt, LocalDate startDate, LocalDate endDate,
+            int orderCount, int lineCount, List<String> deliveryDates) { }
+    public record Snapshot(Summary summary, Ledger ledger) { }
 }

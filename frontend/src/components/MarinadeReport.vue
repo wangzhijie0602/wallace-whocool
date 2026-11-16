@@ -185,12 +185,13 @@ async function exportExcel() {
   padding: 4px 8px;
   border-inline-end: 1px solid #aebed0;
   border-block-end: 1px solid #aebed0;
-  text-align: center;
+  text-align: right;
 }
 .marinade-week-table th:first-child {
   position: sticky;
   inset-inline-start: 0;
   min-width: 154px;
+  text-align: left;
 }
 .marinade-week-table thead th { background: #24374c; color: #fff; border-color: #fff; }
 .marinade-week-table tbody tr {
@@ -208,7 +209,9 @@ async function exportExcel() {
 .marinade-week-table tbody td:nth-child(odd) { background: var(--second-date-fill); }
 .marinade-week-table tr > :last-child { border-inline-end: 0; }
 .marinade-week-table tbody tr:last-child > * { border-block-end: 0; }
-:is(.marinade-issues, .marinade-conversion) .marinade-table :is(th, td) { text-align: left; }
+.marinade-issues .marinade-table :is(th, td):first-child { text-align: center; }
+.marinade-issues .marinade-table :is(th, td):nth-child(4),
+.marinade-conversion .marinade-table :is(th, td):nth-child(2) { text-align: right; }
 .marinade-issues .marinade-table td:nth-child(3), .marinade-issues .marinade-table td:last-child { white-space: normal; }
 .marinade-issues-empty { margin: 0; padding: 20px 0; color: #687d70; }
 </style>

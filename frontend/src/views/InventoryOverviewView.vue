@@ -17,7 +17,6 @@ import InventoryLedgerName from '../components/InventoryLedgerName.vue'
 import NewTabIcon from '../components/NewTabIcon.vue'
 import { inventoryChannel, notifyLedgerChanged } from '../utils/inventory-events'
 import { useManyibaoStore } from '../stores/manyibao'
-import type { ManyibaoAccount } from '../api/manyibao'
 import {
   inventoryApi,
   type InventoryDocument,
@@ -48,7 +47,6 @@ let generation = 0
 let disposed = false
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel(inventoryChannel) : null
 let controller = new AbortController()
-const storeLabel = (choice: ManyibaoAccount) => choice.storeName || choice.remark || choice.username
 const current = (token: number, id: number, selectedPanel: Panel) =>
   generation === token &&
   account.value?.id === id &&
@@ -276,12 +274,7 @@ onBeforeUnmount(() => {
       :aria-busy="loading"
     >
       <div class="table-toolbar">
-        <div>
-          <h2>我的台账</h2>
-          <p class="muted">
-            {{ storeLabel(account) }} · 共 {{ historyTotal }} 份台账
-          </p>
-        </div>
+        <h2>我的台账</h2>
       </div>
       <p v-if="loading" role="status" class="inventory-list-state">
         正在加载当前门店的台账…
@@ -347,12 +340,7 @@ onBeforeUnmount(() => {
       :aria-busy="loading"
     >
       <div class="table-toolbar">
-        <div>
-          <h2>盘点</h2>
-          <p class="muted">
-            {{ storeLabel(account) }} · 共 {{ documentTotal }} 条盘点
-          </p>
-        </div>
+        <h2>盘点</h2>
       </div>
       <p v-if="loading" role="status" class="inventory-list-state">
         正在实时获取当前门店的盘点…

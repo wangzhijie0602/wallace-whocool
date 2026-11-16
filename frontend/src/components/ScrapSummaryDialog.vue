@@ -33,11 +33,11 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
         <input v-model="search" type="search" aria-label="搜索报废物料" placeholder="搜索品类编号、编码、名称或单号" />
       </div>
       <div class="summary-scroll">
-        <table v-if="tab === 'goods'" class="data-table" aria-label="报废品类汇总">
+        <table v-if="tab === 'goods'" class="data-table scrap-goods-table" aria-label="报废品类汇总">
           <thead><tr><th>品类编号</th><th>物料编码</th><th>物料名称</th><th>单位</th><th>报废数量</th><th v-if="showPrices">报废金额（元）</th></tr></thead>
           <tbody><tr v-for="row in goods" :key="row.materialId + ':' + row.unit"><td>{{ row.materialId }}</td><td>{{ row.code || '—' }}</td><td>{{ row.name || '未匹配品类' }}</td><td>{{ row.unit || '未标注' }}</td><td>{{ scrapQuantity(row.quantity) }}</td><td v-if="showPrices">{{ row.amount === null ? '-' : formatAmount(row.amount) }}</td></tr></tbody>
         </table>
-        <table v-else class="data-table" aria-label="报废来源明细">
+        <table v-else class="data-table scrap-lines-table" aria-label="报废来源明细">
           <thead><tr><th>报废单号</th><th>日期</th><th>状态</th><th>物料编码</th><th>物料名称</th><th>单位</th><th>数量</th><th v-if="showPrices">单价（元）</th><th v-if="showPrices">金额（元）</th></tr></thead>
           <tbody><tr v-for="{ source, line } in lines" :key="source.info.id + ':' + line.id"><td>{{ source.info.billNo }}</td><td>{{ source.info.billDate }}</td><td>{{ scrapStatus(source.info.status) }}</td><td>{{ line.code || '—' }}</td><td>{{ line.name || line.materialId }}</td><td>{{ line.unit || '未标注' }}</td><td>{{ scrapQuantity(line.quantity) }}</td><td v-if="showPrices">{{ line.price === null ? '-' : formatUnitPrice(line.price) }}</td><td v-if="showPrices">{{ line.amount === null ? '-' : formatAmount(line.amount) }}</td></tr></tbody>
         </table>
@@ -69,4 +69,8 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
 table { min-width:850px; width:100%; border-collapse:collapse; }
 th, td { padding:14px; border-bottom:1px solid #e7ede8; text-align:left; white-space:nowrap; }
 th { background:#f5f8f5; color:#617469; position:sticky; top:0; }
+.scrap-goods-table :is(th, td):nth-child(4),
+.scrap-lines-table :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(6)) { text-align:center; }
+.scrap-goods-table :is(th, td):nth-child(n+5),
+.scrap-lines-table :is(th, td):nth-child(n+7) { text-align:right; font-variant-numeric:tabular-nums; }
 </style>

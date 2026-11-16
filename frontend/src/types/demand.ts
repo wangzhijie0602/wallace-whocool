@@ -47,6 +47,23 @@ export interface DemandLedger {
   unclassified: { materialId: string; productName: string; count: number; deliveryCode?: string }[]
 }
 
+export interface DemandSavedRecord {
+  id: number
+  name: string
+  version: number
+  savedAt: string
+  startDate: string
+  endDate: string
+  orderCount: number
+  lineCount: number
+  deliveryDates: string[]
+}
+
+export interface DemandSnapshot {
+  summary: DemandSummary
+  ledger: DemandLedger
+}
+
 export interface DemandMapping {
   materialCode: string
   materialName: string

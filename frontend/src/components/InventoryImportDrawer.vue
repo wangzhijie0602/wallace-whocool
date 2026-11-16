@@ -368,7 +368,7 @@ onBeforeUnmount(stop)
             <td>{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td>
           </tr></tbody>
         </table>
-        <table v-else-if="scrap" class="import-table import-orders" aria-label="导入报废单">
+        <table v-else-if="scrap" class="import-table import-orders import-scrap-orders" aria-label="导入报废单">
           <thead><tr><th>选择</th><th>报废单号</th><th>报废日期</th><th>门店</th><th>状态</th><th>报废原因</th></tr></thead>
           <tbody><tr v-for="bill in visibleBills" :key="bill.id" :class="{ selected: selected.has(bill.id) }">
             <td><input type="checkbox" :aria-label="'选择导入报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="needsRefresh" @change="toggle(bill.id)" /></td>
@@ -396,7 +396,7 @@ onBeforeUnmount(stop)
       <ElAlert v-if="salesRecordsError" :title="salesRecordsError" type="error" :closable="false" show-icon />
       <p v-if="salesRecordsLoading" class="import-help" role="status">正在加载我的销售…</p>
       <div v-if="salesRecords.length" class="import-preview-scroll" :aria-busy="salesRecordsLoading">
-        <table class="import-table" aria-label="我的销售">
+        <table class="import-table import-sales-records" aria-label="我的销售">
           <thead><tr><th>销售名称</th><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
           <tbody><tr v-for="record in salesRecords" :key="record.id">
             <td>{{ record.name || `${record.startDate} 至 ${record.endDate}` }}</td>
@@ -419,7 +419,7 @@ onBeforeUnmount(stop)
         <ElButton type="primary" :plain="resultTab !== 'preview'" :aria-pressed="resultTab === 'preview'" @click="resultTab = 'preview'">导入预览</ElButton>
       </div>
       <div v-if="reviewResults && resultTab === 'issues'" class="import-preview-scroll">
-        <table class="import-table" aria-label="无法导入的项目">
+        <table class="import-table import-issues" aria-label="无法导入的项目">
           <thead><tr><th>编码</th><th>物料</th><th>单位</th><th>错误原因</th></tr></thead>
           <tbody><tr v-for="(entry, index) in importIssues" :key="index">
             <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td>{{ entry.reason }}</td>
@@ -432,7 +432,7 @@ onBeforeUnmount(stop)
       <ElAlert v-if="!reviewResults && warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
       <details v-if="!reviewResults && warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
       <div v-if="!reviewResults || resultTab === 'preview'" class="import-preview-scroll">
-        <table class="import-table" :class="{ 'import-purchase-preview': purchase }" aria-label="物料导入预览">
+        <table class="import-table import-preview" :class="{ 'import-purchase-preview': purchase }" aria-label="物料导入预览">
           <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th v-if="scrap" class="numeric">原{{ targetLabel }}数量</th><th class="numeric">{{ purchase ? '数量' : '导入数量' }}</th><th v-if="scrap">状态</th></tr></thead>
           <tbody><tr v-for="entry in previewEntries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
             <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td v-if="scrap" class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td v-if="scrap">{{ entry.reason }}</td>
@@ -486,6 +486,13 @@ onBeforeUnmount(stop)
 .import-table.import-purchase-preview { min-width:420px; }
 .import-table th { position:sticky; top:0; z-index:1; background:#f1f6f2; font-weight:500; white-space:nowrap; }
 .import-table th,.import-table td { padding:12px 14px; border-bottom:1px solid #e6ede8; text-align:left; }
+.import-orders :is(th, td):is(:first-child, :nth-child(3)),
+.import-scrap-orders :is(th, td):nth-child(5),
+.import-sales-records :is(th, td):is(:nth-child(2), :nth-child(3)),
+:is(.import-preview, .import-issues) :is(th, td):nth-child(3),
+.import-preview :is(th, td):nth-child(6) { text-align:center; }
+.import-sales-records :is(th, td):nth-child(4) { text-align:right; font-variant-numeric:tabular-nums; }
+.import-sales-records :is(th, td):last-child { text-align:right; }
 .import-table .numeric { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .import-table input[type=checkbox] { width:17px; height:17px; accent-color:#2f7357; }
 .import-table tr.selected { background:#f0f7f2; }

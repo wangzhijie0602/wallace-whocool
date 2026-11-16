@@ -303,9 +303,9 @@ onMounted(load)
             <tr>
               <th scope="col">用户</th>
               <th scope="col">角色</th>
-              <th scope="col">状态</th>
+              <th scope="col" class="status-column">状态</th>
               <th v-if="auth.user?.superAdmin" scope="col">账号归属</th>
-              <th v-if="canEdit" scope="col">操作</th>
+              <th v-if="canEdit" scope="col" class="actions-column">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -323,7 +323,7 @@ onMounted(load)
                   >
                 </div>
               </td>
-              <td>
+              <td class="status-column">
                 <ElTag
                   :type="user.enabled ? 'success' : 'danger'"
                   effect="light"
@@ -334,7 +334,7 @@ onMounted(load)
                 <div v-if="user.owner" class="user-cell">{{ user.owner.username }}</div>
                 <span v-else class="muted">{{ user.superAdmin ? '—' : '未分配' }}</span>
               </td>
-              <td v-if="canEdit">
+              <td v-if="canEdit" class="actions-column">
                 <div v-if="manageable(user)" class="row-actions">
                   <ElButton
                     link

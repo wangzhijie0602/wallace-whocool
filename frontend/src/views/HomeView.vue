@@ -1,103 +1,189 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { ElTag } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
-import { useAuthStore } from '../stores/auth'
 import { canAccessRoute } from '../router'
-import { roleName } from '../utils/roles'
 
-const auth = useAuthStore()
 const router = useRouter()
-const canOpen = (path: string) => canAccessRoute(router.resolve(path).meta)
+const groups = [
+  {
+    label: '店铺运营',
+    items: [
+      { label: '盘点与台账', name: 'inventory', icon: 'M9 5H6a2 2 0 0 0-2 2v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8M8 16h8' },
+      { label: '要货', name: 'demand', icon: 'M12 22 3 17V7l9-5 9 5v10l-9 5Zm0 0V12M3 7l9 5 9-5M7.5 4.5l9 5' },
+      { label: '报废', name: 'scrap', icon: 'M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3m-5 4v5m4-5v5' },
+      { label: '销售', name: 'sales', icon: 'M4 4v16h16M9 16v-4m5 4V8m5 8V5' },
+    ],
+  },
+  {
+    label: '日常运营',
+    items: [
+      { label: '腌制消耗', name: 'marinade', icon: 'M4 11h16v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-5Zm0 2H2m18 0h2M7 8h10m-7 0V5h4v3' },
+      { label: '工时计算', name: 'work-hours', icon: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2' },
+      { label: '排班管理', name: 'schedules', icon: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm3-2v4m8-4v4M3 10h18M8 14h.01m4 0h.01m4 0h.01M8 17h.01m4 0h.01' },
+    ],
+  },
+  {
+    label: '网站管理',
+    items: [
+      { label: '用户管理', name: 'users', icon: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4m-4-7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm3-4a4 4 0 0 1 0 8' },
+      { label: '角色管理', name: 'roles', icon: 'M12 22s7-3 7-9V6l-7-3-7 3v7c0 6 7 9 7 9Zm-3-10 2 2 4-4' },
+      { label: '货物资料', name: 'catalog', icon: 'M3 4h18v5H3zM5 9v11h14V9m-9 4h4' },
+    ],
+  },
+]
+
+const visibleGroups = computed(() => groups.map(group => ({
+  ...group,
+  items: group.items.filter(item => canAccessRoute(router.resolve({ name: item.name }).meta)),
+})).filter(group => group.items.length > 0))
+
+const accountLinks = [
+  { label: '满意堡账号', name: 'manyibao-accounts', icon: 'M3 9l2-5h14l2 5v2a2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0M5 13v7h14v-7m-9 7v-4h4v4' },
+  { label: '个人主页', name: 'profile', icon: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm4 13v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2' },
+]
 </script>
 
 <template>
   <AppShell>
-    <section class="page-heading">
-      <p class="eyebrow">工作空间</p>
-      <h1>你好，{{ auth.user?.username }}。</h1>
-      <p class="description">欢迎回来。你的账号已准备就绪。</p>
-    </section>
-    <section class="overview-grid">
-      <RouterLink v-if="canOpen('/inventory')" class="surface action-card" to="/inventory">
-        <span class="card-number">盘点工作区</span>
-        <h2>盘点与台账</h2>
-        <p class="description">按满意堡账号获取盘点单，在线填写和计算台账。</p>
-        <span class="text-link">进入盘点工作区 →</span>
-      </RouterLink>
-      <RouterLink v-if="canOpen('/demand')" class="surface action-card" to="/demand">
-        <span class="card-number">要货工作区</span>
-        <h2>要货货单</h2>
-        <p class="description">实时获取配送货单，按类型筛选和多选。</p>
-        <span class="text-link">进入要货工作区 →</span>
-      </RouterLink>
-      <RouterLink v-if="canOpen('/scrap')" class="surface action-card" to="/scrap">
-        <span class="card-number">报废工作区</span>
-        <h2>报废单据</h2>
-        <p class="description">按满意堡账号获取报废单，查看明细与品类汇总。</p>
-        <span class="text-link">进入报废工作区 →</span>
-      </RouterLink>
-      <RouterLink v-if="canOpen('/sales')" class="surface action-card" to="/sales">
-        <span class="card-number">门店经营</span>
-        <h2>销售</h2>
-        <p class="description">选择日期范围，实时获取菜品销量。</p>
-        <span class="text-link">查看销售 →</span>
-      </RouterLink>
-      <RouterLink v-if="canOpen('/marinade')" class="surface action-card" to="/marinade">
-        <span class="card-number">门店经营</span>
-        <h2>腌制消耗</h2>
-        <p class="description">按每日销量和配方计算半成品用量。</p>
-        <span class="text-link">查看腌制消耗 →</span>
-      </RouterLink>
-      <RouterLink v-if="canOpen('/work-hours')" class="surface action-card" to="/work-hours">
-        <span class="card-number">考勤工作区</span>
-        <h2>工时计算</h2>
-        <p class="description">上传考勤 Excel，计算工时、补贴并保存到我的工时。</p>
-        <span class="text-link">进入工时工作区 →</span>
-      </RouterLink>
-      <RouterLink v-if="canOpen('/schedules')" class="surface action-card" to="/schedules">
-        <span class="card-number">员工工作安排</span>
-        <h2>排班管理</h2>
-        <p class="description">创建排班表，维护员工与班次，按日期安排工作和休息。</p>
-        <span class="text-link">进入排班工作区 →</span>
-      </RouterLink>
-      <RouterLink class="surface action-card" to="/manyibao-accounts">
-        <span class="card-number">我的业务</span>
-        <h2>满意堡账号</h2>
-        <p class="description">管理自己的满意堡账号、密码与备注。</p>
-        <span class="text-link">管理满意堡账号 →</span>
-      </RouterLink>
-      <article class="surface account-summary">
-        <p class="eyebrow">我的账号</p>
-        <h2>{{ auth.user?.username }}</h2>
-        <div class="tag-list">
-          <ElTag v-for="role in auth.user?.roles" :key="role" effect="plain">
-            {{ auth.user && roleName(auth.user, role) }}
-          </ElTag>
-          <ElTag type="success" effect="plain">账号正常</ElTag>
-        </div>
-        <RouterLink class="text-link" to="/profile">管理我的账号 →</RouterLink>
-      </article>
-      <RouterLink
-        v-if="canOpen('/users')"
-        class="surface action-card"
-        to="/users"
-      >
-        <span class="card-number">01</span>
-        <h2>用户管理</h2>
-        <p class="description">查看用户，管理账号状态和角色。</p>
-        <span class="text-link">进入用户管理 →</span>
-      </RouterLink>
-      <RouterLink
-        v-if="canOpen('/roles')"
-        class="surface action-card"
-        to="/roles"
-      >
-        <span class="card-number">02</span>
-        <h2>角色管理</h2>
-        <p class="description">查看角色，分配可以执行的操作。</p>
-        <span class="text-link">进入角色管理 →</span>
-      </RouterLink>
+    <section class="home-directory" aria-labelledby="home-title">
+      <h1 id="home-title">门店工作台</h1>
+      <div v-if="visibleGroups.length" class="directory-groups">
+        <section v-for="group in visibleGroups" :key="group.label" class="directory-group">
+          <h2>{{ group.label }}</h2>
+          <ul class="directory-links">
+            <li v-for="item in group.items" :key="item.name">
+              <RouterLink :to="{ name: item.name }" class="directory-link">
+                <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
+                <span>{{ item.label }}</span>
+                <svg class="link-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
+              </RouterLink>
+            </li>
+          </ul>
+        </section>
+      </div>
+      <nav class="account-links" aria-label="账号快捷入口">
+        <RouterLink v-for="item in accountLinks" :key="item.name" :to="{ name: item.name }">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
+          <span>{{ item.label }}</span>
+        </RouterLink>
+      </nav>
     </section>
   </AppShell>
 </template>
+
+<style scoped>
+.home-directory {
+  --directory-border: #dce6dd;
+  --directory-muted: #556d62;
+  padding: 24px 10px 0;
+}
+
+.home-directory h1 {
+  font-size: clamp(23px, 3vw, 27px);
+  line-height: 1.55;
+}
+
+.directory-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 24px 32px;
+  margin-block-start: 22px;
+}
+
+.directory-group {
+  min-width: 0;
+}
+
+.directory-group h2 {
+  margin-block-end: 8px;
+  color: var(--directory-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.directory-links {
+  margin: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--directory-border);
+  list-style: none;
+}
+
+.directory-links li {
+  border-block-end: 1px solid var(--directory-border);
+}
+
+.directory-link {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding-block: 11px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.home-directory svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.feature-icon {
+  color: var(--el-color-primary);
+}
+
+.link-arrow {
+  margin-inline-start: auto;
+  color: var(--directory-muted);
+}
+
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-block-start: 16px;
+  color: var(--directory-muted);
+  font-size: 14px;
+}
+
+.account-links a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+}
+
+.directory-link:hover,
+.directory-link:focus-visible {
+  color: var(--el-color-primary);
+  background: #e7f0e8;
+}
+
+.account-links a:hover,
+.account-links a:focus-visible,
+.directory-link:is(:hover, :focus-visible) .link-arrow {
+  color: var(--el-color-primary);
+}
+
+.home-directory a:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .home-directory {
+    padding-inline: 0;
+  }
+
+  .directory-groups {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+    column-gap: 17px;
+  }
+}
+</style>

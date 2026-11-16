@@ -151,7 +151,9 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
 .data-table th { background: #fafbf9; color: #687d70; font-size: 13px; font-weight: 500; }
 .data-table tr:last-child td { border-bottom: 0; }
 .data-table :is(th, td):first-child { width: 24%; }
-.data-table :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.data-table :is(th, td):is(:nth-child(2), :nth-child(3)) { text-align: center; }
+.data-table :is(th, td):nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; }
+.data-table :is(th, td):last-child { text-align: right; }
 .data-table td.sales-record-name { min-width: 300px; max-width: 480px; white-space: normal; overflow-wrap: anywhere; }
 .data-table td:nth-child(3) { overflow-wrap: anywhere; }
 .data-table tbody tr:hover { background: #f5f8f5; }

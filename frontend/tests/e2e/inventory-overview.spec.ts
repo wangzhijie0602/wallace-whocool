@@ -516,7 +516,10 @@ test('盘点进入即实时查询，每页10条，悬停数量显示本单关联
   await expect(page.locator('#fetch-inventory-panel .table-toolbar')).not.toContainText('每页')
   await expect(table.getByRole('button', { name: '查看明细', exact: true })).toHaveCount(0)
   await expect(table.getByRole('button', { name: '生成台账', exact: true })).toHaveCount(10)
-  expect(await table.locator('th,td').evaluateAll((elements) => elements.every((element) => getComputedStyle(element).textAlign === 'center'))).toBe(true)
+  const alignedRows = await table.getByRole('row').evaluateAll(rows =>
+    rows.map(row => Array.from(row.children, cell => getComputedStyle(cell).textAlign)),
+  )
+  for (const row of alignedRows) expect(row).toEqual(['center', 'center', 'right'])
   expect(fixture.fetches).toEqual([{ account: 11, page: 1 }])
   const first = table.getByRole('row').nth(1)
   await expect(
@@ -963,7 +966,10 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
       name: parseFloat(getComputedStyle(element.querySelector('.inventory-material-name')!).fontSize),
       detail: parseFloat(getComputedStyle(element.querySelector('small')!).fontSize),
     }))
-    expect(styles.align).toBe('center')
+    expect(styles.align).toBe('left')
+    await expect(table.getByRole('columnheader').first()).toHaveCSS('text-align', 'left')
+    await expect(table.getByRole('columnheader', { name: '进货', exact: true })).toHaveCSS('text-align', 'right')
+    await expect(cell).toHaveCSS('text-align', 'right')
     expect(styles.name).toBeGreaterThan(styles.detail)
     if ([2560, 1230].includes(width)) await page.screenshot({ path: testInfo.outputPath(`ledger-fit-${width}.png`), fullPage: true })
   }

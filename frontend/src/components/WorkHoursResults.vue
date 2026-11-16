@@ -56,6 +56,14 @@ const allTotalHours = computed(() => sumWorkHours(calculation.value.employees.ma
 watch(allTotalHours, value => emit('total-hours', value), { immediate: true })
 const common = [{ key: 'name', label: '姓名' }, { key: 'userId', label: 'UserId' }, { key: 'department', label: '部门' }]
 const hoursColumn = { key: 'hours', label: '计薪工时（小时）' }
+const numericColumns = new Set([
+  'hours', 'hourlyRate', 'wage', 'nightHours', 'tripleHours', 'subsidyDays', 'standard', 'subsidyAmount',
+  'rawHours', 'punchCount', 'pairCount', 'number', 'sourceRow',
+])
+const timeColumns = new Set(['date', 'attendanceDate', 'punchTime', 'start', 'end', 'unmatched'])
+function columnClass(key: string) {
+  return numericColumns.has(key) ? 'numeric' : timeColumns.has(key) ? 'time-column' : ''
+}
 const columns = computed(() => {
   const suffix = {
     summary: [hoursColumn, { key: 'hourlyRate', label: '时薪 / 日薪（元）' }, { key: 'wage', label: '工资（元）' }, { key: 'nightHours', label: '夜宵工时（小时）' }, { key: 'tripleHours', label: '三薪工时（小时）' }],
@@ -234,8 +242,8 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
     <p v-if="tab === 'triple'" class="muted">三薪日期：{{ calculation.tripleDates.join('、') }}</p>
     <div v-if="visibleRows.length" class="hours-result-scroll" tabindex="0" :aria-label="`${title}表格滚动区域`">
       <table class="data-table hours-result-table" :aria-label="title">
-        <thead><tr><th v-for="column in columns" :key="column.key" scope="col">{{ column.label }}</th></tr></thead>
-        <tbody><tr v-for="(row, index) in visibleRows" :key="index"><td v-for="column in columns" :key="column.key" :class="{ 'hours-long-cell': ['punches', 'segments', 'subsidyDates', 'reason'].includes(column.key) }">
+        <thead><tr><th v-for="column in columns" :key="column.key" scope="col" :class="columnClass(column.key)">{{ column.label }}</th></tr></thead>
+        <tbody><tr v-for="(row, index) in visibleRows" :key="index"><td v-for="column in columns" :key="column.key" :class="[columnClass(column.key), { 'hours-long-cell': ['punches', 'segments', 'subsidyDates', 'reason'].includes(column.key) }]">
           <div v-if="tab === 'summary' && column.key === 'hourlyRate'" class="hours-pay-setting">
             <ElTooltip :visible="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" placement="top" popper-class="hours-validation-bubble" content="请输入0至1000000之间、最多两位小数的金额。">
             <input v-model="hourlyRates[String(row.employeeKey)]" class="hours-rate-input" :aria-label="`${row.name}${managers[String(row.employeeKey)] ? '日薪' : '时薪'}`" :title="managers[String(row.employeeKey)] ? `店长计薪天数：${managerPay.get(String(row.employeeKey))?.days || 0}天，按日薪计算` : '按时薪计算'" inputmode="decimal" maxlength="12" :placeholder="managers[String(row.employeeKey)] ? '填写日薪' : '填写时薪'" :aria-invalid="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" @blur="saveRates" @keydown.enter.prevent="saveRates" />
@@ -249,7 +257,7 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
           </ElTooltip>
           <template v-else>{{ column.key === 'department' ? row.department || '—' : row[column.key] }}</template>
         </td></tr></tbody>
-        <tfoot v-if="tab === 'summary'"><tr><th scope="row" colspan="2">总工时</th><td>{{ totalHours }}</td><th scope="row">总工资</th><td :aria-label="`总工资 ${totalWage} 元`">{{ totalWage }}</td><td></td><td></td></tr></tfoot>
+        <tfoot v-if="tab === 'summary'"><tr><th scope="row" colspan="2">总工时</th><td class="numeric">{{ totalHours }}</td><th scope="row" class="numeric">总工资</th><td class="numeric" :aria-label="`总工资 ${totalWage} 元`">{{ totalWage }}</td><td></td><td></td></tr></tfoot>
       </table>
     </div>
     <p v-else class="hours-result-empty">{{ tab === 'anomalies' && !selectedDepartments.length && !selectedEmployees.length ? '没有未成对的异常打卡。' : '没有匹配的记录。' }}</p>
@@ -281,7 +289,9 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
 .hours-result-table tfoot { background:#f5f8f3; font-weight:600; }
 .hours-result-scroll { max-width: 100%; overflow: auto; border: 1px solid #e0e7df; border-radius: 8px; }
 .hours-result-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.hours-result-table th, .hours-result-table td { text-align: center; white-space: nowrap; }
+.hours-result-table th, .hours-result-table td { text-align: left; white-space: nowrap; }
+.hours-result-table .time-column { text-align: center; }
+.hours-result-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .hours-result-table th { background: #f5f8f3; font-weight: 600; }
 .hours-result-table th, .hours-result-table td { padding: 13px 16px; border-bottom: 1px solid #e7ede8; }
 .hours-result-table tbody tr:last-child td, .hours-result-table tbody tr:last-child th { border-bottom: 0; }

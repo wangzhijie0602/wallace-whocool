@@ -1,9 +1,9 @@
 import type { DemandLedger, DemandLedgerRow } from '../types/demand'
+import { demandReportPageSize } from './demand'
 import { download, excelQuantity } from './demand-export'
 
 const headers = ['进货日期', '产品名称', '规格', '数量', '供应商', '联系电话', '生产日期或批号', '保质期限', '保存条件', '验收情况', '验收人']
 const widths = [10.63, 16.63, 12.54, 9.43, 14.61, 12.43, 25.08, 15.54, 9.81, 9.93, 11.99]
-const pageSize = 13
 const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/
 
 export type LedgerDownload = 'frozen' | 'dry' | 'zip'
@@ -32,8 +32,8 @@ async function ledgerWorkbook(rows: DemandLedgerRow[], category: '冻货' | '干
   const usedNames = new Set<string>()
   const edge = { style: 'thin' as const }
   const border = { top: edge, left: edge, bottom: edge, right: edge }
-  for (let start = 0; start < Math.max(1, rows.length); start += pageSize) {
-    const page = rows.slice(start, start + pageSize)
+  for (let start = 0; start < Math.max(1, rows.length); start += demandReportPageSize) {
+    const page = rows.slice(start, start + demandReportPageSize)
     const title = page[0] ? dateLabel(page[0].purchaseDate) : category
     const sheet = workbook.addWorksheet(sheetName(title, usedNames))
     sheet.columns = headers.map((header, index) => ({ header, width: widths[index] }))

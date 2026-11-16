@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
@@ -18,6 +18,13 @@ const router = useRouter()
 const route = useRoute()
 const standaloneDetail = computed(() => route.meta.standaloneDetail === true)
 const siteIcon = `${import.meta.env.BASE_URL}favicon.svg`
+const hoverQuery = window.matchMedia('(hover: hover)')
+const navigationTrigger = ref<'hover' | 'click'>(hoverQuery.matches ? 'hover' : 'click')
+function updateNavigationTrigger(event: MediaQueryListEvent) {
+  navigationTrigger.value = event.matches ? 'hover' : 'click'
+}
+onMounted(() => hoverQuery.addEventListener('change', updateNavigationTrigger))
+onBeforeUnmount(() => hoverQuery.removeEventListener('change', updateNavigationTrigger))
 const navigationGroups = computed(() => [
   { label: '店铺运营', items: [
     { label: '盘点', name: 'inventory' },
@@ -93,8 +100,8 @@ async function accountAction(command: string) {
       <nav v-if="!standaloneDetail" class="main-nav" aria-label="主导航">
         <RouterLink class="header-home-link" to="/" exact-active-class="active"><HomeIcon />首页</RouterLink>
         <ElDropdown v-for="group in navigationGroups" :key="group.label" class="main-nav-group"
-          trigger="click" placement="bottom-start" popper-class="header-nav-popper"
-          :show-arrow="false" :show-timeout="0" :hide-timeout="0" @command="navigate">
+          :trigger="navigationTrigger" placement="bottom-start" popper-class="header-nav-popper"
+          :show-arrow="false" :show-timeout="0" :hide-timeout="180" @command="navigate">
           <button type="button" class="main-nav-trigger" :class="{ active: group.items.some(item => item.name === route.name) }">
             {{ group.label }}
             <svg class="main-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
@@ -133,6 +140,7 @@ async function accountAction(command: string) {
           </ElButton>
           <template #dropdown>
             <ElDropdownMenu class="header-profile-menu" @keydown.esc.stop="profileDropdown?.handleClose()">
+              <li v-if="auth.user" class="header-profile-username" role="none">{{ auth.user.username }}</li>
               <ElDropdownItem command="profile" :disabled="leaving">个人主页</ElDropdownItem>
               <ElDropdownItem command="password" :disabled="leaving">修改密码</ElDropdownItem>
               <ElDropdownItem command="logout" divided :disabled="leaving">退出登录</ElDropdownItem>

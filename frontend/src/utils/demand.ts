@@ -1,5 +1,7 @@
 import type { DemandDelivery } from '../types/demand'
 
+export const demandReportPageSize = 13
+
 export type DemandFormat = 'merged' | 'single'
 export interface DemandGroup {
   key: string

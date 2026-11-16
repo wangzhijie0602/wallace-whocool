@@ -219,13 +219,13 @@ onBeforeUnmount(() => {
         <table class="data-table demand-table" aria-label="报废单据">
           <thead><tr>
             <th><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
-            <th>报废单号</th><th>报废日期</th><th>门店</th><th>单据状态</th><th>报废原因</th><th v-if="showPrices">报废金额（元）</th><th>物料明细</th>
+            <th>报废单号</th><th>报废日期</th><th>门店</th><th>单据状态</th><th>报废原因</th><th v-if="showPrices" class="amount-column">报废金额（元）</th><th>物料明细</th>
           </tr></thead>
           <tbody>
             <tr v-for="bill in visible" :key="bill.id" :class="{ 'demand-selected': selected.has(bill.id) }">
               <td><input type="checkbox" :aria-label="'选择报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="loading || needsRefresh" @change="toggle(bill.id)" /></td>
               <td class="demand-order">{{ bill.billNo }}</td><td>{{ bill.billDate }}</td><td>{{ bill.storeName }}</td>
-              <td>{{ scrapStatus(bill.status) }}</td><td>{{ bill.reason || '未标注' }}</td><td v-if="showPrices">{{ scrapAwaitingAmounts(bill.status) || bill.amount === null ? '-' : formatAmount(bill.amount) }}</td>
+              <td>{{ scrapStatus(bill.status) }}</td><td>{{ bill.reason || '未标注' }}</td><td v-if="showPrices" class="amount-column">{{ scrapAwaitingAmounts(bill.status) || bill.amount === null ? '-' : formatAmount(bill.amount) }}</td>
               <td><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + bill.billNo + ' ' + bill.id" @click="summarize([bill.id], bill.billNo + ' · 报废明细')">查看明细</ElButton></td>
             </tr>
           </tbody>
@@ -268,8 +268,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-
 .demand-table th { background: #fafbf9; color: #687d70; font-size: 13px; font-weight: 500; }
 .demand-table td { font-size: 14px; }
 .demand-table th:first-child { width: 48px; }
-.demand-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(5)) { text-align: center; }
-.demand-table :is(th, td):nth-child(7) { text-align: right; font-variant-numeric: tabular-nums; }
+.demand-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(5)) { text-align: center; }
+.demand-table .amount-column { text-align: right; font-variant-numeric: tabular-nums; }
 .demand-table :is(th, td):last-child { text-align: right; padding-right: 24px; }
 .demand-table th { white-space: nowrap; }
 .demand-table :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(6), :nth-child(8)) { white-space: nowrap; }

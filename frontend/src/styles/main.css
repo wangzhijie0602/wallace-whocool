@@ -313,6 +313,7 @@ h2 {
 .header-store-menu .header-store-manage { margin-top: 6px; border-color: #e6ece7; border-radius: 0 0 7px 7px; color: #25675a; }
 .header-profile-popper.el-popper, .header-nav-popper.el-popper { min-width: 152px; border: 1px solid #dfe7e1; border-radius: 12px; box-shadow: 0 8px 28px rgb(32 60 55 / 12%); overflow: hidden; }
 .header-profile-menu, .header-nav-menu { padding: 6px; }
+.header-profile-username { max-width: min(260px, calc(100vw - 32px)); margin-bottom: 4px; padding: 8px 14px 10px; border-bottom: 1px solid #e6ece7; color: #29483f; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .header-profile-menu .el-dropdown-menu__item { min-height: 40px; padding: 10px 14px; border-radius: 7px; color: #40594e; line-height: 20px; }
 .header-nav-menu .el-dropdown-menu__item { padding: 0; border-radius: 7px; color: #40594e; }
 .header-nav-menu .el-dropdown-menu__item > a { display: block; width: 100%; padding: 10px 14px; color: inherit; line-height: 20px; }
@@ -473,8 +474,11 @@ h2 {
 }
 .row-actions {
   display: flex;
+  justify-content: flex-end;
   white-space: nowrap;
 }
+.users-table .status-column { text-align: center; }
+.users-table .actions-column { text-align: right; }
 .sr-only {
   position: absolute;
   width: 1px;
@@ -604,6 +608,9 @@ fieldset.checkbox-stack {
   table-layout: fixed;
   min-width: 1000px;
 }
+.manyibao-table :is(th, td):is(:nth-child(2), :nth-child(4)) { text-align: center; }
+.manyibao-table td:nth-child(4) { font-variant-numeric: tabular-nums; }
+.manyibao-table :is(th, td):last-child { text-align: right; }
 .manyibao-table th:nth-child(1) {
   width: 20%;
 }
@@ -739,7 +746,6 @@ fieldset.checkbox-stack {
   position: sticky;
   top: 0;
   z-index: 2;
-  text-align: center;
   font-size: 12px;
   color: #617368;
 }
@@ -749,7 +755,8 @@ fieldset.checkbox-stack {
   width: 196px;
   min-width: 196px;
   z-index: 1;
-  text-align: center;
+  padding-inline: 12px;
+  text-align: left;
   overflow-wrap: anywhere;
 }
 .inventory-grid thead th:first-child {
@@ -812,6 +819,8 @@ fieldset.checkbox-stack {
 .inventory-grid-scroll::-webkit-scrollbar-thumb:hover, .inventory-raw-wrap::-webkit-scrollbar-thumb:hover { background: #6e9580; }
 .inventory-raw-table { width: 100%; min-width: 790px; table-layout: fixed; }
 .inventory-raw-table td, .inventory-raw-table th { padding: 10px 8px; overflow-wrap: anywhere; }
+.inventory-raw-table :is(th, td):nth-child(3) { text-align: center; }
+.inventory-raw-table :is(th, td):nth-child(n+4) { text-align: right; font-variant-numeric: tabular-nums; }
 .inventory-actions .el-dropdown .el-button { gap: 8px; }
 @media (max-width: 600px) {
   .inventory-grid th:first-child { left: auto; }
@@ -868,7 +877,8 @@ fieldset.checkbox-stack {
   min-width: 850px;
 }
 .inventory-ledger-list th, .inventory-ledger-list td, .inventory-fetch-list th, .inventory-fetch-list td { text-align: center; vertical-align: middle; }
-.inventory-list-panel .inventory-row-actions { justify-content: center; }
+.inventory-list-panel .inventory-row-actions { justify-content: flex-end; }
+.inventory-fetch-list :is(th, td):last-child { text-align: right; }
 .inventory-ledger-list th:first-child {
   width: 44%;
   text-align: left;
@@ -884,7 +894,6 @@ fieldset.checkbox-stack {
 }
 .inventory-ledger-list td:first-child { text-align: left; }
 .inventory-ledger-list th:last-child,.inventory-ledger-list td:last-child { text-align: right; }
-.inventory-ledger-list .inventory-row-actions { justify-content: flex-end; }
 .inventory-ledger-list th,.inventory-ledger-list td { padding: 18px 24px; }
 .inventory-ledger-list td:nth-child(2),.inventory-ledger-list td:nth-child(3) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inventory-ledger-name {
