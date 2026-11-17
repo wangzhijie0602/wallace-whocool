@@ -140,7 +140,11 @@ test('月内连续加载时切换账号会停止旧账号后续请求', async ({
 
 test('跨筛选保留所选单据，明细支持重试并明确显示缺失金额', async ({ page }) => {
   const state = await setup(page, { total: 2, summaryFail: true })
+  await page.setViewportSize({ width: 360, height: 800 })
   await page.goto('/scrap?accountId=11')
+  const records = page.getByRole('table', { name: '报废单据' })
+  await expect(records.getByRole('checkbox', { name: '选择报废单 BF0 9000', exact: true })).toBeVisible()
+  expect(await records.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await page.getByRole('checkbox', { name: '选择报废单 BF0 9000', exact: true }).check()
   await page.getByLabel('搜索报废单', { exact: true }).fill('BF1')
   await expect(page.getByText('（1 张在当前筛选外）')).toBeVisible()

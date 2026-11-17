@@ -416,6 +416,7 @@ h2 {
 @media (max-width: 760px) {
   :root {
     --workspace-gutter: 20px;
+    --header-control-size: 44px;
   }
   .auth-page {
     grid-template-columns: 1fr;
@@ -427,17 +428,28 @@ h2 {
     padding: 40px 24px 60px;
   }
   .app-header {
-    gap: 12px;
-    padding: 16px var(--workspace-gutter);
+    flex-wrap: wrap;
+    column-gap: 12px;
+    row-gap: 4px;
+    min-height: 0;
+    padding: 8px var(--workspace-gutter) 0;
+  }
+  .app-header:not(:has(.main-nav)) {
+    padding-bottom: 8px;
   }
   .main-nav {
-    gap: 4px;
+    order: 1;
+    flex: 0 0 100%;
+    gap: 0;
+    justify-content: space-between;
     font-size: 14px;
   }
-  .main-nav > a, .main-nav-trigger { padding-inline: 8px; }
-  .header-account {
-    gap: 4px;
-  }
+  .main-nav > a, .main-nav-trigger { padding-inline: clamp(3px, 1.5vw, 12px); }
+  .main-nav-trigger { gap: 3px; }
+  .header-account { gap: 8px; }
+  .header-nav-menu .el-dropdown-menu__item > a,
+  .header-store-menu .el-dropdown-menu__item,
+  .header-profile-menu .el-dropdown-menu__item { min-height: 44px; }
   .workspace {
     padding-bottom: 40px;
   }
@@ -1118,4 +1130,6 @@ fieldset.checkbox-stack {
 }
 @media (max-width: 360px) {
   .header-store-select { width: 112px; }
+  .main-nav { font-size: 13px; }
+  .main-nav > a, .main-nav-trigger { padding-inline: 3px; }
 }

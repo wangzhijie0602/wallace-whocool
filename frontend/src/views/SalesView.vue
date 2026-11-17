@@ -118,7 +118,7 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
         <div class="sales-range"><span id="sales-range-label">销售日期</span>
           <ElDatePicker v-model="range" type="daterange" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" range-separator="至"
             start-placeholder="开始日期" end-placeholder="结束日期"
-            aria-labelledby="sales-range-label" :disabled-date="(date: Date) => date.getFullYear() < 2000 || date.getFullYear() > 2099" />
+            popper-class="responsive-date-range-popper" aria-labelledby="sales-range-label" :disabled-date="(date: Date) => date.getFullYear() < 2000 || date.getFullYear() > 2099" />
         </div>
         <ElButton type="primary" :loading="loading" :disabled="!accountId || accountLoading || !range" @click="fetchSales">获取销售</ElButton>
       </div>
@@ -128,10 +128,26 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
       <p v-else-if="loading" class="description" role="status">正在获取销售，请稍候…</p>
       <div class="sales-record-header"><h2>我的销售</h2></div>
       <ElAlert v-if="recordsError" :title="recordsError" type="error" :closable="false" show-icon />
-      <div v-if="records.length" class="table-wrap" :aria-busy="recordsLoading">
-        <table class="data-table" aria-label="我的销售">
-          <thead><tr><th>销售名称</th><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="item in records" :key="item.id"><td class="sales-record-name"><SavedRecordName :key="`${accountId}-${item.id}`" :record="item" :rename="renameRecord" :disabled="!!deletingId" @renamed="renamed" /></td><td>{{ item.startDate }} 至 {{ item.endDate }}</td><td>{{ fetchedTime(item.fetchedAt) }}</td><td>{{ item.lineCount }} 条</td><td><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton><ElButton text type="danger" :aria-label="`删除销售 ${item.id}`" :loading="deletingId === item.id" :disabled="!!deletingId || recordsLoading" @click="deleteRecord(item)">删除</ElButton></td></tr></tbody>
+      <div v-if="records.length" class="table-wrap mobile-record-scroll" :aria-busy="recordsLoading">
+        <table class="data-table mobile-record-list" role="table" aria-label="我的销售">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">销售名称</th>
+              <th role="columnheader">销售日期范围</th>
+              <th role="columnheader">获取时间</th>
+              <th role="columnheader">销售明细</th>
+              <th role="columnheader">操作</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="item in records" :key="item.id">
+              <td role="cell" class="sales-record-name" data-mobile="title"><SavedRecordName :key="`${accountId}-${item.id}`" :record="item" :rename="renameRecord" :disabled="!!deletingId" @renamed="renamed" /></td>
+              <td role="cell" data-mobile="field" data-label="销售日期范围">{{ item.startDate }} 至 {{ item.endDate }}</td>
+              <td role="cell" data-mobile="field" data-label="获取时间">{{ fetchedTime(item.fetchedAt) }}</td>
+              <td role="cell" data-mobile="field" data-label="销售明细">{{ item.lineCount }} 条</td>
+              <td role="cell" data-mobile="actions"><ElButton text :aria-label="`查看销售 ${item.id}`" @click="openRecord(item.id)">查看</ElButton><ElButton text type="danger" :aria-label="`删除销售 ${item.id}`" :loading="deletingId === item.id" :disabled="!!deletingId || recordsLoading" @click="deleteRecord(item)">删除</ElButton></td>
+            </tr>
+          </tbody>
         </table>
       </div>
       <p v-else-if="accountId && !recordsLoading && !recordsError" class="sales-empty">暂无销售记录，选择日期后点击“获取销售”。</p>
@@ -160,4 +176,12 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
 .sales-record-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .sales-record-header h2 { margin:0; font-size:20px; }
 .sales-empty { padding: 32px 0; text-align: center; color: var(--text-secondary, #64748b); }
+
+@media (max-width: 760px) {
+  .sales-panel { gap: 16px; padding: 16px; }
+  .sales-controls { gap: 12px; }
+  .sales-controls > .el-button { width: 100%; }
+  .sales-range :deep(.el-date-editor) { width: 100%; min-height: 44px; }
+  .sales-range :deep(.el-range-input) { min-width: 0; }
+}
 </style>

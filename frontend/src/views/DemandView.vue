@@ -233,11 +233,11 @@ onBeforeUnmount(() => {
       <DemandHistoryPanel v-if="!showOrders" :key="accountId" id="my-demand-panel" role="tabpanel" aria-labelledby="my-demand-tab"
         :account-id="accountId" @fetch-orders="selectPanel(true)" @open-record="openRecord" />
       <section v-else id="fetch-demand-panel" role="tabpanel" aria-labelledby="fetch-demand-tab"
-        class="surface demand-panel" :aria-busy="loading">
+        class="surface demand-panel store-order-panel" :aria-busy="loading">
         <div class="demand-filters">
           <div class="demand-filter-month">
             <label for="demand-month">配送月份</label>
-            <ElDatePicker id="demand-month" v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="选择配送月份" aria-label="配送月份" clearable />
+            <ElDatePicker id="demand-month" v-model="month" type="month" popper-class="store-month-popper" value-format="YYYY-MM" format="YYYY年MM月" placeholder="选择配送月份" aria-label="配送月份" clearable />
           </div>
           <label class="demand-search">搜索<input v-model="search" type="search" placeholder="单号或门店" aria-label="搜索货单" /></label>
           <ElButton class="demand-reset" @click="clearFilters">重置筛选</ElButton>
@@ -248,17 +248,19 @@ onBeforeUnmount(() => {
           <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>
           <ElButton type="primary" :disabled="!selected.size || needsRefresh" :loading="summaryLoading" @click="summarizeSelected">汇总所选货单</ElButton>
         </div>
-        <div class="table-wrap">
-          <table class="data-table demand-table">
-            <thead><tr>
-              <th><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
-              <th>货单号</th><th>配送日期</th><th>门店</th><th>货物明细</th>
+        <div class="table-wrap mobile-record-scroll">
+          <table class="data-table demand-table mobile-record-list" role="table" aria-label="要货货单">
+            <thead role="rowgroup"><tr role="row">
+              <th role="columnheader"><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
+              <th role="columnheader">货单号</th><th role="columnheader">配送日期</th><th role="columnheader">门店</th><th role="columnheader">货物明细</th>
             </tr></thead>
-            <tbody>
-              <tr v-for="group in visible" :key="group.key" :class="{ 'demand-selected': selected.has(group.key) }">
-                <td><input type="checkbox" :aria-label="'选择货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="loading || needsRefresh" @change="toggle(group.key)" /></td>
-                <td class="demand-order">{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td>
-                <td><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + group.orderNo + ' ' + group.info.id" @click="summarize(group.children.map(child => child.id), group.orderNo + ' · 货物明细')">查看明细</ElButton></td>
+            <tbody role="rowgroup">
+              <tr role="row" v-for="group in visible" :key="group.key" :class="{ 'demand-selected': selected.has(group.key) }">
+                <td role="cell" data-mobile="select"><input type="checkbox" :aria-label="'选择货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="loading || needsRefresh" @change="toggle(group.key)" /></td>
+                <td role="cell" class="demand-order" data-mobile="title">{{ group.orderNo }}</td>
+                <td role="cell" data-mobile="field" data-label="配送日期">{{ group.info.deliverDate }}</td>
+                <td role="cell" data-mobile="field" data-label="门店">{{ group.info.storeName }}</td>
+                <td role="cell" data-mobile="actions"><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + group.orderNo + ' ' + group.info.id" @click="summarize(group.children.map(child => child.id), group.orderNo + ' · 货物明细')">查看明细</ElButton></td>
               </tr>
             </tbody>
           </table>
@@ -317,7 +319,4 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #2f7357; curso
 .demand-loaded-count { display: block; padding: 14px 24px 20px; color: #73867a; text-align: right; line-height: 1.6; }
 .demand-footer p { margin: 0 0 7px; }
 .demand-footer .muted { font-size: 12px; }
-@media (max-width: 760px) {
-  .demand-filters { grid-template-columns:minmax(0,1fr); gap:16px; }
-}
 </style>

@@ -151,7 +151,7 @@ async function save() {
 </script>
 
 <template>
-  <ElDialog :model-value="modelValue" title="复制当天排班" width="680px" top="5vh" :style="{ maxWidth: 'calc(100vw - 32px)' }" class="schedule-copy-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @update:model-value="emit('update:modelValue', $event)">
+  <ElDialog :model-value="modelValue" title="复制当天排班" width="680px" top="5vh" :style="{ maxWidth: 'calc(100vw - 32px)' }" class="schedule-copy-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @update:model-value="emit('update:modelValue', $event)">
     <form class="copy-day-form" @submit.prevent="save">
       <div class="copy-scroll-body">
       <section class="copy-source" aria-label="来源排班">
@@ -209,5 +209,18 @@ async function save() {
 .copy-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }.copy-modes label { display: flex; align-items: flex-start; gap: 9px; padding: 14px 12px; border: 1px solid #e1e8da; border-radius: 8px; cursor: pointer; }.copy-modes label.selected { background: #f4f8ee; border-color: #b3c9a4; }.copy-modes input { margin-top: 1px; }.copy-modes strong { display: block; color: #627951; font-size: 12px; font-weight: 500; }.copy-modes small { display: block; margin-top: 7px; color: #9da991; font-size: 10px; line-height: 1.7; }
 .copy-summary { padding: 13px 15px; background: #f6f8f1; border-radius: 7px; color: #829475; font-size: 12px; line-height: 1.8; }.copy-summary p { margin: 0; }.copy-summary strong { color: #4b7954; font-weight: 500; }.copy-summary > small { display: block; margin-top: 4px; color: #a0ac94; font-size: 10px; }.copy-summary p.existing-notice { margin-top: 9px; padding-top: 9px; border-top: 1px solid #e6ebdf; color: #8b987f; font-size: 11px; }.copy-summary p.replacing { color: #ac8549; }
 .copy-footer { display: flex; justify-content: flex-end; gap: 3px; padding-top: 2px; }button:focus-visible, input:focus-visible, .copy-choice:has(input:focus-visible) { outline: 2px solid #88b4a1; outline-offset: 2px; }
-@media(max-width: 600px) { .copy-source { padding: 13px; }.source-heading { align-items: flex-start; }.source-heading strong small { display: block; margin: 7px 0 0; font-size: 10px; }.source-total { font-size: 10px; margin-top: 3px; }.source-periods { grid-template-columns: minmax(0, 1fr); max-height: 170px; }.selection-heading { align-items: flex-start; }.selection-heading small { display: block; margin: 5px 0 0; }.selection-actions { gap: 7px 10px; }.selection-actions button { font-size: 10px; }.date-choices { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }.copy-modes { grid-template-columns: minmax(0, 1fr); }.copy-modes label { padding: 12px; }.copy-modes small { margin-top: 5px; } }
+@media (max-width: 760px) {
+  .copy-day-form { max-height: calc(100dvh - 114px); }
+  .copy-scroll-body { gap: 14px; }
+  .copy-source { padding: 12px; }
+  .source-heading, .selection-heading { align-items: flex-start; }
+  .source-heading strong small, .selection-heading small { display: block; margin: 5px 0 0; }
+  .source-periods { grid-template-columns: minmax(0, 1fr); max-height: 170px; }
+  .target-label select, .new-target-fields input { min-height: 44px; font-size: 16px; }
+  .new-target-dates, .copy-modes { grid-template-columns: minmax(0, 1fr); }
+  .selection-actions, .target-list-actions { gap: 6px 10px; flex-wrap: wrap; }
+  .selection-actions button, .target-list-actions button { min-height: 32px; font-size: 12px; }
+  .date-choices { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .copy-choice, .copy-footer .el-button { min-height: 44px; }
+}
 </style>

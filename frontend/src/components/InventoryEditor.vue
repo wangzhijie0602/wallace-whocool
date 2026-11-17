@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
@@ -64,9 +65,7 @@ const dirty = ref(false),
   busy = ref<'detail' | 'create' | 'save' | 'open' | null>(null)
 const materialQuery = ref(''),
   grid = ref<HTMLDivElement | null>(null)
-const mobileQuery = window.matchMedia('(max-width: 760px)')
-const mobileCards = ref(!!props.ledgerId && mobileQuery.matches)
-const updateMobileCards = () => { mobileCards.value = mobileQuery.matches }
+const mobileCards = useMediaQuery('(max-width: 760px)')
 const exporting = ref(false)
 const importKind = ref<InventoryImportKind | null>(null)
 const importOptions = [
@@ -399,7 +398,6 @@ onBeforeRouteUpdate((to, from) => {
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
   if (props.ledgerId) {
-    mobileQuery.addEventListener('change', updateMobileCards)
     await openLedger({ id: props.ledgerId })
     if (ledger.value && !selectedDocument.value)
       selectedDocument.value = {
@@ -419,7 +417,6 @@ onBeforeUnmount(() => {
   generation++
   controller.abort()
   window.removeEventListener('beforeunload', beforeUnload)
-  mobileQuery.removeEventListener('change', updateMobileCards)
 })
 defineExpose({ confirmClose: discard })
 </script>
@@ -439,7 +436,7 @@ defineExpose({ confirmClose: discard })
   >
     正在加载所选单据…
   </p>
-  <section v-if="snapshot" class="surface inventory-section inventory-workbook" :class="{ 'inventory-workbook-detail': ledgerId }">
+  <section v-if="snapshot" class="surface inventory-section inventory-workbook" :class="{ 'inventory-workbook-detail': ledgerId || mobileCards }">
     <div class="section-toolbar">
       <div>
         <h2><InventoryLedgerName v-if="ledger" :ledger="ledger" :disabled="!!busy" @renamed="renamed" /><template v-else>盘点原始数据</template></h2>

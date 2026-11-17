@@ -200,11 +200,11 @@ onBeforeUnmount(() => {
       请先添加满意堡账号，再获取报废单。
       <ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton>
     </section>
-    <section v-if="accountId" class="surface demand-panel" :aria-busy="loading">
+    <section v-if="accountId" class="surface demand-panel store-order-panel" :aria-busy="loading">
       <div class="demand-filters">
         <div class="demand-filter-month">
           <label for="scrap-month">报废月份</label>
-          <ElDatePicker id="scrap-month" v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="选择报废月份" aria-label="报废月份" clearable />
+          <ElDatePicker id="scrap-month" v-model="month" type="month" popper-class="store-month-popper" value-format="YYYY-MM" format="YYYY年MM月" placeholder="选择报废月份" aria-label="报废月份" clearable />
         </div>
         <label class="demand-search">搜索<input v-model="search" type="search" placeholder="单号、门店或报废原因" aria-label="搜索报废单" /></label>
         <ElButton class="demand-reset" @click="clearFilters">重置筛选</ElButton>
@@ -215,18 +215,22 @@ onBeforeUnmount(() => {
         <ElButton text :disabled="!selected.size" @click="selected = new Set()">清空选择</ElButton>
         <ElButton type="primary" :disabled="!selected.size || needsRefresh" :loading="summaryLoading" @click="summarizeSelected">汇总所选报废单</ElButton>
       </div>
-      <div class="table-wrap">
-        <table class="data-table demand-table" aria-label="报废单据">
-          <thead><tr>
-            <th><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
-            <th>报废单号</th><th>报废日期</th><th>门店</th><th>单据状态</th><th>报废原因</th><th v-if="showPrices" class="amount-column">报废金额（元）</th><th>物料明细</th>
+      <div class="table-wrap mobile-record-scroll">
+        <table class="data-table demand-table mobile-record-list" role="table" aria-label="报废单据">
+          <thead role="rowgroup"><tr role="row">
+            <th role="columnheader"><input type="checkbox" aria-label="全选当前筛选结果" :checked="allSelected" :indeterminate="visibleSelected > 0 && !allSelected" :disabled="!visible.length || loading || needsRefresh" @change="selectVisible" /></th>
+            <th role="columnheader">报废单号</th><th role="columnheader">报废日期</th><th role="columnheader">门店</th><th role="columnheader">单据状态</th><th role="columnheader">报废原因</th><th role="columnheader" v-if="showPrices" class="amount-column">报废金额（元）</th><th role="columnheader">物料明细</th>
           </tr></thead>
-          <tbody>
-            <tr v-for="bill in visible" :key="bill.id" :class="{ 'demand-selected': selected.has(bill.id) }">
-              <td><input type="checkbox" :aria-label="'选择报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="loading || needsRefresh" @change="toggle(bill.id)" /></td>
-              <td class="demand-order">{{ bill.billNo }}</td><td>{{ bill.billDate }}</td><td>{{ bill.storeName }}</td>
-              <td>{{ scrapStatus(bill.status) }}</td><td>{{ bill.reason || '未标注' }}</td><td v-if="showPrices" class="amount-column">{{ scrapAwaitingAmounts(bill.status) || bill.amount === null ? '-' : formatAmount(bill.amount) }}</td>
-              <td><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + bill.billNo + ' ' + bill.id" @click="summarize([bill.id], bill.billNo + ' · 报废明细')">查看明细</ElButton></td>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="bill in visible" :key="bill.id" :class="{ 'demand-selected': selected.has(bill.id) }">
+              <td role="cell" data-mobile="select"><input type="checkbox" :aria-label="'选择报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="loading || needsRefresh" @change="toggle(bill.id)" /></td>
+              <td role="cell" class="demand-order" data-mobile="title">{{ bill.billNo }}</td>
+              <td role="cell" data-mobile="field" data-label="报废日期">{{ bill.billDate }}</td>
+              <td role="cell" data-mobile="field" data-label="门店">{{ bill.storeName }}</td>
+              <td role="cell" data-mobile="field" data-label="单据状态">{{ scrapStatus(bill.status) }}</td>
+              <td role="cell" data-mobile="field" data-label="报废原因">{{ bill.reason || '未标注' }}</td>
+              <td role="cell" v-if="showPrices" class="amount-column" data-mobile="field" data-label="报废金额（元）">{{ scrapAwaitingAmounts(bill.status) || bill.amount === null ? '-' : formatAmount(bill.amount) }}</td>
+              <td role="cell" data-mobile="actions"><ElButton text :disabled="needsRefresh || summaryLoading" :aria-label="'查看明细 ' + bill.billNo + ' ' + bill.id" @click="summarize([bill.id], bill.billNo + ' · 报废明细')">查看明细</ElButton></td>
             </tr>
           </tbody>
         </table>
@@ -281,8 +285,4 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #2f7357; curso
 .demand-load-state { min-height: 1px; text-align: center; color: #617469; font-size: 13px; }
 .demand-load-active { padding: 18px 24px; border-top: 1px solid #e7ede8; }
 .demand-loaded-count { display: block; padding: 14px 24px 20px; color: #73867a; text-align: right; line-height: 1.6; }
-@media (max-width: 760px) {
-  .demand-filters { grid-template-columns:minmax(0,1fr) auto; gap:16px 12px; }
-  .demand-filter-month { grid-column:1 / -1; }
-}
 </style>

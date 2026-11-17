@@ -1,0 +1,15 @@
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+
+export function useMediaQuery(query: string) {
+  const media = window.matchMedia(query)
+  const matches = ref(media.matches)
+  const update = () => { matches.value = media.matches }
+
+  onMounted(() => {
+    media.addEventListener('change', update)
+    update()
+  })
+  onBeforeUnmount(() => media.removeEventListener('change', update))
+
+  return matches
+}

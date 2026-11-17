@@ -123,23 +123,29 @@ onBeforeUnmount(() => controller.abort())
           </template>
         </ElDropdown>
       </Teleport>
-      <div ref="tableScroll" class="ledger-scroll" role="region" aria-label="进货台账明细" tabindex="0">
-        <table class="ledger-table" :aria-label="categoryName + '台账'">
-          <thead>
-            <tr>
-              <th scope="col">进货日期</th><th scope="col">产品名称</th><th scope="col">规格</th><th scope="col">数量</th>
-              <th scope="col">供应商</th><th scope="col">联系电话</th><th scope="col">生产日期或批号</th>
-              <th scope="col">保质期限</th><th scope="col">保存条件</th><th scope="col">验收情况</th>
+      <div ref="tableScroll" class="ledger-scroll mobile-record-scroll" role="region" aria-label="进货台账明细" tabindex="0">
+        <table class="ledger-table mobile-record-list" role="table" :aria-label="categoryName + '台账'">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">进货日期</th><th role="columnheader" scope="col">产品名称</th><th role="columnheader" scope="col">规格</th><th role="columnheader" scope="col">数量</th>
+              <th role="columnheader" scope="col">供应商</th><th role="columnheader" scope="col">联系电话</th><th role="columnheader" scope="col">生产日期或批号</th>
+              <th role="columnheader" scope="col">保质期限</th><th role="columnheader" scope="col">保存条件</th><th role="columnheader" scope="col">验收情况</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="(row, index) in pageRows" :key="index">
-              <td>{{ row.purchaseDate }}</td><td>{{ row.productName }}</td><td>{{ row.specification }}</td>
-              <td>{{ row.quantity === null ? '' : row.quantity + row.quantityUnit }}</td>
-              <td>{{ row.supplier }}</td><td>{{ row.phone }}</td><td>{{ row.batchNumber }}</td>
-              <td>1年</td><td>{{ row.storageCondition }}</td><td>正常</td>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="(row, index) in pageRows" :key="index">
+              <td role="cell" data-mobile="field" data-label="进货日期">{{ row.purchaseDate }}</td>
+              <td role="cell" data-mobile="title">{{ row.productName }}</td>
+              <td role="cell" data-mobile="field" data-label="规格">{{ row.specification }}</td>
+              <td role="cell" data-mobile="field" data-label="数量">{{ row.quantity === null ? '' : row.quantity + row.quantityUnit }}</td>
+              <td role="cell" data-mobile="field" data-label="供应商">{{ row.supplier }}</td>
+              <td role="cell" data-mobile="field" data-label="联系电话">{{ row.phone }}</td>
+              <td role="cell" data-mobile="field" data-label="生产日期或批号">{{ row.batchNumber }}</td>
+              <td role="cell" data-mobile="field" data-label="保质期限">1年</td>
+              <td role="cell" data-mobile="field" data-label="保存条件">{{ row.storageCondition }}</td>
+              <td role="cell" data-mobile="field" data-label="验收情况">正常</td>
             </tr>
-            <tr v-if="!categoryRows.length"><td colspan="10" class="ledger-empty">暂无{{ categoryName }}明细。</td></tr>
+            <tr role="row" v-if="!categoryRows.length"><td role="cell" colspan="10" class="ledger-empty" data-mobile="empty">暂无{{ categoryName }}明细。</td></tr>
           </tbody>
         </table>
       </div>

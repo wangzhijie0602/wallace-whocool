@@ -230,7 +230,7 @@ test('修改密码阻止不一致的确认，保存成功后退出会话', async
   expect(mutations[0]?.body).not.toHaveProperty('confirmation')
 })
 
-test('顶栏同一行展示，头像菜单只有三个入口，个人主页移除改密表单', async ({ page }, info) => {
+test('电脑顶栏单行展示，手机顶栏分行，头像菜单只有三个入口', async ({ page }, info) => {
   await setup(page)
   await page.setViewportSize({ width: 1441, height: 1000 })
   await page.goto('/profile')
@@ -253,10 +253,12 @@ test('顶栏同一行展示，头像菜单只有三个入口，个人主页移�
   await expect(menu).toBeHidden()
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  const mobileCenters = await page.locator('.app-header > .main-nav, .app-header > .header-account').evaluateAll(elements => elements.map(element => {
-    const box = element.getBoundingClientRect(); return box.y + box.height / 2
-  }))
-  expect(Math.max(...mobileCenters) - Math.min(...mobileCenters)).toBeLessThan(2)
+  const mobileNav = page.getByRole('navigation', { name: '主导航' })
+  const accountControls = page.locator('.header-account')
+  const navBox = (await mobileNav.boundingBox())!
+  const accountBox = (await accountControls.boundingBox())!
+  expect(navBox.y).toBeGreaterThanOrEqual(accountBox.y + accountBox.height)
+  expect(await mobileNav.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('header-mobile.png') })
 })
 
@@ -312,8 +314,14 @@ test('超级管理员能创建用户、重置密码、封禁和删除，内置�
   await expect(page.getByRole('heading', { name: '用户管理', exact: true })).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: '搜索用户名' })).toBeVisible()
   await expect(protectedRow.getByRole('button')).toHaveCount(0)
+  const desktopViewport = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 780 })
+  const users = page.getByRole('table', { name: '工作空间用户列表' })
+  expect(await users.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await page.getByRole('button', { name: '创建用户', exact: true }).click()
   let dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: '确认创建', exact: true })).toBeInViewport()
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   await dialog.getByLabel('用户名', { exact: true }).fill('New-Member')
   await dialog.getByRole('combobox', { name: '初始角色' }).press('ArrowDown')
   await expect(page.getByRole('option', { name: '超级管理员', exact: true })).toHaveCount(0)
@@ -365,6 +373,7 @@ test('超级管理员能创建用户、重置密码、封禁和删除，内置�
   await page.getByRole('button', { name: '确定', exact: true }).click()
   await expect(row).toContainText('已封禁')
   await expect(page.getByRole('dialog')).toBeHidden()
+  await page.setViewportSize(desktopViewport)
   await page.screenshot({
     path: info.outputPath('users-desktop.png'),
     fullPage: true,

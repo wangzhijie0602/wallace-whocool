@@ -176,14 +176,44 @@ const accountLinks = [
   outline-offset: 2px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .home-directory {
-    padding-inline: 0;
+    padding: 16px 0 0;
   }
 
   .directory-groups {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
-    column-gap: 17px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    margin-block-start: 16px;
+  }
+
+  .directory-group h2 {
+    margin-block-end: 6px;
+  }
+
+  .directory-links {
+    overflow: hidden;
+    border: 1px solid var(--directory-border);
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .directory-links li:last-child {
+    border-block-end: 0;
+  }
+
+  .directory-link {
+    min-height: 46px;
+    padding: 8px 12px;
+    font-size: 15px;
+  }
+
+  .directory-link:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .account-links {
+    margin-block-start: 12px;
   }
 }
 </style>

@@ -294,26 +294,26 @@ onMounted(load)
         >
       </form>
       <p v-if="loading" class="loading-label" role="status">正在加载用户…</p>
-      <div class="table-scroll">
-        <table class="users-table">
+      <div class="table-scroll mobile-record-scroll">
+        <table class="users-table mobile-record-list" role="table">
           <caption class="sr-only">
             工作空间用户列表
           </caption>
-          <thead>
-            <tr>
-              <th scope="col">用户</th>
-              <th scope="col">角色</th>
-              <th scope="col" class="status-column">状态</th>
-              <th v-if="auth.user?.superAdmin" scope="col">账号归属</th>
-              <th v-if="canEdit" scope="col" class="actions-column">操作</th>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">用户</th>
+              <th role="columnheader" scope="col">角色</th>
+              <th role="columnheader" scope="col" class="status-column">状态</th>
+              <th role="columnheader" v-if="auth.user?.superAdmin" scope="col">账号归属</th>
+              <th role="columnheader" v-if="canEdit" scope="col" class="actions-column">操作</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="user in users" :key="user.id">
-              <td>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="user in users" :key="user.id">
+              <td role="cell" data-mobile="title">
                 <div class="user-cell"><strong>{{ user.username }}</strong></div>
               </td>
-              <td>
+              <td role="cell" data-mobile="field" data-label="角色">
                 <div class="tag-list">
                   <ElTag
                     v-for="role in user.roles"
@@ -323,18 +323,18 @@ onMounted(load)
                   >
                 </div>
               </td>
-              <td class="status-column">
+              <td role="cell" class="status-column" data-mobile="field" data-label="状态">
                 <ElTag
                   :type="user.enabled ? 'success' : 'danger'"
                   effect="light"
                   >{{ user.enabled ? '正常' : '已封禁' }}</ElTag
                 >
               </td>
-              <td v-if="auth.user?.superAdmin">
+              <td role="cell" v-if="auth.user?.superAdmin" data-mobile="field" data-label="账号归属">
                 <div v-if="user.owner" class="user-cell">{{ user.owner.username }}</div>
                 <span v-else class="muted">{{ user.superAdmin ? '—' : '未分配' }}</span>
               </td>
-              <td v-if="canEdit" class="actions-column">
+              <td role="cell" v-if="canEdit" class="actions-column" data-mobile="actions">
                 <div v-if="manageable(user)" class="row-actions">
                   <ElButton
                     link
@@ -400,6 +400,7 @@ onMounted(load)
     </section>
     <ElDialog
       v-model="dialogOpen"
+      class="responsive-dialog management-dialog"
       :title="mode ? dialogTitles[mode] : ''"
       width="min(520px, 92vw)"
       :close-on-click-modal="!saving"
@@ -609,5 +610,20 @@ onMounted(load)
 .password-label .el-button {
   height: 32px;
   margin-top: 0;
+}
+
+@media (max-width: 760px) {
+  .users-surface .table-toolbar { gap: 12px; padding: 16px; }
+  .users-surface .search-controls { width: 100%; }
+  .users-surface .search-controls .el-input { flex: 1; min-width: 0; }
+  .users-surface .table-toolbar > .el-button { width: 100%; }
+  .users-surface .table-toolbar .el-button,
+  .users-surface .search-controls :deep(.el-input__wrapper) { min-height: 44px; }
+  .search-controls :deep(.el-input__inner) { font-size: 16px; }
+  .users-surface .row-actions { justify-content: flex-start; flex-wrap: wrap; gap: 0 12px; }
+  .users-surface .row-actions .el-button + .el-button { margin-left: 0; }
+  .users-surface .table-pagination { max-width: 100%; overflow-x: auto; justify-content: safe center; padding: 12px; }
+  .credential-value { align-items: flex-start; }
+  .password-label .el-button { min-height: 44px; }
 }
 </style>

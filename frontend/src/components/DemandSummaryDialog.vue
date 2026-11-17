@@ -54,7 +54,7 @@ watch(() => props.open, () => {
 </script>
 
 <template>
-  <ElDialog class="demand-summary-dialog" :class="{ 'demand-history-summary': fromHistory }" :model-value="open" :title="title" :show-close="false" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
+  <ElDialog class="demand-summary-dialog store-report-dialog responsive-dialog" :class="{ 'demand-history-summary': fromHistory }" :model-value="open" :title="title" :show-close="false" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <p v-if="loading" class="summary-loading" role="status">{{ fromHistory ? '正在读取要货记录…' : '正在读取货单并汇总货物…' }}</p>
     <template v-if="summary && !loading">
@@ -79,14 +79,52 @@ watch(() => props.open, () => {
         <ElAlert v-if="exportError" :title="exportError" type="error" :closable="false" show-icon />
       </div>
       <div v-if="tab !== 'ledger'" :id="tab === 'goods' ? 'demand-goods-panel' : 'demand-sources-panel'"
-        ref="tableScroll" class="summary-scroll" role="tabpanel" :aria-labelledby="tab === 'goods' ? 'demand-goods-tab' : 'demand-sources-tab'">
-        <table v-if="tab === 'goods'" class="summary-table summary-goods-table" aria-label="货物汇总">
-          <thead><tr><th class="textual">配送编码</th><th class="textual">货物名称</th><th class="textual">规格</th><th class="numeric">配送数量</th><th>配送单位</th><th class="numeric">数量</th><th v-if="showPrices" class="numeric">单价</th></tr></thead>
-          <tbody><tr v-for="row in goods.slice(pageStart, pageEnd)" :key="row.code + ':' + row.unit"><td class="textual">{{ row.code }}</td><td class="textual">{{ row.name }}</td><td class="textual">{{ row.specification || '—' }}</td><td class="numeric">{{ number(row.quantity) }}</td><td>{{ row.unit || '—' }}</td><td class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td><td v-if="showPrices" class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td></tr></tbody>
+        ref="tableScroll" class="summary-scroll mobile-record-scroll" role="tabpanel" :aria-labelledby="tab === 'goods' ? 'demand-goods-tab' : 'demand-sources-tab'">
+        <table role="table" v-if="tab === 'goods'" class="summary-table summary-goods-table mobile-record-list" aria-label="货物汇总">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" class="textual">配送编码</th>
+              <th role="columnheader" class="textual">货物名称</th>
+              <th role="columnheader" class="textual">规格</th>
+              <th role="columnheader" class="numeric">配送数量</th>
+              <th role="columnheader">配送单位</th>
+              <th role="columnheader" class="numeric">数量</th>
+              <th role="columnheader" v-if="showPrices" class="numeric">单价</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="row in goods.slice(pageStart, pageEnd)" :key="row.code + ':' + row.unit">
+              <td role="cell" data-mobile="field" data-label="配送编码" class="textual">{{ row.code }}</td>
+              <td role="cell" data-mobile="title" class="textual">{{ row.name }}</td>
+              <td role="cell" data-mobile="field" data-label="规格" class="textual">{{ row.specification || '—' }}</td>
+              <td role="cell" data-mobile="field" data-label="配送数量" class="numeric">{{ number(row.quantity) }}</td>
+              <td role="cell" data-mobile="field" data-label="配送单位">{{ row.unit || '—' }}</td>
+              <td role="cell" data-mobile="field" data-label="数量" class="numeric">{{ row.mapping.quantity === null ? '-' : `${number(row.mapping.quantity)} ${row.mapping.standardUnit}` }}<small v-if="row.mapping.correction" class="quantity-correction">{{ correctionLabel(row.mapping.correction) }}</small></td>
+              <td role="cell" data-mobile="field" data-label="单价" v-if="showPrices" class="numeric">{{ row.unitPrice == null ? '-' : `${formatUnitPrice(row.unitPrice)} 元/${row.mapping.standardUnit}` }}<small v-if="row.priceVaries && row.unitPrice != null">加权均价</small></td>
+            </tr>
+          </tbody>
         </table>
-        <table v-else class="summary-table" aria-label="货物来源明细">
-          <thead><tr><th class="textual">货单 / 配送单</th><th>配送日期</th><th class="textual">货物编码</th><th class="textual">货物名称</th><th class="numeric">配送数量</th><th>单位</th></tr></thead>
-          <tbody><tr v-for="{ source, line } in lines.slice(pageStart, pageEnd)" :key="source.info.id + ':' + line.id"><td class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ line.deliveryBillNo || source.info.billNo }}</small></td><td>{{ source.info.deliverDate }}</td><td class="textual">{{ line.code }}</td><td class="textual">{{ line.name }}</td><td class="numeric">{{ number(line.quantity) }}</td><td>{{ line.unit }}</td></tr></tbody>
+        <table role="table" v-else class="summary-table mobile-record-list" aria-label="货物来源明细">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" class="textual">货单 / 配送单</th>
+              <th role="columnheader">配送日期</th>
+              <th role="columnheader" class="textual">货物编码</th>
+              <th role="columnheader" class="textual">货物名称</th>
+              <th role="columnheader" class="numeric">配送数量</th>
+              <th role="columnheader">单位</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="{ source, line } in lines.slice(pageStart, pageEnd)" :key="source.info.id + ':' + line.id">
+              <td role="cell" data-mobile="field" data-label="货单 / 配送单" class="textual">{{ source.info.upBillNo || source.info.billNo }}<small>{{ line.deliveryBillNo || source.info.billNo }}</small></td>
+              <td role="cell" data-mobile="field" data-label="配送日期">{{ source.info.deliverDate }}</td>
+              <td role="cell" data-mobile="field" data-label="货物编码" class="textual">{{ line.code }}</td>
+              <td role="cell" data-mobile="title" class="textual">{{ line.name }}</td>
+              <td role="cell" data-mobile="field" data-label="配送数量" class="numeric">{{ number(line.quantity) }}</td>
+              <td role="cell" data-mobile="field" data-label="单位">{{ line.unit }}</td>
+            </tr>
+          </tbody>
         </table>
         <p v-if="!rowCount" class="summary-empty">暂无对应货物。</p>
       </div>
@@ -129,7 +167,6 @@ watch(() => props.open, () => {
 .summary-table small { display:block; color:#87978d; margin-top:5px; }
 .summary-goods-table th:last-child,.summary-goods-table td:last-child { min-width:130px; }
 .summary-loading,.summary-empty { text-align:center; padding:36px; color:#718177; }
-@media(max-width:760px) { .summary-controls input { width:100%; } }
 </style>
 
 <style>

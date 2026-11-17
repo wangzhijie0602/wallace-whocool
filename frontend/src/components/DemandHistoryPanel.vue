@@ -3,9 +3,11 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElMessage, ElMessageBox, ElPagination, ElTooltip } from 'element-plus'
 import { demandApi } from '../api/demand'
 import { errorMessage } from '../api/errors'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import type { DemandSavedRecord } from '../types/demand'
 import SavedRecordName from './SavedRecordName.vue'
 
+const tapTooltips = useMediaQuery('(max-width: 760px), (hover: none)')
 const props = defineProps<{ accountId: number }>()
 const emit = defineEmits<{ openRecord: [record: DemandSavedRecord]; fetchOrders: [] }>()
 const records = ref<DemandSavedRecord[]>([])
@@ -96,8 +98,8 @@ onBeforeUnmount(() => controller.abort())
       <p class="description">查看货单明细或汇总货单后会自动保存。</p>
       <ElButton type="primary" @click="emit('fetchOrders')">前往要货</ElButton>
     </div>
-    <div v-if="records.length" class="table-scroll">
-      <table class="users-table demand-history-table" aria-label="要货记录">
+    <div v-if="records.length" class="table-scroll mobile-record-scroll">
+      <table class="users-table demand-history-table mobile-record-list" role="table" aria-label="要货记录">
         <colgroup>
           <col class="record-name">
           <col class="delivery-date">
@@ -105,35 +107,35 @@ onBeforeUnmount(() => controller.abort())
           <col class="record-count">
           <col class="record-actions">
         </colgroup>
-        <thead>
-          <tr>
-            <th scope="col">要货名称</th>
-            <th scope="col">配送日期</th>
-            <th scope="col">保存时间</th>
-            <th scope="col">货单</th>
-            <th scope="col">功能</th>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader" scope="col">要货名称</th>
+            <th role="columnheader" scope="col">配送日期</th>
+            <th role="columnheader" scope="col">保存时间</th>
+            <th role="columnheader" scope="col">货单</th>
+            <th role="columnheader" scope="col">功能</th>
           </tr>
         </thead>
-        <tbody>
-          <tr v-for="record in records" :key="record.id">
-            <td class="inventory-ledger-name">
+        <tbody role="rowgroup">
+          <tr role="row" v-for="record in records" :key="record.id">
+            <td role="cell" class="inventory-ledger-name" data-mobile="title">
               <SavedRecordName :record="record" :rename="renameRecord" label="要货"
                 :disabled="loading || deletingId !== undefined" @renamed="recordRenamed" />
             </td>
-            <td>{{ deliveryRange(record) }}</td>
-            <td>{{ timeFormat.format(new Date(record.savedAt)) }}</td>
-            <td>
-              <ElTooltip v-if="record.deliveryDates?.length" placement="top" effect="light" :trigger="['hover', 'focus']">
+            <td role="cell" data-mobile="field" data-label="配送日期">{{ deliveryRange(record) }}</td>
+            <td role="cell" data-mobile="field" data-label="保存时间">{{ timeFormat.format(new Date(record.savedAt)) }}</td>
+            <td role="cell" data-mobile="field" data-label="货单">
+              <ElTooltip v-if="record.deliveryDates?.length" placement="top" effect="light" :trigger="tapTooltips ? 'click' : ['hover', 'focus']">
                 <template #content>
                   <ul class="demand-delivery-dates" aria-label="货单配送日期">
                     <li v-for="date in record.deliveryDates" :key="date">{{ date }}</li>
                   </ul>
                 </template>
-                <span class="demand-count-tooltip" tabindex="0">{{ record.orderCount }} 张</span>
+                <button type="button" class="demand-count-tooltip" :aria-label="`查看 ${record.orderCount} 张货单的配送日期`">{{ record.orderCount }} 张</button>
               </ElTooltip>
               <span v-else>{{ record.orderCount }} 张</span>
             </td>
-            <td>
+            <td role="cell" data-mobile="actions">
               <div class="inventory-row-actions">
                 <ElButton text type="primary" :disabled="deletingId !== undefined" @click="emit('openRecord', record)">查看记录</ElButton>
                 <ElButton text type="danger" :loading="deletingId === record.id"
@@ -164,7 +166,7 @@ onBeforeUnmount(() => controller.abort())
 .demand-history-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .demand-history-table td:first-child, .demand-history-table td:nth-child(2) { white-space: normal; }
 .demand-history-table .inventory-row-actions .el-button { padding-inline: 8px; }
-.demand-count-tooltip { cursor: help; text-decoration: underline dotted; text-underline-offset: 4px; }
+.demand-count-tooltip { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: help; text-decoration: underline dotted; text-underline-offset: 4px; }
 .demand-delivery-dates {
   max-height: 40vh;
   overflow-y: auto;

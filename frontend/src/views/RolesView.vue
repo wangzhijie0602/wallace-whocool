@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElTag, ElTooltip } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { administrationApi } from '../api/administration'
 import { errorMessage } from '../api/errors'
 import { useAuthStore } from '../stores/auth'
@@ -140,6 +141,8 @@ async function remove(role: Role) {
   }
 }
 
+const compact = useMediaQuery('(max-width: 760px)')
+
 onMounted(load)
 </script>
 
@@ -152,17 +155,24 @@ onMounted(load)
           新建角色
         </ElButton>
       </div>
-      <div class="surface table-surface table-scroll">
-        <table class="users-table roles-table" aria-label="角色列表">
-          <thead><tr><th scope="col">角色名称</th><th scope="col">权限</th><th scope="col" class="actions-column">操作</th></tr></thead>
-          <tbody>
-            <tr v-if="!roles.length"><td colspan="3">{{ loading ? '正在加载角色…' : '暂无角色' }}</td></tr>
-            <tr v-for="role in roles" :key="role.id">
-              <td>
+      <div class="surface table-surface table-scroll mobile-record-scroll">
+        <table class="users-table roles-table mobile-record-list" role="table" aria-label="角色列表">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">角色名称</th><th role="columnheader" scope="col">权限</th><th role="columnheader" scope="col" class="actions-column">操作</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-if="!roles.length"><td role="cell" colspan="3" data-mobile="empty">{{ loading ? '正在加载角色…' : '暂无角色' }}</td></tr>
+            <tr role="row" v-for="role in roles" :key="role.id">
+              <td role="cell" data-mobile="title">
                 <strong class="role-name">{{ role.name }}</strong>
               </td>
-              <td>
-                <ElTooltip v-if="role.permissions.length" :trigger="['hover', 'focus']"
+              <td role="cell" class="role-permission-cell" data-mobile="field">
+                <details v-if="compact && role.permissions.length" class="role-permission-details">
+                  <summary>权限 · {{ role.permissions.length }} 项</summary>
+                  <fieldset v-for="[group, items] in groupPermissions(role.permissions)" :key="group" class="permission-group tag-list">
+                    <legend>{{ group }}</legend>
+                    <ElTag v-for="{ permission, label } in items" :key="permission.id" size="small" effect="plain">{{ label }}</ElTag>
+                  </fieldset>
+                </details>
+                <ElTooltip v-else-if="role.permissions.length" :trigger="['hover', 'focus']"
                   effect="light" placement="bottom-start" :show-after="150">
                   <template #content>
                     <div class="role-permissions">
@@ -183,7 +193,7 @@ onMounted(load)
                 </ElTooltip>
                 <span v-else class="muted">未绑定权限</span>
               </td>
-              <td class="actions-column">
+              <td role="cell" class="actions-column" data-mobile="actions">
                 <div v-if="canEdit(role)" class="row-actions">
                   <ElButton link type="primary" :disabled="loading || busy" @click="open(role)">编辑</ElButton>
                   <ElButton link type="danger" :disabled="loading || busy" @click="remove(role)">删除</ElButton>
@@ -195,7 +205,7 @@ onMounted(load)
         </table>
       </div>
     </section>
-    <ElDialog v-model="dialogOpen" :title="activeRole ? '编辑角色' : '新建角色'" width="min(640px, calc(100vw - 32px))"
+    <ElDialog v-model="dialogOpen" class="responsive-dialog management-dialog" :title="activeRole ? '编辑角色' : '新建角色'" width="min(640px, calc(100vw - 32px))"
       :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy">
       <ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon class="page-alert" />
       <form @submit.prevent="save">
@@ -266,4 +276,14 @@ onMounted(load)
 }
 .permission-group legend { padding: 0 4px; font-weight: 600; }
 .delegation-select { grid-column: 1 / -1; width: 100%; }
+
+@media (max-width: 760px) {
+  .roles-toolbar .el-button { min-height: 44px; width: 100%; }
+  .role-permission-cell { grid-column: 1 / -1; }
+  .role-permission-details summary { padding: 12px 0; min-height: 44px; color: #25675a; cursor: pointer; }
+  .role-permission-details .permission-group { display: flex; }
+  .permission-group { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .permission-group .checkbox-option { min-height: 44px; white-space: normal; }
+  .permission-group .checkbox-option input { width: 18px; height: 18px; flex: none; }
+}
 </style>

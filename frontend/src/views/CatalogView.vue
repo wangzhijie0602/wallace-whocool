@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import CatalogRecipeEditor from '../components/CatalogRecipeEditor.vue'
 import AppShell from '../layouts/AppShell.vue'
 import { catalogApi, type CatalogChoice, type CatalogRow, type CatalogTable } from '../api/catalog'
@@ -82,7 +83,10 @@ const filterOptions = computed(() => isPending.value
   ? tables.value.filter(table => table.editable).map(table => ({ text: table.typeLabel, value: table.name }))
   : ['已记录', '未记录', ...statuses.value].map(value => ({ text: statusLabel(value), value })))
 function filterRows(filters: Record<string, string[]>) {
-  tableFilter.value = filters[filterColumn.value]?.[0] || ''
+  applyFilter(filters[filterColumn.value]?.[0] || '')
+}
+function applyFilter(value: string) {
+  tableFilter.value = value
   page.value = 1
   void load()
 }
@@ -143,6 +147,7 @@ const shownFields = computed(() => {
     ? [...fields.filter(field => field.name !== 'material_code'), ...fields.filter(field => field.name === 'material_code')]
     : fields
 })
+const recordTitleFields = new Set(['name', 'product_name', 'delivery_name', 'material_name', 'record_name'])
 const centeredFields = new Set(['created_at', 'updated_at', 'standard_unit', 'delivery_unit', 'conversion_unit', 'unit', 'storage_condition'])
 function columnAlignment(field: { name: string; type: string }) {
   if (field.type === 'decimal') return 'right'
@@ -153,9 +158,7 @@ const sections = [
   ['catalog_delivery_options', '配送'], ['catalog_delivery_suppliers', '配送供应商'], ['catalog_supplier_materials', '供应商'], ['catalog_pending_items', '待完善'],
 ] as const
 let requestId = 0
-const mobileQuery = window.matchMedia('(max-width: 700px)')
-const compact = ref(mobileQuery.matches)
-const updateCompact = () => { compact.value = mobileQuery.matches }
+const compact = useMediaQuery('(max-width: 760px)')
 const formFields = computed(() => editor.value?.fields.filter(field => field.editable && (isPending.value || !selected.value || !editor.value?.keys.includes(field.name))) || [])
 const lockedFields = computed(() => selected.value && !isPending.value && !editor.value?.generatedKey
   ? editor.value?.fields.filter(field => editor.value?.keys.includes(field.name)) || []
@@ -294,8 +297,8 @@ async function initialize() {
   }
   catch (cause) { error.value = await failure(cause); loading.value = false }
 }
-onMounted(() => { mobileQuery.addEventListener('change', updateCompact); void initialize() })
-onUnmounted(() => { requestId++; mobileQuery.removeEventListener('change', updateCompact) })
+onMounted(initialize)
+onUnmounted(() => { requestId++ })
 watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialSearchId++; deliveryMaterialsLoading.value = false } })
 </script>
 
@@ -314,7 +317,48 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
           <span class="catalog-count">共 {{ total }} {{ isRecipe ? '个商品' : '条' }}</span>
           <ElButton v-if="active?.editable" type="primary" :disabled="busy || loading" @click="open(null)">{{ isRecipe ? '新增配方' : `新增${active.label}` }}</ElButton>
         </form>
-        <ElTable :key="activeName" :data="rows" stripe border :empty-text="loading ? '正在加载资料…' : '暂无符合条件的资料'" max-height="580" class="catalog-table" @filter-change="filterRows">
+        <label v-if="compact && filterColumn" class="catalog-mobile-filter">
+          {{ isPending ? '资料类型' : '状态' }}
+          <select :value="tableFilter" :disabled="busy || loading" @change="applyFilter(($event.target as HTMLSelectElement).value)">
+            <option value="">全部</option>
+            <option v-for="option in filterOptions" :key="option.value" :value="option.value">{{ option.text }}</option>
+          </select>
+        </label>
+        <div v-if="compact" class="mobile-record-scroll catalog-records">
+          <table v-if="rows.length" class="mobile-record-list catalog-record-table" role="table" :aria-label="`${active?.label ?? '货物'}资料列表`">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th v-for="field in shownFields" :key="field.name" role="columnheader" scope="col">{{ field.label }}</th>
+                <th role="columnheader" scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr v-for="row in rows" :key="row.product_code || JSON.stringify(active?.keys.map(key => row[key]))" role="row">
+                <td v-for="field in shownFields" :key="field.name" role="cell"
+                  :data-mobile="recordTitleFields.has(field.name) ? 'title' : 'field'"
+                  :data-label="recordTitleFields.has(field.name) ? undefined : field.label"
+                  :class="{ 'catalog-wide-field': ['status', 'recipe_summary', 'specification', 'missing_labels'].includes(field.name) }">
+                  <template v-if="activeName === 'catalog_products' && field.name === 'status'">
+                    {{ statusLabel(row.status ?? '') || '—' }}
+                    <details v-if="Number(row.recipe_line_count) > 0" class="catalog-recipe-details">
+                      <summary>{{ row.recipe_line_count }} 条配方明细</summary>
+                      <div class="catalog-recipe-lines">{{ row.recipe_summary?.replaceAll('；', '\n') }}</div>
+                    </details>
+                  </template>
+                  <span v-else-if="field.name === 'unit_price'">{{ row.unit_price == null ? '—' : `${formatUnitPrice(row.unit_price)} 元/${row.standard_unit || '标准单位'}` }}</span>
+                  <span v-else-if="field.name === 'recipe_summary'" class="catalog-recipe-lines">{{ row.recipe_summary?.replaceAll('；', '\n') || '—' }}</span>
+                  <template v-else>{{ ['created_at', 'updated_at'].includes(field.name) ? displayDate(row[field.name]) : row[field.name] ?? '—' }}</template>
+                </td>
+                <td v-if="active" role="cell" data-mobile="actions">
+                  <ElButton link type="primary" :disabled="busy" @click="open(row)">{{ isPending ? '补充资料' : active.editable ? '编辑' : '查看' }}</ElButton>
+                  <ElButton v-if="active.editable" link type="danger" :disabled="busy" @click="remove(row)">删除</ElButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="catalog-record-empty" role="status">{{ loading ? '正在加载资料…' : '暂无符合条件的资料' }}</p>
+        </div>
+        <ElTable v-else :key="activeName" :data="rows" stripe border :empty-text="loading ? '正在加载资料…' : '暂无符合条件的资料'" max-height="580" class="catalog-table" @filter-change="filterRows">
           <ElTableColumn v-for="field in shownFields" :key="field.name" :prop="field.name" :label="field.label" :align="columnAlignment(field)" :column-key="field.name" :filters="field.name === filterColumn ? filterOptions : undefined" :filter-multiple="false" :filtered-value="field.name === filterColumn && tableFilter ? [tableFilter] : []" :min-width="field.name === 'recipe_summary' ? 500 : field.type === 'json' || ['specification', 'message'].includes(field.name) ? 260 : 150" :show-overflow-tooltip="field.name !== 'recipe_summary'">
             <template #default="scope">
               <template v-if="activeName === 'catalog_products' && field.name === 'status'">
@@ -328,7 +372,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
               <span v-else :class="{ 'recipe-summary': field.name === 'recipe_summary' }">{{ ['created_at', 'updated_at'].includes(field.name) ? displayDate(scope.row[field.name]) : scope.row[field.name] ?? '—' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn v-if="active" label="操作" align="right" :fixed="compact ? undefined : 'right'" :width="active.editable ? 156 : 80">
+          <ElTableColumn v-if="active" label="操作" align="right" fixed="right" :width="active.editable ? 156 : 80">
             <template #default="scope">
               <ElButton link type="primary" :disabled="busy" @click="open(scope.row)">{{ isPending ? '补充资料' : active.editable ? '编辑' : '查看' }}</ElButton>
               <ElButton v-if="active.editable" link type="danger" :disabled="busy" @click="remove(scope.row)">删除</ElButton>
@@ -337,7 +381,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
         </ElTable>
         <div class="catalog-pagination"><ElPagination v-model:current-page="page" :page-size="20" :total="total" layout="prev, pager, next" :pager-count="5" :disabled="loading || busy" @current-change="load" /></div>
       </section>
-      <ElDialog v-model="dialog" :title="isPending ? `补充${editor?.label || ''}资料` : `${active?.editable ? (selected ? '编辑' : '新增') : '查看'}${active?.label || ''}`" width="640px" class="catalog-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
+      <ElDialog v-model="dialog" :title="isPending ? `补充${editor?.label || ''}资料` : `${active?.editable ? (selected ? '编辑' : '新增') : '查看'}${active?.label || ''}`" width="640px" class="catalog-dialog responsive-dialog management-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
         <template v-if="editor?.editable">
           <ElAlert v-if="isPending && selected?.source_label" :title="selected.source_label" :description="pendingDeliverySupplier ? '请补齐供应商、联系电话和保存条件。正式资料中已填写的内容会保留。' : selected.source_type === 'demand_supplier' ? '以下为要货明细生成的供应商候选资料，请核对物料和供应商名称，补充联系电话及保存条件后保存。' : '以下为盘点原始数据生成的候选资料，请核对名称和标准单位后确认。'" type="info" :closable="false" show-icon class="page-alert" />
           <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="page-alert" />
@@ -382,7 +426,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
         <dl v-else class="catalog-details"><template v-for="field in shownFields" :key="field.name"><dt>{{ field.label }}</dt><dd><pre>{{ formatted(selected?.[field.name], field.type) }}</pre></dd></template></dl>
         <template #footer><ElButton :disabled="busy" @click="dialog = false">{{ editor?.editable ? '取消' : '关闭' }}</ElButton><ElButton v-if="editor?.editable" type="primary" :loading="busy" @click="save">{{ isPending ? (selected?.action === 'update' ? '补齐并更新正式资料' : '补齐并转入正式资料') : '保存' }}</ElButton></template>
       </ElDialog>
-      <ElDialog v-model="materialDialog" title="新增物料并选入配送" width="520px" class="catalog-dialog" append-to-body :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
+      <ElDialog v-model="materialDialog" title="新增物料并选入配送" width="520px" class="catalog-dialog responsive-dialog management-dialog" append-to-body :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
         <ElAlert v-if="materialError" :title="materialError" type="error" :closable="false" show-icon class="page-alert" />
         <ElForm label-position="top" @submit.prevent="createDeliveryMaterial">
           <ElFormItem label="物料编码" required for="new-material-code"><ElInput id="new-material-code" v-model="newMaterial.code" aria-label="新物料编码" :disabled="busy" :maxlength="4000" /></ElFormItem>
@@ -418,7 +462,27 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
 .recipe-count { display:inline-block; margin-left:8px; padding:1px 9px; border-radius:12px; color:#25675a; background:#e8f2ed; cursor:help; font-weight:600; }
 .recipe-summary { white-space:normal; line-height:1.8; }
 .recipe-hover { max-width:480px; white-space:pre-wrap; line-height:1.8; }
-@media(max-width: 700px) { .catalog-surface { padding: 14px; } .catalog-toolbar > .el-input { width: 100%; } }
+@media (max-width: 760px) {
+  .catalog-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+  .catalog-tabs button { min-height: 44px; padding: 6px 4px; font-size: 14px; white-space: normal; }
+  .catalog-surface { padding: 14px; }
+  .catalog-toolbar { gap: 8px; margin-bottom: 12px; }
+  .catalog-toolbar > .el-input { width: 100%; }
+  .catalog-toolbar .el-button { min-height: 44px; margin-left: 0; }
+  .catalog-toolbar :deep(.el-input__wrapper) { min-height: 44px; }
+  .catalog-toolbar :deep(.el-input__inner) { font-size: 16px; }
+  .catalog-mobile-filter { display: grid; gap: 6px; margin-bottom: 14px; color: #596f63; font-size: 13px; }
+  .catalog-mobile-filter select { min-height: 44px; width: 100%; padding: 6px 10px; border: 1px solid #dce5de; border-radius: 7px; background: white; color: #203c37; font: inherit; font-size: 16px; }
+  .catalog-records { border: 1px solid #e4ebe5; border-radius: 8px; }
+  .catalog-record-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .catalog-record-table tbody > tr { padding: 12px; }
+  .catalog-record-table tbody > tr:first-child { border-top: 0; }
+  .catalog-wide-field { grid-column: 1 / -1; }
+  .catalog-recipe-details summary { min-height: 44px; padding: 12px 0; color: #25675a; cursor: pointer; }
+  .catalog-recipe-lines { white-space: pre-line; line-height: 1.6; }
+  .catalog-record-empty { padding: 16px; text-align: center; color: #596f63; }
+  .catalog-pagination { overflow-x: auto; justify-content: safe center; padding-top: 12px; }
+}
 </style>
 <style>
 .catalog-dialog { max-width: calc(100vw - 28px); }

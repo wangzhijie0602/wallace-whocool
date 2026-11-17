@@ -36,7 +36,7 @@ async function exportFile(format: 'excel' | 'pdf') {
 }
 </script>
 <template>
-  <ElDialog class="sales-summary-dialog" :model-value="open" title="销售与原材料耗用" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" :show-close="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
+  <ElDialog class="sales-summary-dialog store-report-dialog responsive-dialog" :model-value="open" title="销售与原材料耗用" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" :show-close="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
     <template #header>
       <div class="summary-header">
         <div v-if="report && !loading" class="description sales-summary-name"><SavedRecordName v-if="accountId" :key="`${accountId}-${report.record.id}`" :record="report.record" :rename="renameRecord" @renamed="value => emit('renamed', value)" /><span v-else>{{ report.record.name }}</span><br />{{ report.record.startDate }} 至 {{ report.record.endDate }}</div>
@@ -54,22 +54,82 @@ async function exportFile(format: 'excel' | 'pdf') {
         <div role="tablist" aria-label="销售明细类型"><button v-for="item in tabs" :key="item.id" role="tab" :aria-selected="tab === item.id" :class="{ active: tab === item.id }" @click="tab = item.id">{{ item.name }}</button></div>
         <input v-model="search" type="search" aria-label="搜索销售与原材料" placeholder="搜索编码、菜品或原材料" />
       </div>
-      <div class="summary-scroll">
-        <table v-if="visibleTab === 'materials'" class="summary-table" aria-label="原材料耗用">
-          <thead><tr><th>物料编码</th><th>原材料名称</th><th class="unit-column">单位</th><th class="numeric">耗用数量</th></tr></thead>
-          <tbody><tr v-for="(row, index) in materials" :key="index"><td>{{ row.code }}</td><td>{{ row.name }}</td><td class="unit-column">{{ row.unit }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
+      <div class="summary-scroll mobile-record-scroll">
+        <table role="table" v-if="visibleTab === 'materials'" class="summary-table mobile-record-list" aria-label="原材料耗用">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">物料编码</th>
+              <th role="columnheader">原材料名称</th>
+              <th role="columnheader" class="unit-column">单位</th>
+              <th role="columnheader" class="numeric">耗用数量</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="(row, index) in materials" :key="index">
+              <td role="cell" data-mobile="field" data-label="物料编码">{{ row.code }}</td>
+              <td role="cell" data-mobile="title">{{ row.name }}</td>
+              <td role="cell" data-mobile="field" data-label="单位" class="unit-column">{{ row.unit }}</td>
+              <td role="cell" data-mobile="field" data-label="耗用数量" class="numeric">{{ row.quantity }}</td>
+            </tr>
+          </tbody>
         </table>
-        <table v-else-if="visibleTab === 'details'" class="summary-table details-table" aria-label="耗用明细">
-          <thead><tr><th>菜品编码</th><th>菜品名称</th><th class="numeric">销量</th><th>物料编码</th><th>原材料名称</th><th class="numeric">单份用量</th><th class="unit-column">单位</th><th class="numeric">耗用数量</th></tr></thead>
-          <tbody><tr v-for="(row, index) in details" :key="index"><td>{{ row.productCode }}</td><td>{{ row.productName }}</td><td class="numeric">{{ row.salesQuantity }}</td><td>{{ row.materialCode }}</td><td>{{ row.materialName }}</td><td class="numeric">{{ row.recipeQuantity }}</td><td class="unit-column">{{ row.unit }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
+        <table role="table" v-else-if="visibleTab === 'details'" class="summary-table details-table mobile-record-list" aria-label="耗用明细">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">菜品编码</th>
+              <th role="columnheader">菜品名称</th>
+              <th role="columnheader" class="numeric">销量</th>
+              <th role="columnheader">物料编码</th>
+              <th role="columnheader">原材料名称</th>
+              <th role="columnheader" class="numeric">单份用量</th>
+              <th role="columnheader" class="unit-column">单位</th>
+              <th role="columnheader" class="numeric">耗用数量</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="(row, index) in details" :key="index">
+              <td role="cell" data-mobile="field" data-label="菜品编码">{{ row.productCode }}</td>
+              <td role="cell" data-mobile="title">{{ row.productName }}</td>
+              <td role="cell" data-mobile="field" data-label="销量" class="numeric">{{ row.salesQuantity }}</td>
+              <td role="cell" data-mobile="field" data-label="物料编码">{{ row.materialCode }}</td>
+              <td role="cell" data-mobile="field" data-label="原材料名称">{{ row.materialName }}</td>
+              <td role="cell" data-mobile="field" data-label="单份用量" class="numeric">{{ row.recipeQuantity }}</td>
+              <td role="cell" data-mobile="field" data-label="单位" class="unit-column">{{ row.unit }}</td>
+              <td role="cell" data-mobile="field" data-label="耗用数量" class="numeric">{{ row.quantity }}</td>
+            </tr>
+          </tbody>
         </table>
-        <table v-else-if="visibleTab === 'rows'" class="summary-table" aria-label="原始销售数据">
-          <thead><tr><th>菜品编码</th><th>菜品名称</th><th class="numeric">销量</th></tr></thead>
-          <tbody><tr v-for="(row, index) in rows" :key="index"><td>{{ row.code }}</td><td>{{ row.name }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
+        <table role="table" v-else-if="visibleTab === 'rows'" class="summary-table mobile-record-list" aria-label="原始销售数据">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">菜品编码</th>
+              <th role="columnheader">菜品名称</th>
+              <th role="columnheader" class="numeric">销量</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="(row, index) in rows" :key="index">
+              <td role="cell" data-mobile="field" data-label="菜品编码">{{ row.code }}</td>
+              <td role="cell" data-mobile="title">{{ row.name }}</td>
+              <td role="cell" data-mobile="field" data-label="销量" class="numeric">{{ row.quantity }}</td>
+            </tr>
+          </tbody>
         </table>
-        <table v-else-if="tab === 'issues'" class="summary-table" aria-label="未参与耗用的销售">
-          <thead><tr><th>菜品编码</th><th>菜品名称</th><th class="numeric">销量</th></tr></thead>
-          <tbody><tr v-for="(row, index) in issues" :key="index"><td>{{ row.code }}</td><td>{{ row.name }}</td><td class="numeric">{{ row.quantity }}</td></tr></tbody>
+        <table role="table" v-else-if="tab === 'issues'" class="summary-table mobile-record-list" aria-label="未参与耗用的销售">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">菜品编码</th>
+              <th role="columnheader">菜品名称</th>
+              <th role="columnheader" class="numeric">销量</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="(row, index) in issues" :key="index">
+              <td role="cell" data-mobile="field" data-label="菜品编码">{{ row.code }}</td>
+              <td role="cell" data-mobile="title">{{ row.name }}</td>
+              <td role="cell" data-mobile="field" data-label="销量" class="numeric">{{ row.quantity }}</td>
+            </tr>
+          </tbody>
         </table>
         <p v-if="!(visibleTab === 'materials' ? materials.length : visibleTab === 'details' ? details.length : visibleTab === 'rows' ? rows.length : issues.length)" class="summary-empty">{{ !report.rows.length ? '所选日期范围内暂无销售数据。' : '暂无对应记录。' }}</p>
       </div>

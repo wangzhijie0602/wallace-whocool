@@ -164,4 +164,10 @@ onBeforeUnmount(() => observer?.disconnect())
 .trend-frame circle { fill: #25675a; stroke: #fff; stroke-width: 1.5; }
 .trend-frame .point-value { fill: #25675a; stroke: #fff; stroke-width: 3px; paint-order: stroke; font-weight: 600; }
 .trend-empty { margin: 0; padding: 36px 16px; text-align: center; color: #687d70; }
+@media (max-width: 760px) {
+  .trend-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .trend-toolbar select { width: 100%; min-height: 44px; font-size: 16px; }
+  .trend-day-filter { width: 100%; min-height: 44px; margin-inline-start: 0; }
+  .trend-day-filter :deep(.el-segmented__item) { padding-inline: 4px; }
+}
 </style>

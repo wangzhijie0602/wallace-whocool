@@ -129,7 +129,7 @@ async function fetchConsumption() {
       <div class="sales-controls">
         <div class="sales-range"><span id="marinade-range-label">销售日期</span>
           <ElDatePicker v-model="range" type="daterange" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" range-separator="至"
-            start-placeholder="开始日期" end-placeholder="结束日期" aria-labelledby="marinade-range-label"
+            start-placeholder="开始日期" end-placeholder="结束日期" aria-labelledby="marinade-range-label" popper-class="responsive-date-range-popper"
             :disabled-date="(date: Date) => date.getFullYear() < 2000 || date.getFullYear() > 2099" />
         </div>
         <ElButton type="primary" :loading="loading" :disabled="!accountId || accountLoading || !range || loading || !!deletingId" @click="fetchConsumption">获取腌制消耗</ElButton>
@@ -143,20 +143,20 @@ async function fetchConsumption() {
         <ElAlert v-if="historyError" :title="historyError" type="error" :closable="false" show-icon>
           <ElButton link @click="loadHistory()">重试加载</ElButton>
         </ElAlert>
-        <div v-if="history.length" class="marinade-table-wrap" :aria-busy="historyLoading">
-          <table class="marinade-table marinade-history-table" aria-label="我的腌制消耗">
-            <thead><tr><th>查询名称</th><th>销售日期范围</th><th>保存时间</th><th>销售明细</th><th>操作</th></tr></thead>
-            <tbody>
-              <tr v-for="saved in history" :key="saved.id">
-                <td class="marinade-history-name">
+        <div v-if="history.length" class="marinade-table-wrap mobile-record-scroll" :aria-busy="historyLoading">
+          <table class="marinade-table marinade-history-table mobile-record-list" role="table" aria-label="我的腌制消耗">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">查询名称</th><th role="columnheader">销售日期范围</th><th role="columnheader">保存时间</th><th role="columnheader">销售明细</th><th role="columnheader">操作</th></tr></thead>
+            <tbody role="rowgroup">
+              <tr role="row" v-for="saved in history" :key="saved.id">
+                <td role="cell" class="marinade-history-name" data-mobile="title">
                   <SavedRecordName :record="saved" label="腌制消耗" :disabled="!!deletingId || historyLoading"
                     :rename="(id, version, name) => renameMarinadeRecord(accountId!, id, version, name)" @renamed="renamed" />
                 </td>
-                <td>{{ saved.startDate }} 至 {{ saved.endDate }}</td>
-                <td>{{ savedAt.format(new Date(saved.savedAt)) }}</td>
-                <td>{{ saved.lineCount }} 条</td>
-                <td>
-                  <RouterLink class="text-link marinade-view-link" target="_blank" rel="noopener"
+                <td role="cell" data-mobile="field" data-label="销售日期范围"><time :datetime="saved.startDate">{{ saved.startDate }}</time> 至 <time :datetime="saved.endDate">{{ saved.endDate }}</time></td>
+                <td role="cell" data-mobile="field" data-label="保存时间">{{ savedAt.format(new Date(saved.savedAt)) }}</td>
+                <td role="cell" data-mobile="field" data-label="销售明细">{{ saved.lineCount }} 条</td>
+                <td role="cell" data-mobile="actions">
+                  <RouterLink class="text-link marinade-view-link mobile-record-action" target="_blank" rel="noopener"
                     :to="{ name: 'marinade-detail', params: { accountId, recordId: saved.id } }"
                     :aria-label="`查看 ${saved.name}`" title="在新标签页查看">查看<NewTabIcon /></RouterLink>
                   <ElButton text type="danger" :aria-label="`删除腌制消耗 ${saved.name}`" :loading="deletingId === saved.id"
@@ -172,7 +172,7 @@ async function fetchConsumption() {
       </section>
       <p v-if="accountId && !loading && !error && !dialogOpen" class="marinade-empty">选择日期后点击「获取腌制消耗」。</p>
     </section>
-    <ElDialog :model-value="dialogOpen" title="每日腌制消耗" width="min(1260px, 96vw)" top="6vh"
+    <ElDialog class="marinade-report-dialog responsive-dialog" :model-value="dialogOpen" title="每日腌制消耗" width="min(1260px, 96vw)" top="6vh"
       :close-on-click-modal="false" append-to-body destroy-on-close @update:model-value="value => { if (!value) clearResult() }">
       <MarinadeReport v-if="result" class="marinade-dialog-report" :result="result" />
     </ElDialog>
@@ -195,4 +195,13 @@ async function fetchConsumption() {
 .marinade-history-name { min-width: 260px; max-width: 420px; white-space: normal; overflow-wrap: anywhere; }
 .marinade-view-link { margin-right: 8px; font-weight: 500; }
 .marinade-empty { padding: 32px 0; text-align: center; color: #687d70; font-size: 14px; }
+@media (max-width: 760px) {
+  .marinade-panel { gap: 16px; padding: 16px; }
+  .sales-controls { gap: 12px; }
+  .sales-controls > .el-button { width: 100%; min-height: 44px; }
+  .sales-range { width: 100%; }
+  .sales-range :deep(.el-date-editor) { width: 100%; min-height: 44px; }
+  .sales-range :deep(.el-range-input) { min-width: 0; }
+  .marinade-dialog-report { max-height: none; overflow: visible; }
+}
 </style>

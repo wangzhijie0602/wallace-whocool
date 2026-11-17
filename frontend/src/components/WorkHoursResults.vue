@@ -4,6 +4,7 @@ import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessag
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { workHoursApi } from '../api/work-hours'
 import { errorMessage } from '../api/errors'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { managerWorkHoursPay, normalizeHourlyRate, sumWorkHours, sumWorkHoursWages, workHoursWage } from '../utils/work-hours-pay'
 import { notifyWorkHoursChanged } from '../utils/work-hours-events'
 import type { WorkHoursDetail, WorkHoursPerson, WorkHoursHourlyRates } from '../types/work-hours'
@@ -13,6 +14,7 @@ const emit = defineEmits<{ 'rate-status': [status: string]; 'rates-saved': [valu
 type Tab = 'summary' | 'subsidy' | 'night' | 'triple' | 'daily' | 'pairs' | 'anomalies' | 'source'
 type DisplayRow = Record<string, string | number>
 const tab = ref<Tab>('summary'), page = ref(1)
+const tapTooltips = useMediaQuery('(max-width: 760px), (hover: none)')
 const advancedOpen = ref(false)
 const advancedDropdown = ref<InstanceType<typeof ElDropdown>>()
 const advancedIds = new Set<Tab>(['night', 'triple', 'daily', 'pairs', 'source'])
@@ -240,10 +242,12 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
   <ElAlert v-if="ratesError" :title="ratesError" type="error" :closable="false" show-icon><ElButton link type="primary" :disabled="invalidRates || ratesSaving" @click="saveRates">重试自动保存</ElButton></ElAlert>
   <div id="hours-result-panel" role="tabpanel" :aria-labelledby="advancedIds.has(tab) ? undefined : `hours-tab-${tab}`" :aria-label="advancedIds.has(tab) ? title : undefined">
     <p v-if="tab === 'triple'" class="muted">三薪日期：{{ calculation.tripleDates.join('、') }}</p>
-    <div v-if="visibleRows.length" class="hours-result-scroll" tabindex="0" :aria-label="`${title}表格滚动区域`">
-      <table class="data-table hours-result-table" :aria-label="title">
-        <thead><tr><th v-for="column in columns" :key="column.key" scope="col" :class="columnClass(column.key)">{{ column.label }}</th></tr></thead>
-        <tbody><tr v-for="(row, index) in visibleRows" :key="index"><td v-for="column in columns" :key="column.key" :class="[columnClass(column.key), { 'hours-long-cell': ['punches', 'segments', 'subsidyDates', 'reason'].includes(column.key) }]">
+    <div v-if="visibleRows.length" class="hours-result-scroll mobile-record-scroll" tabindex="0" :aria-label="`${title}表格滚动区域`">
+      <table class="data-table hours-result-table mobile-record-list" role="table" :aria-label="title">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" v-for="column in columns" :key="column.key" scope="col" :class="columnClass(column.key)">{{ column.label }}</th></tr></thead>
+        <tbody role="rowgroup"><tr role="row" v-for="(row, index) in visibleRows" :key="index"><td role="cell" v-for="column in columns" :key="column.key"
+          :data-mobile="column.key === 'name' ? 'title' : 'field'" :data-label="column.key === 'name' ? undefined : column.label"
+          :class="[columnClass(column.key), { 'hours-long-cell': ['punches', 'segments', 'subsidyDates', 'reason'].includes(column.key) }]">
           <div v-if="tab === 'summary' && column.key === 'hourlyRate'" class="hours-pay-setting">
             <ElTooltip :visible="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" placement="top" popper-class="hours-validation-bubble" content="请输入0至1000000之间、最多两位小数的金额。">
             <input v-model="hourlyRates[String(row.employeeKey)]" class="hours-rate-input" :aria-label="`${row.name}${managers[String(row.employeeKey)] ? '日薪' : '时薪'}`" :title="managers[String(row.employeeKey)] ? `店长计薪天数：${managerPay.get(String(row.employeeKey))?.days || 0}天，按日薪计算` : '按时薪计算'" inputmode="decimal" maxlength="12" :placeholder="managers[String(row.employeeKey)] ? '填写日薪' : '填写时薪'" :aria-invalid="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" @blur="saveRates" @keydown.enter.prevent="saveRates" />
@@ -251,13 +255,13 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
             <label class="hours-manager-toggle"><input v-model="managers[String(row.employeeKey)]" type="checkbox" tabindex="-1" :aria-label="`${row.name}店长`" @change="managerChanged(String(row.employeeKey))" />店长</label>
           </div>
           <template v-else-if="tab === 'summary' && column.key === 'wage'">{{ rowWage(row) ?? '—' }}</template>
-          <ElTooltip v-else-if="tab === 'subsidy' && column.key === 'subsidyDays'" placement="top" effect="light">
+          <ElTooltip v-else-if="tab === 'subsidy' && column.key === 'subsidyDays'" :trigger="tapTooltips ? 'click' : ['hover', 'focus']" placement="top" effect="light">
             <template #content><div class="hours-subsidy-dates">补贴日期：{{ row.subsidyDates === '—' ? '暂无' : row.subsidyDates }}</div></template>
-            <span class="hours-subsidy-count" tabindex="0" :aria-label="`${row.name}补贴${row.subsidyDays}天，补贴日期：${row.subsidyDates}`">{{ row[column.key] }}</span>
+            <button type="button" class="hours-subsidy-count" :aria-label="`${row.name}补贴${row.subsidyDays}天，补贴日期：${row.subsidyDates}`">{{ row[column.key] }}</button>
           </ElTooltip>
           <template v-else>{{ column.key === 'department' ? row.department || '—' : row[column.key] }}</template>
         </td></tr></tbody>
-        <tfoot v-if="tab === 'summary'"><tr><th scope="row" colspan="2">总工时</th><td class="numeric">{{ totalHours }}</td><th scope="row" class="numeric">总工资</th><td class="numeric" :aria-label="`总工资 ${totalWage} 元`">{{ totalWage }}</td><td></td><td></td></tr></tfoot>
+        <tfoot v-if="tab === 'summary'"><tr role="row"><th role="rowheader" scope="row" colspan="2">总工时</th><td role="cell" class="numeric">{{ totalHours }}</td><th role="rowheader" scope="row" class="numeric">总工资</th><td role="cell" class="numeric" :aria-label="`总工资 ${totalWage} 元`">{{ totalWage }}</td><td role="cell"></td><td role="cell"></td></tr></tfoot>
       </table>
     </div>
     <p v-else class="hours-result-empty">{{ tab === 'anomalies' && !selectedDepartments.length && !selectedEmployees.length ? '没有未成对的异常打卡。' : '没有匹配的记录。' }}</p>
@@ -277,7 +281,7 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
 .hours-result-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin: 22px 0 16px; }
 .hours-filter { display:flex; align-items:center; gap:12px; font-size:14px; max-width:100%; }
 .hours-filter :deep(.el-select) { width:290px; max-width:calc(100vw - 140px); }
-.hours-subsidy-count { cursor:help; border-bottom:1px dotted #7e9c88; }
+.hours-subsidy-count { padding:0; border:0; border-bottom:1px dotted #7e9c88; background:transparent; color:inherit; font:inherit; cursor:help; }
 .hours-subsidy-dates { max-width:min(420px, calc(100vw - 40px)); white-space:normal; overflow-wrap:anywhere; line-height:1.8; }
 .hours-result-count { margin-left:auto; }
 .hours-subsidy-setting { display:inline-flex; align-items:center; gap:12px; font-size:14px; flex-wrap:wrap; }
@@ -298,6 +302,29 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
 .hours-result-table td.hours-long-cell { white-space: pre-line; min-width: 220px; max-width: 420px; overflow-wrap: anywhere; line-height: 1.8; }
 .hours-result-empty { text-align: center; padding: 35px 12px; color: #6b7d73; }
 .el-pagination { margin-top: 20px; max-width: 100%; overflow-x: auto; }
+@media (max-width: 760px) {
+  .hours-primary-navigation { display: grid; gap: 8px; }
+  .hours-primary-navigation .hours-result-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hours-primary-navigation :deep(.el-dropdown) { justify-self: start; }
+  .hours-result-tabs button, .hours-advanced-toggle { min-height: 44px; padding: 6px 10px; }
+  .hours-result-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 12px 0; }
+  .hours-filter { display: grid; gap: 5px; }
+  .hours-filter :deep(.el-select) { width: 100%; max-width: none; }
+  .hours-filter :deep(.el-select__wrapper) { min-height: 44px; }
+  .hours-result-scroll .hours-result-table tbody td:is(.hours-long-cell, :has(.hours-pay-setting)) { grid-column: 1 / -1; }
+  .hours-result-scroll.mobile-record-scroll .hours-result-table tbody td.hours-long-cell { white-space: pre-line; }
+  .hours-pay-setting { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+  .hours-rate-input { max-width: 100%; min-height: 44px; font-size: 16px; }
+  .hours-manager-toggle { min-height: 44px; margin-left: 0; font-size: 14px; }
+  .hours-manager-toggle input { width: 20px; height: 20px; }
+  .hours-subsidy-count { min-width: 44px; min-height: 44px; }
+  .hours-result-table tfoot { display: block; }
+  .hours-result-table tfoot tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .hours-result-table tfoot :is(th, td) { padding: 10px 16px; white-space: normal; }
+  .hours-result-table tfoot th[scope="row"] { text-align: left; }
+  .hours-result-table tfoot td { text-align: right; }
+  .hours-result-table tfoot td:empty { display: none; }
+}
 </style>
 
 <style>

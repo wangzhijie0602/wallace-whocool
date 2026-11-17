@@ -226,9 +226,41 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   await detail.reload()
   await expect(detail.getByRole('heading', { name: /十月末腌制复核/ })).toBeVisible()
   expect(opened).toBe(2)
+  await detail.setViewportSize({ width: 320, height: 780 })
+  const firstWeek = detail.getByRole('table', { name: '腌制消耗 2026-10-19 至 2026-10-25' })
+  const secondWeek = detail.getByRole('table', { name: '腌制消耗 2026-10-26 至 2026-11-01' })
+  await expect(firstWeek.getByRole('row').first().getByRole('columnheader')).toHaveText(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
+  await expect(firstWeek.getByRole('columnheader', { name: '10/25', exact: true })).toBeInViewport()
+  const chicken = firstWeek.getByRole('rowheader', { name: '九块鸡（包）', exact: true })
+  await expect(chicken.locator('.marinade-week-unit')).toHaveCSS('white-space', 'nowrap')
+  expect(await chicken.evaluate(label => {
+    const text = document.createRange()
+    text.selectNodeContents(label)
+    return new Set(Array.from(text.getClientRects(), rect => Math.round(rect.top))).size
+  })).toBe(1)
+  const firstRow = firstWeek.getByRole('row').filter({ has: detail.getByRole('rowheader', { name: '辣肉（包）', exact: true }) })
+  await expect(firstRow.getByRole('cell')).toHaveText(['—', '—', '—', '—', '—', '1.2', '—'])
+  const secondRow = secondWeek.getByRole('row').filter({ has: detail.getByRole('rowheader', { name: '辣肉（包）', exact: true }) })
+  await expect(secondRow.getByRole('cell')).toHaveText(['0.0', '-0.5', '—', '—', '—', '—', '—'])
+  for (const week of [firstWeek, secondWeek]) {
+    const dimensions = await week.evaluate(table => ({
+      table: table.scrollWidth,
+      container: table.parentElement!.clientWidth,
+    }))
+    expect(dimensions.table).toBeLessThanOrEqual(dimensions.container)
+    const headingWidths = await week.getByRole('row').first().getByRole('columnheader').evaluateAll(headers => headers.map(header => header.getBoundingClientRect().width))
+    const materialHeader = week.getByRole('rowheader', { name: '星期', exact: true })
+    expect((await materialHeader.boundingBox())!.width).toBeGreaterThan(headingWidths[0]! * 1.5)
+  }
+  expect(await detail.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await detail.getByRole('tab', { name: /待核对销售/ }).click()
+  const issuesTable = detail.getByRole('table', { name: '待核对的销售记录' })
+  expect(await issuesTable.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await detail.close()
+  await page.setViewportSize({ width: 360, height: 800 })
   await page.reload()
   await expect(saved).toBeVisible()
+  expect(await saved.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   const remove = saved.getByRole('button', { name: '删除腌制消耗 十月末腌制复核', exact: true })
   await remove.click()
   const confirmation = page.getByRole('dialog', { name: '删除腌制消耗记录', exact: true })

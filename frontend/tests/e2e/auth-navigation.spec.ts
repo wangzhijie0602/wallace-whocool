@@ -154,6 +154,15 @@ test('角色列表可新建、编辑并删除角色，权限按菜单分组', as
   await updated.getByRole('button', { name: '删除' }).click()
   await page.getByRole('button', { name: '确认删除' }).click()
   await expect(updated).toHaveCount(0)
+  await page.setViewportSize({ width: 320, height: 780 })
+  const mobileManager = table.getByRole('row').filter({ has: page.getByRole('cell', { name: '管理员', exact: true }) })
+  await mobileManager.getByText('权限 · 4 项', { exact: true }).click()
+  await expect(mobileManager.getByRole('group', { name: '网站管理' }).getByText('货物资料', { exact: true })).toBeVisible()
+  expect(await table.evaluate(element => element.scrollWidth <= element.parentElement!.clientWidth)).toBe(true)
+  await mobileManager.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: '保存角色' })).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
   expect(changes).toEqual([
     { name: '盘点员', permissionIds: [20], assignableRoleIds: [] },
     { name: '值班主管', permissionIds: [20, 1], assignableRoleIds: [2, 4] },

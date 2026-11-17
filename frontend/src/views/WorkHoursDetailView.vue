@@ -62,5 +62,17 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); docume
 .hours-stats small { margin-left: 6px; font-size: 12px; font-weight: 400; color: #75827b; }
 .hours-stats .hours-anomaly { color: #ac6932; }
 .hours-retry { margin-top: 18px; }
-@media (max-width: 600px) { .hours-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .hours-stats > div { padding: 14px; } }
+@media (max-width: 760px) {
+  .hours-detail { padding: 16px; }
+  .hours-back { margin-bottom: 8px; }
+  .hours-back .text-link { display: inline-flex; align-items: center; min-height: 44px; }
+  .hours-source { margin-bottom: 16px; }
+  .hours-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .hours-stats > div { padding: 12px; }
+  .hours-stats span { margin-bottom: 6px; }
+  .hours-stats strong { font-size: 21px; }
+  .hours-record-title :deep(:is(.inventory-name-edit, .inventory-rename-action, .inventory-name-input)) { min-height: 44px; }
+  .hours-record-title :deep(:is(.inventory-name-edit, .inventory-rename-action)) { min-width: 44px; }
+  .hours-record-title :deep(.inventory-name-input) { font-size: 16px; }
+}
 </style>

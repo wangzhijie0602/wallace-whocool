@@ -462,7 +462,7 @@ test('删除需确认，末页删空返回上一页，版本冲突不会删除',
   expect(state.reports.size).toBe(10)
 })
 
-test('工时独立页铺满宽度，列表保留留白，手机表格内部滚动', async ({ page }) => {
+test('工时独立页铺满宽度，手机记录和工时结果改用卡片', async ({ page }) => {
   await setup(page, 1)
   await page.setViewportSize({ width: 1920, height: 1000 })
   await page.goto('/work-hours')
@@ -478,14 +478,27 @@ test('工时独立页铺满宽度，列表保留留白，手机表格内部滚�
   await page.getByRole('link', { name: '← 我的工时', exact: true }).click()
   await expect(page.getByRole('table', { name: '我的工时', exact: true })).toBeVisible()
   expect((await page.locator('.workspace').boundingBox())!.width).toBe(1248)
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 320, height: 780 })
+  const records = page.getByRole('table', { name: '我的工时', exact: true })
+  expect(await records.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await page.goto(`/work-hours/${firstId}`)
-  await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toBeVisible()
+  const summary = page.getByRole('table', { name: '工时汇总', exact: true })
+  await expect(summary).toBeVisible()
+  expect(await summary.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
+  await expect(summary.getByRole('textbox', { name: /时薪/ }).first()).toBeVisible()
+  for (const label of ['总工时', '总工资']) {
+    await expect(summary.getByRole('rowheader', { name: label, exact: true })).toHaveCSS('text-align', 'left')
+  }
+  await expect(summary.getByRole('cell', { name: /^总工资 / })).toHaveCSS('text-align', 'right')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: '../tmp/work-hours-mobile.png', fullPage: true, animations: 'disabled' })
   await page.getByRole('button', { name: '高级', exact: true }).click()
   await page.getByRole('menuitem', { name: '每日工时', exact: true }).click()
   const table = page.getByRole('table', { name: '每日工时', exact: true })
   await expect(table).toBeVisible()
+  expect(await table.evaluate(element => element.scrollWidth <= element.parentElement!.clientWidth)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.getByRole('tab', { name: '高低温补贴', exact: true }).click()
+  await page.getByRole('table', { name: '高低温补贴', exact: true }).locator('.hours-subsidy-count').first().click()
+  await expect(page.getByRole('tooltip').filter({ hasText: '补贴日期：' })).toBeVisible()
 })

@@ -288,7 +288,7 @@ onMounted(async () => { await nextTick(); if (scroller.value) scroller.value.scr
 
     <ScheduleCopyDayDialog v-model="copyOpen" :content="content" :record="record" :source-employee-id="copyEmployeeId" :source-date="copyDate" :busy="busy" @save="saveCopiedDay" @save-target="(request, onResult) => emit('save-target', request, onResult)" @copied="(detail, date) => emit('copied', detail, date)" />
 
-    <ElDialog v-model="editorOpen" :title="editorSource ? '编辑工作时段' : '添加工作时段'" width="500px" class="timeline-editor-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
+    <ElDialog v-model="editorOpen" :title="editorSource ? '编辑工作时段' : '添加工作时段'" width="500px" class="timeline-editor-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
       <form class="timeline-editor" @submit.prevent="saveEditor"><ElAlert v-if="editorError" :title="editorError" type="error" show-icon :closable="false" /><fieldset :disabled="busy"><div class="editor-columns"><label>员工<select v-model="form.employeeId" aria-label="时段员工" required><option v-for="employee in content.employees" :key="employee.id" :value="employee.id">{{ employee.name }}{{ employee.number ? ` · ${employee.number}` : '' }}</option></select></label><label>归属日期<input v-model="form.date" type="date" aria-label="时段日期" :min="startDate" :max="endDate" required /></label></div><label>时段名称<input v-model="form.label" aria-label="时段名称" maxlength="24" required placeholder="如：开店、午高峰、晚班" /></label><div class="editor-columns"><label>开始时间<input v-model="form.startTime" type="time" aria-label="时段开始时间" required /></label><label>结束时间<input v-model="form.endTime" type="time" aria-label="时段结束时间" required /></label></div><label class="nextday-field"><input v-model="form.nextDay" type="checkbox" />次日下班</label><label>休息 / 分钟<input v-model.number="form.breakMinutes" type="number" aria-label="时段休息分钟" min="0" max="1438" required /></label><label>备注<input v-model="form.note" aria-label="时段备注" maxlength="120" placeholder="选填，如：负责开店准备" /></label><div class="editor-colors" role="group" aria-label="时段颜色"><label v-for="option in timelineColors" :key="option.value" :style="{ '--paint-color': option.hex }" :class="{ selected: form.color === option.value }"><input v-model="form.color" type="radio" :value="option.value" name="segment-color" :aria-label="option.label" /><span aria-hidden="true">{{ form.color === option.value ? '✓' : '' }}</span></label></div></fieldset><div class="editor-footer"><ElButton v-if="editorSource" type="danger" text :disabled="busy" class="delete-segment" @click="deleteSegment">删除时段</ElButton><ElButton :disabled="busy" @click="editorOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="busy">保存时段</ElButton></div></form>
     </ElDialog>
   </div>
@@ -343,5 +343,37 @@ onMounted(async () => { await nextTick(); if (scroller.value) scroller.value.scr
 .timeline-status { min-height: 44px; padding: 13px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #8c9b7f; font-size: 11px; line-height: 1.8; background: #fcfdfa; border-bottom: 1px solid #edf1e7; }.status-separator { margin: 0 10px; color: #c7d0bd; }.timeline-status.invalid { color: #b1685f; }.escape-hint { flex-shrink: 0; color: #a4af98; font-size: 10px; }
 .timeline-editor { display: grid; gap: 20px; }.timeline-editor fieldset { display: grid; gap: 19px; border: 0; padding: 0; margin: 0; min-width: 0; }.timeline-editor label:not(.nextday-field, .editor-colors label) { display: grid; gap: 8px; font-size: 12px; color: #607452; }.timeline-editor input:not([type=checkbox], [type=radio]), .timeline-editor select { width: 100%; min-width: 0; height: 41px; padding: 0 10px; border: 1px solid #dce4d5; border-radius: 7px; background: #fff; color: #3b5c32; font: inherit; font-size: 13px; }.editor-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }.nextday-field { display: inline-flex; align-items: center; gap: 6px; margin-top: -9px; color: #8b9b7c; font-size: 12px; }.editor-colors { display: flex; gap: 12px; padding: 2px; }.editor-colors label { width: 23px; height: 23px; }.editor-colors input { position: absolute; inset: 0; opacity: 0; width: 100% !important; height: 100% !important; margin: 0; cursor: pointer; }.editor-colors span { pointer-events: none; }.editor-footer { display: flex; justify-content: flex-end; gap: 3px; }.editor-footer .delete-segment { margin-right: auto; }
 button:focus-visible, input:focus-visible, select:focus-visible, .timeline-scroll:focus-visible, .editor-colors label:has(input:focus-visible) { outline: 2px solid #88b4a1; outline-offset: 2px; }
-@media(max-width: 760px) { .timeline-tools { padding-inline: 16px; gap: 13px; }.timeline-guide { font-size: 11px; }.timeline-options { gap: 13px; }.timeline-grid { --people-width: 142px; }.timeline-name { padding: 14px 12px; }.name-header { padding-block: 9px; }.name-header span { font-size: 9px; }.name-top > strong { font-size: 13px; }.person-hours { font-size: 13px; }.name-bottom { gap: 3px; }.name-bottom > span { font-size: 9px; }.person-actions { gap: 2px; }.person-actions button { width: 20px; }.timeline-status { padding-inline: 16px; font-size: 10px; }.status-separator { margin-inline: 6px; }.timeline-error { margin-inline: 16px; }.timeline-scroll { max-height: 65vh; } }
+@media (max-width: 760px) {
+  .timeline-tools { padding-inline: 14px; gap: 10px; }
+  .timeline-guide { font-size: 12px; line-height: 1.6; }
+  .timeline-options { width: 100%; flex-wrap: wrap; gap: 6px 12px; }
+  .paint-colors { flex-wrap: wrap; }
+  .paint-colors button { width: 32px; height: 32px; }
+  .nextday-toggle { min-height: 44px; font-size: 13px; }
+  .nextday-toggle input { width: 18px; height: 18px; }
+  .timeline-grid { --people-width: 142px; }
+  .timeline-name { padding: 8px 10px; }
+  .name-header { padding-block: 9px; }
+  .name-header span { font-size: 10px; }
+  .name-top > strong, .person-hours { font-size: 13px; }
+  .name-bottom { display: grid; gap: 4px; }
+  .name-bottom > span { font-size: 11px; }
+  .person-actions { justify-content: end; gap: 4px; }
+  .person-actions button { width: 36px; height: 36px; }
+  .timeline-status { padding-inline: 14px; font-size: 12px; }
+  .status-separator { margin-inline: 6px; }
+  .timeline-error { margin-inline: 14px; }
+  .timeline-scroll { max-height: 64dvh; }
+  .timeline-editor fieldset { gap: 12px; }
+  .editor-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .timeline-editor input:not([type=checkbox], [type=radio]), .timeline-editor select { min-height: 44px; font-size: 16px; }
+  .editor-colors { flex-wrap: wrap; gap: 8px; }
+  .editor-colors label { width: 36px; height: 36px; }
+  .editor-footer { flex-wrap: wrap; gap: 8px; }
+  .editor-footer .el-button { min-height: 44px; }
+  .editor-footer .el-button + .el-button { margin-left: 0; }
+}
+@media (max-width: 360px) {
+  .editor-columns { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

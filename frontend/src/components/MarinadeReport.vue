@@ -4,11 +4,13 @@ import { ElAlert, ElButton } from 'element-plus'
 import type { SavedMarinadeReport } from '../api/marinade'
 import { marinadeWeeks, weekdayLabel } from '../utils/marinade-weeks'
 import MarinadeTrend from './MarinadeTrend.vue'
+import { useMediaQuery } from '../composables/useMediaQuery'
 
 const props = defineProps<{ result: SavedMarinadeReport; fromHistory?: boolean }>()
 const report = computed(() => props.result.report)
 const packagedItems = computed(() => report.value.items.filter(item => item.unit === '包'))
-const weeks = computed(() => marinadeWeeks(report.value.days))
+const compact = useMediaQuery('(max-width: 760px)')
+const weeks = computed(() => marinadeWeeks(report.value.days, compact.value))
 const cachedDays = computed(() => report.value.days.filter(day => day.cached).length)
 const tabs = computed(() => [
   { id: 'consumption', label: '每日消耗' },
@@ -90,16 +92,16 @@ async function exportExcel() {
                 <th v-for="column in week.columns" :key="column.date" scope="col">{{ weekdayLabel(column.date) }}</th>
               </tr>
               <tr>
-                <th scope="col">半成品 / 单位</th>
+                <th scope="col">{{ compact ? '半成品' : '半成品 / 单位' }}</th>
                 <th v-for="column in week.columns" :key="column.date" scope="col">
-                  <time :datetime="column.date">{{ column.date }}</time>
+                  <time :datetime="column.date">{{ compact ? column.date.slice(5).replace('-', '/') : column.date }}</time>
                 </th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(item, index) in report.items" :key="item.name">
-                <th scope="row">{{ item.name }}（{{ item.unit }}）</th>
-                <td v-for="column in week.columns" :key="column.date">{{ column.sales?.quantities?.[index] }}</td>
+                <th scope="row">{{ item.name }}<span class="marinade-week-unit">（{{ item.unit }}）</span></th>
+                <td v-for="column in week.columns" :key="column.date">{{ column.sales?.quantities?.[index] ?? (compact ? '—' : '') }}</td>
               </tr>
             </tbody>
           </table>
@@ -109,12 +111,16 @@ async function exportExcel() {
     <div v-show="selectedTab === 'issues'" :id="`${tabId}-issues-panel`" class="marinade-result-panel"
       role="tabpanel" :aria-labelledby="`${tabId}-issues-tab`">
       <ElAlert v-if="report.issues.length" title="相关用量可能不完整，请核对以下销售记录。" type="warning" :closable="false" show-icon />
-      <div v-if="report.issues.length" class="marinade-table-wrap marinade-issues" tabindex="0" aria-label="待核对销售表格滚动区域">
-        <table class="marinade-table" aria-label="待核对的销售记录">
-          <thead><tr><th scope="col">日期</th><th scope="col">商品编码</th><th scope="col">商品</th><th scope="col">销量</th><th scope="col">原因</th></tr></thead>
-          <tbody>
-            <tr v-for="({ date, sale }, index) in report.issues" :key="index">
-              <td>{{ date }}</td><td>{{ sale.code }}</td><td>{{ sale.name }}</td><td>{{ sale.quantity }}</td><td>{{ sale.reason }}</td>
+      <div v-if="report.issues.length" class="marinade-table-wrap marinade-issues mobile-record-scroll" tabindex="0" aria-label="待核对销售表格滚动区域">
+        <table class="marinade-table mobile-record-list" role="table" aria-label="待核对的销售记录">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">日期</th><th role="columnheader" scope="col">商品编码</th><th role="columnheader" scope="col">商品</th><th role="columnheader" scope="col">销量</th><th role="columnheader" scope="col">原因</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="({ date, sale }, index) in report.issues" :key="index">
+              <td role="cell" data-mobile="field" data-label="日期">{{ date }}</td>
+              <td role="cell" data-mobile="field" data-label="商品编码">{{ sale.code }}</td>
+              <td role="cell" data-mobile="title">{{ sale.name }}</td>
+              <td role="cell" data-mobile="field" data-label="销量">{{ sale.quantity }}</td>
+              <td role="cell" data-mobile="field" data-label="原因">{{ sale.reason }}</td>
             </tr>
           </tbody>
         </table>
@@ -214,4 +220,41 @@ async function exportExcel() {
 .marinade-conversion .marinade-table :is(th, td):nth-child(2) { text-align: right; }
 .marinade-issues .marinade-table td:nth-child(3), .marinade-issues .marinade-table td:last-child { white-space: normal; }
 .marinade-issues-empty { margin: 0; padding: 20px 0; color: #687d70; }
+@media (max-width: 760px) {
+  .marinade-result { gap: 12px; }
+  .marinade-result-heading > .el-button { min-height: 44px; margin-left: auto; }
+  .marinade-history-heading h1 { font-size: 19px; }
+  .marinade-history-heading :deep(:is(.inventory-name-edit, .inventory-rename-action, .inventory-name-input)) { min-height: 44px; }
+  .marinade-history-heading :deep(:is(.inventory-name-edit, .inventory-rename-action)) { min-width: 44px; }
+  .marinade-history-heading :deep(.inventory-name-input) { font-size: 16px; }
+  .marinade-result-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 8px; }
+  .marinade-result-tabs button { min-height: 44px; padding: 6px; }
+  .marinade-week h3 { font-size: 13px; }
+  .marinade-week-grid { border-radius: 6px; }
+  .marinade-week-table {
+    table-layout: fixed;
+    font-size: clamp(10px, 2.8vw, 13px);
+    white-space: normal;
+  }
+  .marinade-week-table :is(th, td) {
+    min-width: 0;
+    height: 28px;
+    padding: 5px 2px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .marinade-week-table th:first-child {
+    position: static;
+    width: 28%;
+    min-width: 0;
+    padding-inline: 3px;
+  }
+  .marinade-week-unit { white-space: nowrap; }
+  .marinade-week-table thead th:has(time) { padding-inline: 0; }
+  .marinade-week-table time { font-size: .9em; font-weight: 500; white-space: nowrap; }
+  .marinade-conversion .marinade-table { white-space: normal; }
+}
+@media (max-width: 360px) {
+  .marinade-week-grid { margin-inline: -8px; }
+}
 </style>

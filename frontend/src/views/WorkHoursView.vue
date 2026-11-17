@@ -91,17 +91,17 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
       <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon class="page-alert" />
       <p v-if="loading && !records.length" class="description" role="status">正在读取工时记录…</p>
       <div v-else-if="!records.length && !listError" class="hours-empty"><h3>还没有工时记录</h3><p>上传考勤 Excel，计算结果会自动保存到这里。</p><ElButton type="primary" @click="tab = 'calculate'">开始计算</ElButton></div>
-      <div v-if="records.length" class="hours-table-wrap">
-        <table class="data-table hours-records-table" aria-label="我的工时">
-          <thead><tr><th>工时名称</th><th>考勤日期</th><th>员工数</th><th>计薪工时</th><th>操作</th></tr></thead>
-          <tbody>
-            <tr v-for="record in records" :key="record.id">
-              <td><WorkHoursRecordName :record="record" :disabled="!!deleting" @renamed="renamed" /></td>
-              <td>{{ record.startDate }} 至 {{ record.endDate }}</td>
-              <td>{{ record.employeeCount }} 人</td>
-              <td>{{ record.totalHours }} 小时</td>
-              <td class="hours-actions">
-                <RouterLink class="text-link" :to="{ name: 'work-hours-detail', params: { recordId: record.id } }" target="_blank" rel="noopener" :aria-label="`打开工时 ${record.name}`">打开工时<NewTabIcon /></RouterLink>
+      <div v-if="records.length" class="hours-table-wrap mobile-record-scroll">
+        <table class="data-table hours-records-table mobile-record-list" role="table" aria-label="我的工时">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">工时名称</th><th role="columnheader">考勤日期</th><th role="columnheader">员工数</th><th role="columnheader">计薪工时</th><th role="columnheader">操作</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="record in records" :key="record.id">
+              <td role="cell" data-mobile="title"><WorkHoursRecordName :record="record" :disabled="!!deleting" @renamed="renamed" /></td>
+              <td role="cell" data-mobile="field" data-label="考勤日期"><time :datetime="record.startDate">{{ record.startDate }}</time> 至 <time :datetime="record.endDate">{{ record.endDate }}</time></td>
+              <td role="cell" data-mobile="field" data-label="员工数">{{ record.employeeCount }} 人</td>
+              <td role="cell" data-mobile="field" data-label="计薪工时">{{ record.totalHours }} 小时</td>
+              <td role="cell" class="hours-actions" data-mobile="actions">
+                <RouterLink class="text-link mobile-record-action" :to="{ name: 'work-hours-detail', params: { recordId: record.id } }" target="_blank" rel="noopener" :aria-label="`打开工时 ${record.name}`">打开工时<NewTabIcon /></RouterLink>
                 <ElButton text type="danger" :aria-label="`删除工时 ${record.name}`" :loading="deleting === record.id" :disabled="!!deleting || loading" @click="remove(record)">删除</ElButton>
               </td>
             </tr>
@@ -117,11 +117,11 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
         <label for="hours-file" class="hours-file-label">考勤 Excel</label>
         <input id="hours-file" ref="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="calculating" aria-describedby="hours-file-help" @change="chooseFile" />
         <p v-if="file" class="hours-file-chosen">已选择：{{ file.name }}（{{ (file.size / 1024).toFixed(1) }} KB）</p>
-        <p id="hours-file-help" class="muted">普通 .xlsx 文件，最大 10 MB。读取“原始记录”工作表，必填列为姓名、UserId、考勤日期、考勤时间，部门可选。</p>
+        <p id="hours-file-help" class="muted">普通 .xlsx 文件，最大 10 MB。读取“原始记录”工作表。</p>
       </div>
       <div class="hours-triple-controls">
         <ElCheckbox v-model="tripleEnabled" :disabled="calculating">三薪计算</ElCheckbox>
-        <label v-if="tripleEnabled" class="hours-triple-dates"><span>三薪日期</span><ElDatePicker v-model="tripleDates" type="dates" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="选择日期，可跨月多选" aria-label="三薪日期" :disabled="calculating" /></label>
+        <label v-if="tripleEnabled" class="hours-triple-dates"><span>三薪日期</span><ElDatePicker v-model="tripleDates" type="dates" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="选择日期，可跨月多选" popper-class="responsive-date-popper" aria-label="三薪日期" :disabled="calculating" /></label>
         <p v-if="tripleEnabled" class="muted">按所选自然日统计实际工时，包含前一天跨夜进入的时段，工时不乘以 3。</p>
       </div>
       <ElAlert v-if="uploadError" :title="uploadError" type="error" :closable="false" show-icon class="hours-upload-error" />
@@ -160,5 +160,14 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
 .hours-triple-controls .muted { line-height: 1.8; }
 .hours-calculate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
 .hours-upload-error { white-space: pre-line; }
-@media (max-width: 600px) { .hours-upload-box { padding: 18px; } }
+@media (max-width: 760px) {
+  .hours-panel, .hours-upload-box { padding: 16px; }
+  .hours-file-label { margin-bottom: 12px; }
+  .hours-upload-box input::file-selector-button { min-height: 44px; }
+  .hours-triple-controls :deep(.el-checkbox) { min-height: 44px; }
+  .hours-triple-dates { display: grid; gap: 8px; }
+  .hours-triple-dates :deep(.el-date-editor) { width: 100%; min-height: 44px; }
+  .hours-calculate-actions > .el-button { width: 100%; min-height: 44px; }
+  .hours-records-table :deep(.inventory-name-with-edit) { white-space: normal; overflow-wrap: anywhere; }
+}
 </style>

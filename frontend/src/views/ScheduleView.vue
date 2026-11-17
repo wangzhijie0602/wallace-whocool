@@ -322,15 +322,15 @@ onBeforeUnmount(() => { alive = false; listGeneration++; detailGeneration++; lis
       </div>
     </div>
 
-    <ElDialog v-model="createOpen" :title="copySource ? '复制排班' : '新建排班'" width="480px" class="schedule-dialog" :close-on-click-modal="false" :close-on-press-escape="!creating" :show-close="!creating">
+    <ElDialog v-model="createOpen" :title="copySource ? '复制排班' : '新建排班'" width="480px" class="schedule-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!creating" :show-close="!creating">
       <form class="schedule-form" @submit.prevent="createSchedule"><p class="dialog-intro">{{ copySource ? '沿用员工和班次，生成一份独立的新草稿。' : '先确定排班周期，再为员工安排工作和休息。' }}</p><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon /><fieldset :disabled="creating"><label>排班名称 <input v-model="createForm.name" aria-label="排班名称" maxlength="120" placeholder="如：人民路店 11 月第 1 周" required /></label><div class="form-two-columns"><label>开始日期<input v-model="createForm.startDate" aria-label="开始日期" type="date" min="0001-01-01" max="9998-12-31" required /></label><label>结束日期<input v-model="createForm.endDate" aria-label="结束日期" type="date" :min="createForm.startDate" max="9998-12-31" required /></label></div><p class="field-hint">可按周、月或自定义周期创建，每张最多 93 天。</p><label v-if="copySource" class="checkbox-line"><input v-model="copyAssignments" type="checkbox" />同时复制已有安排，按新开始日期平移</label><p v-if="copySource" class="field-hint">超出新排班周期的安排会自动略过。取消勾选则仅复制员工与班次。</p></fieldset><div class="dialog-footer"><ElButton :disabled="creating" @click="createOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="creating">{{ copySource ? '创建副本' : '创建排班' }}</ElButton></div></form>
     </ElDialog>
 
     <ScheduleResourcesDialog v-if="detail" v-model="resourceOpen" :mode="resourceMode" :content="detail.content" :busy="saving" :error="dialogError" @save="saveResources" />
 
-    <ElDialog v-model="infoOpen" title="编辑排班信息" width="480px" class="schedule-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"><form class="schedule-form" @submit.prevent="saveInfo"><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon /><fieldset :disabled="saving"><label>排班名称<input v-model="infoForm.name" aria-label="排班名称" maxlength="120" required /></label><label>排班说明<input v-model="infoForm.note" aria-label="排班说明" maxlength="500" placeholder="选填，如：周末高峰时段请提前到岗" /></label><p class="field-hint">排班周期创建后固定。如需调整周期，可以复制为一张新表。</p></fieldset><div class="dialog-footer"><ElButton :disabled="saving" @click="infoOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="saving">保存信息</ElButton></div></form></ElDialog>
+    <ElDialog v-model="infoOpen" title="编辑排班信息" width="480px" class="schedule-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"><form class="schedule-form" @submit.prevent="saveInfo"><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon /><fieldset :disabled="saving"><label>排班名称<input v-model="infoForm.name" aria-label="排班名称" maxlength="120" required /></label><label>排班说明<input v-model="infoForm.note" aria-label="排班说明" maxlength="500" placeholder="选填，如：周末高峰时段请提前到岗" /></label><p class="field-hint">排班周期创建后固定。如需调整周期，可以复制为一张新表。</p></fieldset><div class="dialog-footer"><ElButton :disabled="saving" @click="infoOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="saving">保存信息</ElButton></div></form></ElDialog>
 
-    <ElDialog v-model="assignOpen" :title="singleCell ? '安排班次' : '批量排班'" width="620px" class="schedule-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+    <ElDialog v-model="assignOpen" :title="singleCell ? '安排班次' : '批量排班'" width="620px" class="schedule-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <form v-if="detail" class="schedule-form assignment-form" @submit.prevent="saveAssignments()"><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon /><fieldset :disabled="saving"><div v-if="singleCell" class="single-assignment-heading"><span class="assignment-avatar">{{ detail.content.employees.find(employee => employee.id === assignForm.employeeIds[0])?.name.slice(0, 1) }}</span><div><strong>{{ detail.content.employees.find(employee => employee.id === assignForm.employeeIds[0])?.name }}</strong><span>{{ assignForm.dates[0] }} {{ weekday(assignForm.dates[0]!) }}</span></div></div><template v-else><div class="selection-label"><span>选择员工 <small>已选 {{ assignForm.employeeIds.length }} 位</small></span><button type="button" class="text-button" @click="assignForm.employeeIds = assignForm.employeeIds.length === detail.content.employees.length ? [] : detail.content.employees.map(employee => employee.id)">{{ assignForm.employeeIds.length === detail.content.employees.length ? '取消全选' : '全选员工' }}</button></div><div class="choice-list employee-choices"><label v-for="employee in detail.content.employees" :key="employee.id" class="choice-chip"><input v-model="assignForm.employeeIds" type="checkbox" :value="employee.id" /><span>{{ employee.name }}<small v-if="employee.number"> · {{ employee.number }}</small></span></label></div><div class="selection-label"><span>选择日期 <small>已选 {{ assignForm.dates.length }} 天</small></span><button type="button" class="text-button" @click="assignForm.dates = assignForm.dates.length === allDates.length ? [] : [...allDates]">{{ assignForm.dates.length === allDates.length ? '取消全选' : '全选日期' }}</button></div><div class="choice-list date-choices"><label v-for="date in allDates" :key="date" class="choice-chip date-choice"><input v-model="assignForm.dates" type="checkbox" :value="date" :aria-label="date" /><span>{{ shortDate(date) }}<small>{{ weekday(date) }}</small></span></label></div></template><div class="assignment-mode" role="group" aria-label="安排类型"><label :class="{ selected: assignmentMode === 'WORK' }"><input v-model="assignmentMode" type="radio" value="WORK" name="assignment-mode" />安排工作</label><label :class="{ selected: assignmentMode === 'REST' }"><input v-model="assignmentMode" type="radio" value="REST" name="assignment-mode" />安排休息</label></div><p v-if="singleCell && assignmentMode === 'WORK' && assignForm.segments.length" class="field-hint">保留时间轴中安排的 {{ assignForm.segments.length }} 个独立时段；可回到时间轴逐段修改。</p><div v-if="assignmentMode === 'WORK'" class="shift-choices"><label v-for="shift in detail.content.shifts" :key="shift.id" class="shift-choice" :class="[`color-${shift.color}`, { checked: assignForm.shiftIds.includes(shift.id) }]"><input v-model="assignForm.shiftIds" type="checkbox" :value="shift.id" :aria-label="`选择${shift.name}`" /><span><strong>{{ shift.name }}</strong><small>{{ shift.startTime }} — {{ shift.endTime }}{{ shift.endTime < shift.startTime ? '（次日）' : '' }}</small></span></label><p v-if="!detail.content.shifts.length" class="field-hint">请先关闭弹窗，在“班次设置”中添加班次。</p><p v-else class="field-hint">可选择多个不重叠班次，用于分段上班。</p></div><p v-else class="rest-description">将所选日期标记为休息，已有工作安排会被替换。</p><label>排班备注<input v-model="assignForm.note" aria-label="排班备注" maxlength="120" placeholder="选填，如：负责开店准备" /></label><p v-if="!singleCell && existingSelection" class="replace-notice">保存将替换所选范围内已有的 {{ existingSelection }} 个人日安排。</p></fieldset><div class="dialog-footer"><ElButton v-if="canClear" type="danger" text :disabled="saving" class="clear-assignment" @click="saveAssignments(true)">清除安排</ElButton><ElButton :disabled="saving" @click="assignOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="saving">保存排班</ElButton></div></form>
     </ElDialog>
   </AppShell>
@@ -519,7 +519,63 @@ button:focus-visible, input:focus-visible, .schedule-table-scroll:focus-visible 
 .replace-notice { margin: -4px 0 0; padding: 10px 12px; color: #ad8b51; font-size: 11px; background: #fcf8ef; border-radius: 6px; }
 @media (max-width: 1100px) { .schedule-layout { grid-template-columns: 195px minmax(0, 1fr); gap: 16px; }.schedule-title-row { flex-direction: column; gap: 10px; }.schedule-sidebar { padding-inline: 10px; }.schedule-metrics > div { padding-left: 16px; }.board-toolbar { padding-inline: 18px; }.board-filter { padding-inline: 18px; } }
 @media (max-width: 760px) {
-  .schedule-heading { padding-top: 28px; }.schedule-heading h1 { font-size: 27px; }.schedule-heading .description { font-size: 11px; }.schedule-heading .eyebrow { font-size: 8px; }.schedule-heading > .el-button { padding: 0 12px; font-size: 12px; }
-  .schedule-layout { grid-template-columns: minmax(0, 1fr); }.schedule-sidebar { padding: 14px; }.sidebar-heading { padding-bottom: 8px; }.sidebar-tip { display: none; }.plan-list { display: flex; overflow-x: auto; padding: 2px 0; }.plan-card { flex: 0 0 190px; padding: 12px; gap: 8px; }.sidebar-message { margin: 0; padding: 10px; }.schedule-overview { padding: 20px 18px 0; }.schedule-title-row { gap: 8px; }.title-with-status h2 { font-size: 17px; }.period-label { font-size: 10px; }.plan-actions { gap: 8px; }.schedule-metrics { padding-block: 18px; margin-top: 16px; }.schedule-metrics > div { padding-left: 12px; }.schedule-metrics > div > span { font-size: 9px; }.schedule-metrics strong { font-size: 22px; }.schedule-metrics strong small { font-size: 8px; margin-left: 4px; }.board-toolbar { gap: 18px; padding: 18px 16px 14px; }.board-filter { padding-inline: 16px; gap: 12px; }.week-controls { gap: 10px; }.week-controls > strong { font-size: 13px; }.board-actions { width: 100%; }.board-actions .el-button { flex: 1; }.board-footer { padding: 15px 16px; }.board-footer p { font-size: 8px; }.schedule-table .employee-column { width: 145px; padding: 12px; }.schedule-table { min-width: 990px; }.schedule-table-scroll { max-height: 65vh; }.welcome-empty { min-height: 450px; padding-top: 40px; }.welcome-empty h2 { font-size: 20px; }.welcome-steps { gap: 7px; font-size: 8px; }.welcome-steps i { width: 15px; }.date-choices { grid-template-columns: repeat(5, 1fr); }.shift-choices { grid-template-columns: minmax(0, 1fr); }
+  .schedule-heading { align-items: flex-start; flex-wrap: wrap; gap: 10px; padding-top: 20px; }
+  .schedule-heading h1 { font-size: 25px; }
+  .schedule-heading .eyebrow { font-size: 10px; margin-bottom: 6px; }
+  .schedule-heading .description { margin: 6px 0; font-size: 13px; }
+  .schedule-heading > .el-button { min-height: 44px; margin-left: auto; }
+  .schedule-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .schedule-content { gap: 12px; }
+  .schedule-sidebar { min-width: 0; padding: 14px; }
+  .sidebar-heading { padding-bottom: 8px; }
+  .sidebar-tip { display: none; }
+  .plan-list { display: flex; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 0; }
+  .plan-card { flex: 0 0 min(190px, 80%); padding: 12px; gap: 8px; scroll-snap-align: start; }
+  .sidebar-message { margin: 0; padding: 10px; }
+  .schedule-overview { padding: 16px 16px 0; }
+  .schedule-title-row { gap: 4px; }
+  .title-with-status { flex-wrap: wrap; }
+  .title-with-status h2 { font-size: 19px; }
+  .period-label { font-size: 12px; }
+  .plan-actions .el-button { min-height: 44px; font-size: 13px; }
+  .schedule-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-block: 12px; margin-top: 8px; }
+  .schedule-metrics > div { gap: 5px; padding: 10px; border: 0; border-radius: 7px; background: #f5f8f3; }
+  .schedule-metrics > div:first-child { padding-left: 10px; }
+  .schedule-metrics > div > span { font-size: 12px; color: #596f5b; }
+  .schedule-metrics strong { font-size: 21px; overflow-wrap: anywhere; }
+  .schedule-metrics strong small { font-size: 11px; margin-left: 4px; }
+  .board-toolbar { gap: 12px; padding: 14px; }
+  .board-date-controls { width: 100%; gap: 10px; }
+  .schedule-view-switch { display: flex; width: 100%; }
+  .schedule-view-switch button { flex: 1; min-height: 40px; font-size: 14px; }
+  .week-controls { width: 100%; gap: 8px; }
+  .week-controls .icon-button, .sidebar-heading .icon-button { width: 44px; height: 44px; }
+  .week-controls input[type='date'] { min-width: 0; min-height: 44px; font-size: 16px; }
+  .week-controls > strong { font-size: 13px; }
+  .week-controls .text-button { min-height: 44px; }
+  .board-actions { width: 100%; }
+  .board-actions .el-button { flex: 1 0 auto; min-height: 44px; padding-inline: 8px; font-size: 13px; }
+  .board-filter { padding: 0 14px 12px; gap: 10px; }
+  .staff-search { width: 100%; min-height: 44px; padding-inline: 10px; border: 1px solid #dce4d5; border-radius: 7px; }
+  .staff-search svg { flex: none; }
+  .staff-search input { flex: 1; min-width: 0; font-size: 16px; }
+  .staff-search button { min-width: 36px; min-height: 40px; }
+  .board-footer { padding: 12px 14px; }
+  .board-footer p { font-size: 12px; }
+  .board-footer .el-button { min-height: 44px; margin-left: auto; font-size: 14px; }
+  .schedule-table .employee-column { width: 136px; padding: 10px; }
+  .schedule-table { min-width: 990px; }
+  .schedule-table-scroll { max-height: 64dvh; }
+  .welcome-empty { min-height: 0; padding: 24px 16px; }
+  .welcome-empty h2 { font-size: 20px; }
+  .welcome-steps { gap: 7px; font-size: 10px; }
+  .welcome-steps i { width: 15px; }
+  .schedule-form input:not([type=checkbox], [type=radio]) { min-height: 44px; font-size: 16px; }
+  .form-two-columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .date-choices { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .choice-chip, .shift-choice, .assignment-mode label, .dialog-footer .el-button { min-height: 44px; }
+  .shift-choices { grid-template-columns: minmax(0, 1fr); }
+  .dialog-footer { flex-wrap: wrap; gap: 8px; }
+  .dialog-footer .el-button + .el-button { margin-left: 0; }
 }
 </style>

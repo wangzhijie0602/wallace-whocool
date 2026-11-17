@@ -24,7 +24,9 @@ import {
   type LedgerSummary,
 } from '../api/inventory'
 import { errorMessage } from '../api/errors'
+import { useMediaQuery } from '../composables/useMediaQuery'
 
+const tapTooltips = useMediaQuery('(max-width: 760px), (hover: none)')
 type Panel = 'ledgers' | 'fetch'
 const route = useRoute(),
   router = useRouter()
@@ -290,25 +292,25 @@ onBeforeUnmount(() => {
           >前往盘点</ElButton
         >
       </div>
-      <div v-else class="table-scroll">
+      <div v-else class="table-scroll mobile-record-scroll">
         <table
-          class="users-table inventory-ledger-list"
+          class="users-table inventory-ledger-list mobile-record-list" role="table"
           aria-label="我的台账列表"
         >
-          <thead>
-            <tr>
-              <th scope="col">台账名称</th>
-              <th scope="col">盘点日期</th>
-              <th scope="col">更新日期</th>
-              <th scope="col">功能</th>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">台账名称</th>
+              <th role="columnheader" scope="col">盘点日期</th>
+              <th role="columnheader" scope="col">更新日期</th>
+              <th role="columnheader" scope="col">功能</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="item in histories" :key="item.id">
-              <td class="inventory-ledger-name"><InventoryLedgerName :ledger="item" :disabled="!!deletingId" @renamed="renamed" /></td>
-              <td>{{ item.inventoryDate }}</td>
-              <td>{{ new Date(item.updatedAt).toLocaleString('zh-CN') }}</td>
-              <td>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="item in histories" :key="item.id">
+              <td role="cell" class="inventory-ledger-name" data-mobile="title"><InventoryLedgerName :ledger="item" :disabled="!!deletingId" @renamed="renamed" /></td>
+              <td role="cell" data-mobile="field" data-label="盘点日期">{{ item.inventoryDate }}</td>
+              <td role="cell" data-mobile="field" data-label="更新日期">{{ new Date(item.updatedAt).toLocaleString('zh-CN') }}</td>
+              <td role="cell" data-mobile="actions">
                 <div class="inventory-row-actions">
                   <RouterLink class="inventory-open-ledger" :to="ledgerLocation(item)" target="_blank" rel="noopener noreferrer"
                     >打开台账<NewTabIcon /></RouterLink
@@ -352,24 +354,25 @@ onBeforeUnmount(() => {
       <p v-else-if="!documents.length" class="inventory-list-state">
         当前门店暂无盘点记录。
       </p>
-      <div v-else class="table-scroll">
+      <div v-else class="table-scroll mobile-record-scroll">
         <table
-          class="users-table inventory-fetch-list"
+          class="users-table inventory-fetch-list mobile-record-list" role="table"
           aria-label="盘点列表"
         >
-          <thead>
-            <tr>
-              <th scope="col">盘点日期</th>
-              <th scope="col">我的台账</th>
-              <th scope="col">操作</th>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">盘点日期</th>
+              <th role="columnheader" scope="col">我的台账</th>
+              <th role="columnheader" scope="col">操作</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="item in documents" :key="account.id + '-' + item.id">
-              <td>{{ item.busiDate }}</td>
-              <td>
+          <tbody role="rowgroup">
+            <tr role="row" v-for="item in documents" :key="account.id + '-' + item.id">
+              <td role="cell" data-mobile="field" data-label="盘点日期">{{ item.busiDate }}</td>
+              <td role="cell" data-mobile="field" data-label="我的台账">
                 <ElTooltip
                   placement="top"
+                  :trigger="tapTooltips ? 'click' : ['hover', 'focus']"
                   :disabled="!item.ledgers.length"
                   :show-after="100"
                   :enterable="true"
@@ -403,7 +406,7 @@ onBeforeUnmount(() => {
                   </button></ElTooltip
                 ><span class="muted"> 份</span>
               </td>
-              <td>
+              <td role="cell" data-mobile="actions">
                 <div class="inventory-row-actions">
                   <ElButton
                     text
@@ -430,6 +433,7 @@ onBeforeUnmount(() => {
     </section>
     <ElDrawer
       v-model="editorVisible"
+      class="store-operation-drawer"
       title="盘点操作"
       size="min(1400px, 96vw)"
       destroy-on-close

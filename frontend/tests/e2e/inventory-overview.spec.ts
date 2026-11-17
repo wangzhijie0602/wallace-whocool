@@ -775,6 +775,8 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
       ),
     )
     .toBe(true)
+  const documents = page.getByRole('table', { name: '盘点列表' })
+  expect(await documents.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await page.screenshot({
     path: testInfo.outputPath('fetch-inventory-mobile.png'),
     fullPage: true,
@@ -788,6 +790,8 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
       ),
     )
     .toBe(true)
+  const ledgers = page.getByRole('table', { name: '我的台账列表' })
+  expect(await ledgers.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await page.screenshot({
     path: testInfo.outputPath('my-ledgers-mobile.png'),
     fullPage: true,

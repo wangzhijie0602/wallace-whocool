@@ -60,7 +60,7 @@ function save() {
 </script>
 
 <template>
-  <ElDialog :model-value="modelValue" :title="mode === 'employees' ? '员工管理' : '班次设置'" width="760px" class="schedule-resource-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="emit('update:modelValue', $event)">
+  <ElDialog :model-value="modelValue" :title="mode === 'employees' ? '员工管理' : '班次设置'" width="760px" class="schedule-resource-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="emit('update:modelValue', $event)">
     <form @submit.prevent="save">
       <p class="resource-description">{{ mode === 'employees' ? '维护当前排班表的员工名单，员工无需注册网站账号。复制排班时会沿用这份名单。' : '设置班次时间与休息时长。结束时间早于开始时间时，自动按次日下班计算；调整会应用到当前排班表。' }}</p>
       <ElAlert v-if="localError || error" :title="localError || error" type="error" :closable="false" show-icon class="page-alert" />
@@ -133,6 +133,16 @@ input:focus-visible, button:focus-visible { outline: 2px solid #8bb5a3; outline-
 .color-choice span { display: grid; place-items: center; height: 100%; color: #fff; font-size: 12px; pointer-events: none; }
 .color-choice:has(input:focus-visible), .color-choice.selected { outline: 2px solid var(--swatch); outline-offset: 2px; }
 .shift-duration { color: #7b897e; font-size: 12px; }
+@media (max-width: 760px) {
+  .resource-description { margin-bottom: 12px; }
+  label { font-size: 13px; }
+  input:not([type=radio]) { min-height: 44px; font-size: 16px; }
+  .employee-edit-row, .shift-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; }
+  .remove-resource { width: 36px; height: 44px; }
+  .resource-footer .el-button, .add-resource { min-height: 44px; }
+  .shift-details, .color-options { flex-wrap: wrap; }
+  .color-choice { width: 32px; height: 32px; }
+}
 @media(max-width: 600px) {
   .employee-edit-row { grid-template-columns: 1fr 1fr 28px; gap: 10px; }
   .row-index { display: none; }

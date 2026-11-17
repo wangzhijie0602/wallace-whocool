@@ -18,7 +18,7 @@ const router = useRouter()
 const route = useRoute()
 const standaloneDetail = computed(() => route.meta.standaloneDetail === true)
 const siteIcon = `${import.meta.env.BASE_URL}favicon.svg`
-const hoverQuery = window.matchMedia('(hover: hover)')
+const hoverQuery = window.matchMedia('(min-width: 761px) and (hover: hover)')
 const navigationTrigger = ref<'hover' | 'click'>(hoverQuery.matches ? 'hover' : 'click')
 function updateNavigationTrigger(event: MediaQueryListEvent) {
   navigationTrigger.value = event.matches ? 'hover' : 'click'

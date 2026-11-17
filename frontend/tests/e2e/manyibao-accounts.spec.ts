@@ -129,7 +129,7 @@ test('普通用户可从首页进入，添加多个账号、保留或更新密�
 }) => {
   await setup(page)
   await page.goto('/')
-  await page.getByRole('link', { name: '管理满意堡账号 →' }).click()
+  await page.getByRole('link', { name: '满意堡账号', exact: true }).click()
   await expect(
     page.getByRole('heading', { name: '满意堡账号', exact: true }),
   ).toBeVisible()

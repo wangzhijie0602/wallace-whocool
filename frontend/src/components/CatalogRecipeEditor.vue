@@ -110,7 +110,7 @@ async function save() {
 }
 </script>
 <template>
-  <ElDialog :model-value="modelValue" title="编辑商品配方" width="760px" class="catalog-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="emit('update:modelValue', $event)">
+  <ElDialog :model-value="modelValue" title="编辑商品配方" width="760px" class="catalog-dialog responsive-dialog management-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="emit('update:modelValue', $event)">
     <ElAlert v-if="error" :title="error" type="error" :closable="false" class="page-alert" />
     <ElForm label-position="top" @submit.prevent="save">
       <ElFormItem label="商品" required>
@@ -137,5 +137,11 @@ async function save() {
 .recipe-input-row { display:grid; grid-template-columns:minmax(180px,1fr) 110px 65px 45px; gap:12px; align-items:center; }
 .recipe-input-row .el-form-item { margin-bottom:14px; min-width:0; }
 .recipe-unit { padding-top:12px; font-size:13px; color:#6b7d73; }
-@media(max-width:600px) { .recipe-input-row { grid-template-columns:minmax(130px,1fr) 75px; gap:8px; padding-bottom:14px; border-bottom:1px solid #eee; } .recipe-unit {padding:0;} }
+@media (max-width: 760px) {
+  .recipe-input-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid #e4ebe5; }
+  .recipe-input-row .el-form-item:first-child { grid-column: 1 / -1; }
+  .recipe-input-row .el-form-item { margin-bottom: 0; }
+  .recipe-unit { align-self: end; padding: 0 0 12px; }
+  .recipe-input-row > .el-button { grid-column: 2; justify-self: end; }
+}
 </style>

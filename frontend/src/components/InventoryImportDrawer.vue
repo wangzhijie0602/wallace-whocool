@@ -317,7 +317,7 @@ onBeforeUnmount(stop)
 </script>
 
 <template>
-  <ElDrawer class="inventory-import-drawer" :model-value="true" :title="title" size="80%" direction="rtl" append-to-body :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
+  <ElDrawer class="inventory-import-drawer store-operation-drawer" :model-value="true" :title="title" size="80%" direction="rtl" append-to-body :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
     <div ref="content" class="import-content" :aria-busy="reviewResults && calculating">
     <p v-if="scrap" class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
     <ElAlert v-if="scrap" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
@@ -331,7 +331,7 @@ onBeforeUnmount(stop)
         <div v-if="purchase" class="import-delivery-filter">
           <span>{{ byDay ? '配送日期范围' : '配送月份' }}</span>
           <ElPopover v-model:visible="deliveryPickerOpen" placement="bottom-start" trigger="click" role="group" width="auto"
-            popper-class="inventory-import-date-popper" :popper-style="{ padding: '0' }" :persistent="false">
+            popper-class="responsive-date-range-popper" :popper-style="{ padding: '0' }" :persistent="false">
             <template #reference>
               <ElButton class="import-delivery-trigger" :aria-label="`选择配送日期，${deliveryPickerText}`" aria-haspopup="dialog" :aria-expanded="deliveryPickerOpen">{{ deliveryPickerText }}</ElButton>
             </template>
@@ -360,19 +360,41 @@ onBeforeUnmount(stop)
         <ElButton text :disabled="!selected.size" @click="clearSelection">{{ purchase ? '清空' : '清空选择' }}</ElButton>
         <ElButton type="primary" :loading="calculating" :disabled="!selectedIds.length || loading || needsRefresh" @click="calculate">{{ purchase ? '计算要货' : '计算报废' }}</ElButton>
       </div>
-      <div class="import-orders-scroll" @scroll.passive="loadAtBottom" @wheel.passive="onOrdersWheel" @touchstart.passive="onOrdersTouchStart" @touchmove.passive="onOrdersTouchMove">
-        <table v-if="purchase" class="import-table import-orders" aria-label="导入要货单">
-          <thead><tr><th>选择</th><th>货单号</th><th>配送日期</th><th>门店</th></tr></thead>
-          <tbody><tr v-for="group in visible" :key="group.key" :class="{ selected: selected.has(group.key) }">
-            <td><input type="checkbox" :aria-label="'选择导入货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="needsRefresh" @click="toggle(group.key, $event.shiftKey)" /></td>
-            <td>{{ group.orderNo }}</td><td>{{ group.info.deliverDate }}</td><td>{{ group.info.storeName }}</td>
+      <div class="import-orders-scroll mobile-record-scroll" @scroll.passive="loadAtBottom" @wheel.passive="onOrdersWheel" @touchstart.passive="onOrdersTouchStart" @touchmove.passive="onOrdersTouchMove">
+        <table role="table" v-if="purchase" class="import-table import-orders mobile-record-list" aria-label="导入要货单">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">选择</th>
+              <th role="columnheader">货单号</th>
+              <th role="columnheader">配送日期</th>
+              <th role="columnheader">门店</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup"><tr role="row" v-for="group in visible" :key="group.key" :class="{ selected: selected.has(group.key) }">
+            <td role="cell" data-mobile="select"><input type="checkbox" :aria-label="'选择导入货单 ' + group.orderNo + ' ' + group.info.id" :checked="selected.has(group.key)" :disabled="needsRefresh" @click="toggle(group.key, $event.shiftKey)" /></td>
+            <td role="cell" data-mobile="title">{{ group.orderNo }}</td>
+            <td role="cell" data-mobile="field" data-label="配送日期">{{ group.info.deliverDate }}</td>
+            <td role="cell" data-mobile="field" data-label="门店">{{ group.info.storeName }}</td>
           </tr></tbody>
         </table>
-        <table v-else-if="scrap" class="import-table import-orders import-scrap-orders" aria-label="导入报废单">
-          <thead><tr><th>选择</th><th>报废单号</th><th>报废日期</th><th>门店</th><th>状态</th><th>报废原因</th></tr></thead>
-          <tbody><tr v-for="bill in visibleBills" :key="bill.id" :class="{ selected: selected.has(bill.id) }">
-            <td><input type="checkbox" :aria-label="'选择导入报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="needsRefresh" @change="toggle(bill.id)" /></td>
-            <td>{{ bill.billNo }}</td><td>{{ bill.billDate }}</td><td>{{ bill.storeName }}</td><td>{{ scrapStatus(bill.status) }}</td><td>{{ bill.reason || '未标注' }}</td>
+        <table role="table" v-else-if="scrap" class="import-table import-orders import-scrap-orders mobile-record-list" aria-label="导入报废单">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">选择</th>
+              <th role="columnheader">报废单号</th>
+              <th role="columnheader">报废日期</th>
+              <th role="columnheader">门店</th>
+              <th role="columnheader">状态</th>
+              <th role="columnheader">报废原因</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup"><tr role="row" v-for="bill in visibleBills" :key="bill.id" :class="{ selected: selected.has(bill.id) }">
+            <td role="cell" data-mobile="select"><input type="checkbox" :aria-label="'选择导入报废单 ' + bill.billNo + ' ' + bill.id" :checked="selected.has(bill.id)" :disabled="needsRefresh" @change="toggle(bill.id)" /></td>
+            <td role="cell" data-mobile="title">{{ bill.billNo }}</td>
+            <td role="cell" data-mobile="field" data-label="报废日期">{{ bill.billDate }}</td>
+            <td role="cell" data-mobile="field" data-label="门店">{{ bill.storeName }}</td>
+            <td role="cell" data-mobile="field" data-label="状态">{{ scrapStatus(bill.status) }}</td>
+            <td role="cell" data-mobile="field" data-label="报废原因">{{ bill.reason || '未标注' }}</td>
           </tr></tbody>
         </table>
         <p v-if="!visibleKeys.length" class="import-empty">{{ loading ? '正在获取单据…' : '暂无符合条件的单据' }}</p>
@@ -387,7 +409,7 @@ onBeforeUnmount(stop)
     </section>
     <section v-else-if="sales" class="import-source-section" aria-label="选择销售日期">
       <div class="import-sales-filters">
-        <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" aria-label="销售日期范围" popper-class="inventory-import-date-popper" />
+        <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" aria-label="销售日期范围" popper-class="responsive-date-range-popper" />
         <ElButton type="primary" :loading="calculating" :disabled="!dates?.[0] || !dates?.[1]" @click="calculate">计算销售</ElButton>
       </div>
     </section>
@@ -395,13 +417,23 @@ onBeforeUnmount(stop)
       <h3>我的销售</h3>
       <ElAlert v-if="salesRecordsError" :title="salesRecordsError" type="error" :closable="false" show-icon />
       <p v-if="salesRecordsLoading" class="import-help" role="status">正在加载我的销售…</p>
-      <div v-if="salesRecords.length" class="import-preview-scroll" :aria-busy="salesRecordsLoading">
-        <table class="import-table import-sales-records" aria-label="我的销售">
-          <thead><tr><th>销售名称</th><th>销售日期范围</th><th>获取时间</th><th>销售明细</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="record in salesRecords" :key="record.id">
-            <td>{{ record.name || `${record.startDate} 至 ${record.endDate}` }}</td>
-            <td>{{ record.startDate }} 至 {{ record.endDate }}</td><td>{{ salesFetchedTime(record.fetchedAt) }}</td><td>{{ record.lineCount }} 条</td>
-            <td><ElButton text type="primary" :aria-label="`选择销售 ${record.id}`" :disabled="salesRecordsLoading" @click="selectSalesRecord(record)">选择</ElButton></td>
+      <div v-if="salesRecords.length" class="import-preview-scroll mobile-record-scroll" :aria-busy="salesRecordsLoading">
+        <table role="table" class="import-table import-sales-records mobile-record-list" aria-label="我的销售">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">销售名称</th>
+              <th role="columnheader">销售日期范围</th>
+              <th role="columnheader">获取时间</th>
+              <th role="columnheader">销售明细</th>
+              <th role="columnheader">操作</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup"><tr role="row" v-for="record in salesRecords" :key="record.id">
+            <td role="cell" data-mobile="title">{{ record.name || `${record.startDate} 至 ${record.endDate}` }}</td>
+            <td role="cell" data-mobile="field" data-label="销售日期范围">{{ record.startDate }} 至 {{ record.endDate }}</td>
+            <td role="cell" data-mobile="field" data-label="获取时间">{{ salesFetchedTime(record.fetchedAt) }}</td>
+            <td role="cell" data-mobile="field" data-label="销售明细">{{ record.lineCount }} 条</td>
+            <td role="cell" data-mobile="actions"><ElButton text type="primary" :aria-label="`选择销售 ${record.id}`" :disabled="salesRecordsLoading" @click="selectSalesRecord(record)">选择</ElButton></td>
           </tr></tbody>
         </table>
       </div>
@@ -418,11 +450,21 @@ onBeforeUnmount(stop)
         <ElButton type="warning" :plain="resultTab !== 'issues'" :aria-pressed="resultTab === 'issues'" @click="resultTab = 'issues'">无法导入</ElButton>
         <ElButton type="primary" :plain="resultTab !== 'preview'" :aria-pressed="resultTab === 'preview'" @click="resultTab = 'preview'">导入预览</ElButton>
       </div>
-      <div v-if="reviewResults && resultTab === 'issues'" class="import-preview-scroll">
-        <table class="import-table import-issues" aria-label="无法导入的项目">
-          <thead><tr><th>编码</th><th>物料</th><th>单位</th><th>错误原因</th></tr></thead>
-          <tbody><tr v-for="(entry, index) in importIssues" :key="index">
-            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td>{{ entry.reason }}</td>
+      <div v-if="reviewResults && resultTab === 'issues'" class="import-preview-scroll mobile-record-scroll">
+        <table role="table" class="import-table import-issues mobile-record-list" aria-label="无法导入的项目">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">编码</th>
+              <th role="columnheader">物料</th>
+              <th role="columnheader">单位</th>
+              <th role="columnheader">错误原因</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup"><tr role="row" v-for="(entry, index) in importIssues" :key="index">
+            <td role="cell" data-mobile="field" data-label="编码">{{ entry.code || '—' }}</td>
+            <td role="cell" data-mobile="title">{{ entry.name }}</td>
+            <td role="cell" data-mobile="field" data-label="单位">{{ entry.unit || '—' }}</td>
+            <td role="cell" data-mobile="field" data-label="错误原因">{{ entry.reason }}</td>
           </tr></tbody>
         </table>
         <p v-if="!importIssues.length" class="import-empty">没有无法导入的项目。</p>
@@ -431,11 +473,25 @@ onBeforeUnmount(stop)
       <p v-if="scrap" class="import-help">{{ resultDescription }}</p>
       <ElAlert v-if="!reviewResults && warnings.length" :title="`${warnings.length} 项来源未计入完整数量，请核对后再导入。`" type="warning" :closable="false" show-icon />
       <details v-if="!reviewResults && warnings.length" class="import-warnings"><summary>查看未计入的来源</summary><ul><li v-for="(warning, index) in warnings" :key="index">{{ warning }}</li></ul></details>
-      <div v-if="!reviewResults || resultTab === 'preview'" class="import-preview-scroll">
-        <table class="import-table import-preview" :class="{ 'import-purchase-preview': purchase }" aria-label="物料导入预览">
-          <thead><tr><th>盘点编码</th><th>物料</th><th>单位</th><th v-if="scrap" class="numeric">原{{ targetLabel }}数量</th><th class="numeric">{{ purchase ? '数量' : '导入数量' }}</th><th v-if="scrap">状态</th></tr></thead>
-          <tbody><tr v-for="entry in previewEntries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
-            <td>{{ entry.code || '—' }}</td><td>{{ entry.name }}</td><td>{{ entry.unit || '—' }}</td><td v-if="scrap" class="numeric">{{ entry.previous || '—' }}</td><td class="numeric">{{ entry.value ?? '—' }}</td><td v-if="scrap">{{ entry.reason }}</td>
+      <div v-if="!reviewResults || resultTab === 'preview'" class="import-preview-scroll mobile-record-scroll">
+        <table role="table" class="import-table import-preview mobile-record-list" :class="{ 'import-purchase-preview': purchase }" aria-label="物料导入预览">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">盘点编码</th>
+              <th role="columnheader">物料</th>
+              <th role="columnheader">单位</th>
+              <th role="columnheader" v-if="scrap" class="numeric">原{{ targetLabel }}数量</th>
+              <th role="columnheader" class="numeric">{{ purchase ? '数量' : '导入数量' }}</th>
+              <th role="columnheader" v-if="scrap">状态</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup"><tr role="row" v-for="entry in previewEntries" :key="entry.code" :class="{ skipped: entry.status === 'blocked' || entry.status === 'unmatched' }">
+            <td role="cell" data-mobile="field" data-label="盘点编码">{{ entry.code || '—' }}</td>
+            <td role="cell" data-mobile="title">{{ entry.name }}</td>
+            <td role="cell" data-mobile="field" data-label="单位">{{ entry.unit || '—' }}</td>
+            <td role="cell" data-mobile="field" data-label="原数量" v-if="scrap" class="numeric">{{ entry.previous || '—' }}</td>
+            <td role="cell" data-mobile="field" data-label="导入数量" class="numeric">{{ entry.value ?? '—' }}</td>
+            <td role="cell" data-mobile="field" data-label="状态" v-if="scrap">{{ entry.reason }}</td>
           </tr></tbody>
         </table>
         <p v-if="!previewEntries.length" class="import-empty">没有可导入的盘点物料，原有数量将保留。</p>
@@ -453,10 +509,8 @@ onBeforeUnmount(stop)
 .inventory-import-drawer .el-drawer__body { padding:20px 24px; }
 .inventory-import-drawer .el-drawer__footer { border-top:1px solid #e4ece6; padding:16px 24px; }
 @media(max-width:760px) {
-  .inventory-import-date-popper .el-date-range-picker { width:min(350px, calc(100vw - 24px)); max-height:50vh; overflow-y:auto; }
-  .inventory-import-date-popper .el-picker-panel__body { min-width:0; }
-  .inventory-import-date-popper .el-date-range-picker__content { display:block; width:100%; }
-  .inventory-import-date-popper .el-date-range-picker__content.is-left { border-right:0; border-bottom:1px solid #e4ece6; }
+  .inventory-import-drawer .el-drawer__body { padding:16px; }
+  .inventory-import-drawer .el-drawer__footer { padding:12px 16px; }
 }
 </style>
 <style scoped>
