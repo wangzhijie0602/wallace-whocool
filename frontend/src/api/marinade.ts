@@ -1,4 +1,5 @@
 import { http } from './http'
+import { backgroundPost } from './background-tasks'
 import type { SalesReport, SalesRow } from '../types/sales'
 
 export interface MarinadeDay {
@@ -29,8 +30,7 @@ export interface SavedMarinadeReport { record: MarinadeRecord; report: MarinadeR
 const endpoint = (accountId: number) => `/manyibao-accounts/${accountId}/sales/marinade`
 
 export function queryMarinade(accountId: number, startDate: string, endDate: string, signal: AbortSignal) {
-  return http.post<SavedMarinadeReport>(`${endpoint(accountId)}/query`,
-    { startDate, endDate }, { signal, timeout: 0 })
+  return backgroundPost<SavedMarinadeReport>(`${endpoint(accountId)}/query`, { startDate, endDate }, { signal })
 }
 
 export function listMarinadeRecords(accountId: number, page: number, signal: AbortSignal) {

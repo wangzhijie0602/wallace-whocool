@@ -6,6 +6,8 @@ import com.wallace.whocool.service.DemandService;
 import com.wallace.whocool.service.DemandRecordService;
 import com.wallace.whocool.service.DemandReportService;
 import com.wallace.whocool.service.DemandSummaryService;
+import com.wallace.whocool.service.BackgroundTaskService;
+import com.wallace.whocool.service.BackgroundTaskService.Kind;
 import com.wallace.whocool.dto.SummarizeDemandRequest;
 import com.wallace.whocool.dto.RenameDemandRecordRequest;
 import jakarta.validation.Valid;
@@ -28,8 +30,9 @@ public class DemandController {
     private final DemandSummaryService summary;
     private final DemandReportService reports;
     private final DemandRecordService records;
-    public DemandController(DemandService demand,DemandSummaryService summary,DemandReportService reports,DemandRecordService records) {
-        this.demand=demand;this.summary=summary;this.reports=reports;this.records=records;
+    private final BackgroundTaskService tasks;
+    public DemandController(DemandService demand,DemandSummaryService summary,DemandReportService reports,DemandRecordService records,BackgroundTaskService tasks) {
+        this.demand=demand;this.summary=summary;this.reports=reports;this.records=records;this.tasks=tasks;
     }
     @PostMapping("/report-unmatched")
     public DemandReportService.Result report(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
@@ -46,6 +49,20 @@ public class DemandController {
     public DemandModels.Summary summarize(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,
             @Valid @RequestBody SummarizeDemandRequest body) {
         return summary.summarizeAndSave(user.id(),accountId,body.deliveryIds());
+    }
+
+    @PostMapping(value="/summary", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundSummary(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @Valid @RequestBody SummarizeDemandRequest body) {
+        return tasks.submit(user.id(), accountId, Kind.DEMAND_SUMMARY, body.deliveryIds());
+    }
+
+    @PostMapping(value="/ledger", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundLedger(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @Valid @RequestBody SummarizeDemandRequest body) {
+        return tasks.submit(user.id(), accountId, Kind.DEMAND_LEDGER, body.deliveryIds());
     }
 
     @GetMapping("/records")

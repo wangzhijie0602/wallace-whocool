@@ -1,4 +1,5 @@
 import { http } from './http'
+import { backgroundPost } from './background-tasks'
 import type { DemandLedger, DemandPage, DemandSavedRecord, DemandSnapshot, DemandSummary } from '../types/demand'
 export type { DemandDelivery, DemandPage } from '../types/demand'
 
@@ -14,9 +15,14 @@ export const demandApi = {
   reportUnmatched: (account: number, deliveryIds: string[], signal?: AbortSignal) =>
     http.post<{ reportedCount: number; existingCount: number }>(`/manyibao-accounts/${account}/demand/report-unmatched`, { deliveryIds }, { signal, timeout: 0 }),
   ledger: (account: number, deliveryIds: string[], signal?: AbortSignal) =>
-    http.post<DemandLedger>(`/manyibao-accounts/${account}/demand/ledger`, { deliveryIds }, { signal, timeout: 0 }),
-  summary: (account: number, deliveryIds: string[], signal?: AbortSignal) =>
-    http.post<DemandSummary>(`/manyibao-accounts/${account}/demand/summary`, { deliveryIds }, { signal, timeout: 0 }),
+    backgroundPost<DemandLedger>(`/manyibao-accounts/${account}/demand/ledger`, { deliveryIds }, { signal }),
+  summary: async (account: number, deliveryIds: string[], signal?: AbortSignal) => {
+    const response = await backgroundPost<DemandSummary | DemandSnapshot>(
+      `/manyibao-accounts/${account}/demand/summary`, { deliveryIds }, { signal },
+    )
+    if ('summary' in response.data) return { ...response, data: response.data.summary, ledger: response.data.ledger }
+    return { ...response, data: response.data, ledger: null }
+  },
   query: (account: number, page: number, signal?: AbortSignal, month?: string | null, dateRange?: [string, string] | null) =>
     http.post<DemandPage>(`/manyibao-accounts/${account}/demand/query`, null, {
       params: { page, source: 'driver', month, startDate: dateRange?.[0], endDate: dateRange?.[1] }, signal, timeout: 90000,

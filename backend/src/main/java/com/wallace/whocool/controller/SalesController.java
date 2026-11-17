@@ -4,6 +4,8 @@ import java.time.LocalDate;
 import java.util.UUID;
 import com.wallace.whocool.dto.RenameSalesRecordRequest;
 import com.wallace.whocool.security.SessionPrincipal;
+import com.wallace.whocool.service.BackgroundTaskService;
+import com.wallace.whocool.service.BackgroundTaskService.Kind;
 import com.wallace.whocool.service.MarinadeService;
 import com.wallace.whocool.service.SalesService;
 import com.wallace.whocool.vo.MarinadeModels;
@@ -13,6 +15,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -23,8 +26,9 @@ public class SalesController {
     private final SalesService sales;
     private final com.wallace.whocool.service.SalesRecordService records;
     private final MarinadeService marinade;
-    public SalesController(SalesService sales,com.wallace.whocool.service.SalesRecordService records,MarinadeService marinade) {
-        this.sales=sales;this.records=records;this.marinade=marinade;
+    private final BackgroundTaskService tasks;
+    public SalesController(SalesService sales,com.wallace.whocool.service.SalesRecordService records,MarinadeService marinade,BackgroundTaskService tasks) {
+        this.sales=sales;this.records=records;this.marinade=marinade;this.tasks=tasks;
     }
     @GetMapping
     public ResponseEntity<com.wallace.whocool.vo.PageView<SalesModels.Record>> list(@AuthenticationPrincipal SessionPrincipal user,
@@ -60,6 +64,20 @@ public class SalesController {
             @PathVariable @Positive long accountId, @Valid @RequestBody Query body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(marinade.query(user.id(),accountId,body.startDate(),body.endDate()));
+    }
+
+    @PostMapping(value="/query", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundSales(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @Valid @RequestBody Query body) {
+        return tasks.submit(user.id(), accountId, Kind.SALES, new BackgroundTaskService.DateRange(body.startDate(), body.endDate()));
+    }
+
+    @PostMapping(value="/marinade/query", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundMarinade(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @Valid @RequestBody Query body) {
+        return tasks.submit(user.id(), accountId, Kind.MARINADE, new BackgroundTaskService.DateRange(body.startDate(), body.endDate()));
     }
 
     @GetMapping("/marinade")

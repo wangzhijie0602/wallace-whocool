@@ -128,6 +128,72 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void backgroundInventoryContinuesAfterConnectionClosesAndNotifiesOnlyItsOwner() throws Exception {
+        long ownerId = createAccount("background-owner", userRoleId);
+        createAccount("background-stranger", userRoleId);
+        var account = businessAccounts.create(ownerId, "background-store",
+            businessCipher.encrypt(ownerId, "background-store", "mock-secret"), "后台任务门店");
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
+            entered.countDown();
+            if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Test did not release task");
+            return List.of();
+        });
+        String taskId;
+        try (Browser listener = new Browser()) {
+            try (Browser owner = new Browser()) {
+                assertThat(owner.login("background-owner").status()).isEqualTo(200);
+                String path = "/manyibao-accounts/" + account.id() + "/inventory/sync";
+                var accepted = owner.request("POST", path, null, true, true);
+                assertThat(accepted.status()).isEqualTo(202);
+                taskId = accepted.body().path("taskId").asString();
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(owner.request("POST", path, null, true, true).body().path("taskId").asString()).isEqualTo(taskId);
+                assertThat(owner.request("GET", "/background-tasks/" + taskId + "/result", null, false).status()).isEqualTo(202);
+            }
+            assertThat(listener.login("background-owner").status()).isEqualTo(200);
+            var stream = listener.backgroundEvents();
+            try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    stream.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+                assertThat(stream.statusCode()).isEqualTo(200);
+                assertThat(stream.headers().firstValue("Content-Type").orElse("")).startsWith("text/event-stream");
+                assertThat(nextBackgroundEvent(reader)).isTrue();
+                release.countDown();
+                assertThat(nextBackgroundEvent(reader)).isTrue();
+            }
+        } finally {
+            release.countDown();
+        }
+        try (Browser owner = new Browser(); Browser stranger = new Browser()) {
+            assertThat(owner.login("background-owner").status()).isEqualTo(200);
+            assertThat(stranger.login("background-stranger").status()).isEqualTo(200);
+            String resultPath = "/background-tasks/" + taskId + "/result";
+            Response result = owner.request("GET", resultPath, null, false);
+            for (int attempt = 0; result.status() == 202 && attempt < 30; attempt++) {
+                Thread.sleep(100);
+                result = owner.request("GET", resultPath, null, false);
+            }
+            assertThat(result.status()).isEqualTo(200);
+            assertThat(result.raw()).isEqualTo("[]");
+            verify(inventoryGateway, times(1)).recent(any(), anyString());
+            assertThat(stranger.request("GET", resultPath, null, false).status()).isEqualTo(404);
+            assertThat(stranger.request("GET", "/background-tasks", null, false).body().size()).isZero();
+            stranger.request("POST", "/background-tasks/" + taskId + "/read", null, true);
+            var notice = owner.request("GET", "/background-tasks", null, false).body().get(0);
+            assertThat(notice.path("status").asString()).isEqualTo("SUCCEEDED");
+            assertThat(notice.path("unread").asBoolean()).isTrue();
+            assertThat(owner.request("POST", "/background-tasks/" + taskId + "/read", null, true).status()).isEqualTo(204);
+            assertThat(owner.request("GET", "/background-tasks", null, false).body().get(0).path("unread").asBoolean()).isFalse();
+        }
+    }
+
+    private boolean nextBackgroundEvent(java.io.BufferedReader reader) throws Exception {
+        return CompletableFuture.supplyAsync(() ->
+            reader.lines().anyMatch(line -> line.equals("event:changed"))).get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
     void registrationIsDeniedForEveryIdentityEvenWithValidCsrfAndNeverWritesAccounts() throws Exception {
         createAccount("registration-member@example.com", userRoleId);
         createAccount("registration-manager@example.com", adminRoleId);
@@ -2638,6 +2704,16 @@ class WallaceWhocoolApplicationTests {
         }
 
         Response request(String method, String path, Object body, boolean csrf) throws Exception {
+            return request(method, path, body, csrf, false);
+        }
+
+        HttpResponse<java.io.InputStream> backgroundEvents() throws Exception {
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/background-tasks/events"))
+                .timeout(Duration.ofSeconds(5)).header("Accept", "text/event-stream").build();
+            return client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        }
+
+        Response request(String method, String path, Object body, boolean csrf, boolean background) throws Exception {
             // 既有业务用例使用有效的必填地区；地区校验用例显式传入无效值。
             if ((method.equals("POST") || method.equals("PUT")) && path.matches("/manyibao-accounts(?:/[0-9]+)?")
                     && body instanceof Map<?, ?> values && !values.containsKey("provinceCode")) {
@@ -2647,6 +2723,7 @@ class WallaceWhocoolApplicationTests {
             }
             var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                     .timeout(Duration.ofSeconds(30)).header("Accept", "application/json");
+            if (background) builder.header("Prefer", "respond-async");
             if (csrf) {
                 var token = request("GET", "/auth/csrf", null, false).body();
                 builder.header(token.path("headerName").asString(), token.path("token").asString());

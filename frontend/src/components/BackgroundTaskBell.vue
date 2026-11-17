@@ -1,0 +1,172 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElButton, ElPopover } from 'element-plus'
+import { backgroundTasks, taskChangedEvent, taskLabels, type TaskNotice } from '../api/background-tasks'
+import { errorMessage } from '../api/errors'
+import { useManyibaoStore } from '../stores/manyibao'
+
+const BackgroundTaskResult = defineAsyncComponent(() => import('./BackgroundTaskResult.vue'))
+const stores = useManyibaoStore()
+const title = '系统消息'
+const labels = { QUEUED: '排队中', RUNNING: '处理中', SUCCEEDED: '已完成', FAILED: '失败' }
+const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
+const open = ref(false)
+const notices = ref<TaskNotice[]>([])
+const selected = ref<TaskNotice>()
+const error = ref('')
+const loading = ref(false)
+const unread = computed(() => notices.value.filter(item => item.unread).length)
+const storeNames = computed(() => new Map(stores.accounts.map(account =>
+  [account.id, account.storeName || account.remark || account.username],
+)))
+const controller = new AbortController()
+let stream: EventSource | undefined
+let poll: number | undefined
+
+async function refresh() {
+  if (loading.value || controller.signal.aborted) return
+  loading.value = true
+  try {
+    const { data } = await backgroundTasks.list(controller.signal)
+    notices.value = data
+    error.value = ''
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = errorMessage(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
+function refreshVisible() {
+  if (!document.hidden) void refresh()
+}
+
+function syncSubscription() {
+  if (document.hidden) {
+    stream?.close()
+    stream = undefined
+    return
+  }
+  void refresh()
+  if (!stream && typeof EventSource !== 'undefined') {
+    stream = backgroundTasks.subscribe()
+    stream.addEventListener('changed', refresh)
+  }
+}
+
+async function markRead(item: TaskNotice) {
+  try {
+    if (!item.unread) return
+    await backgroundTasks.read(item.id, controller.signal)
+    const current = notices.value.find(notice => notice.id === item.id)
+    if (current) current.unread = false
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = errorMessage(cause)
+  }
+}
+
+function openResult(item: TaskNotice) {
+  selected.value = item
+  open.value = false
+  void markRead(item)
+}
+
+onMounted(() => {
+  syncSubscription()
+  poll = window.setInterval(refreshVisible, 15000)
+  document.addEventListener('visibilitychange', syncSubscription)
+  window.addEventListener(taskChangedEvent, refresh)
+})
+onBeforeUnmount(() => {
+  controller.abort()
+  stream?.close()
+  window.clearInterval(poll)
+  document.removeEventListener('visibilitychange', syncSubscription)
+  window.removeEventListener(taskChangedEvent, refresh)
+})
+</script>
+
+<template>
+  <ElPopover v-model:visible="open" trigger="click" placement="bottom-end" :width="350"
+    popper-class="task-bell-popover" :show-arrow="false" @show="refresh">
+    <template #reference>
+      <button class="task-bell" type="button" :aria-label="unread ? `${title}，${unread} 条未读` : title"
+        :aria-expanded="open" :title="title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+        </svg>
+        <span v-if="unread" class="task-bell-count" aria-hidden="true">{{ unread }}</span>
+      </button>
+    </template>
+    <section aria-label="系统消息">
+      <h2 class="task-inbox-title">{{ title }}</h2>
+      <p v-if="error" role="status">{{ error }} <ElButton link @click="refresh">重试</ElButton></p>
+      <p v-else-if="!notices.length" class="task-inbox-empty">{{ loading ? '正在读取消息…' : '暂无消息' }}</p>
+      <ul v-if="notices.length" class="task-inbox-list">
+        <li v-for="item in notices" :key="item.id" :class="{ unread: item.unread }">
+          <div class="task-inbox-line">
+            <strong>{{ taskLabels[item.kind] }}</strong>
+            <span :class="{ 'task-failed': item.status === 'FAILED' }">{{ labels[item.status] }}</span>
+          </div>
+          <div class="task-inbox-line task-inbox-meta">
+            <span>{{ storeNames.get(item.accountId) || `门店 ${item.accountId}` }}</span>
+            <time :datetime="item.finishedAt || item.createdAt">{{ time.format(new Date(item.finishedAt || item.createdAt)) }}</time>
+          </div>
+          <p v-if="item.error" class="task-failed">{{ item.error }}</p>
+          <ElButton v-if="item.status === 'SUCCEEDED'" type="primary" link @click="openResult(item)">查看结果</ElButton>
+          <ElButton v-else-if="item.unread" link @click="markRead(item)">标为已读</ElButton>
+        </li>
+      </ul>
+    </section>
+  </ElPopover>
+  <BackgroundTaskResult v-if="selected" :key="selected.id" :task="selected" @close="selected = undefined" />
+</template>
+
+<style scoped>
+.task-bell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--header-control-size);
+  height: var(--header-control-size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #40594e;
+  cursor: pointer;
+}
+.task-bell:hover, .task-bell[aria-expanded='true'] { background: #edf4ed; color: #25675a; }
+.task-bell:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
+.task-bell-count {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 10px;
+  background: #b3423a;
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+}
+.task-inbox-title { margin: 2px 4px 8px; font-size: 16px; color: #193b32; }
+.task-inbox-empty { padding: 10px 4px; color: #617469; }
+.task-inbox-list {
+  max-height: min(460px, 60dvh);
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.task-inbox-list li { padding: 10px 8px; border-top: 1px solid #e5ece7; }
+.task-inbox-list li.unread { background: #f2f7f3; }
+.task-inbox-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.task-inbox-meta { margin-top: 4px; font-size: 12px; color: #617469; }
+.task-failed { color: #a43c36; }
+</style>
+
+<style>
+.task-bell-popover.el-popper { max-width: calc(100vw - 24px); }
+</style>

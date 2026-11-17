@@ -3,6 +3,8 @@ package com.wallace.whocool.controller;
 import com.wallace.whocool.dto.SaveInventoryLedgerRequest;
 import com.wallace.whocool.dto.RenameInventoryLedgerRequest;
 import com.wallace.whocool.security.SessionPrincipal;
+import com.wallace.whocool.service.BackgroundTaskService;
+import com.wallace.whocool.service.BackgroundTaskService.Kind;
 import com.wallace.whocool.service.InventoryService;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.PageView;
@@ -20,7 +22,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/manyibao-accounts/{accountId}/inventory")
 public class InventoryController {
     private final InventoryService inventory;
-    public InventoryController(InventoryService inventory) { this.inventory = inventory; }
+    private final BackgroundTaskService tasks;
+    public InventoryController(InventoryService inventory, BackgroundTaskService tasks) {
+        this.inventory = inventory;
+        this.tasks = tasks;
+    }
     @GetMapping
     public PageView<InventoryModels.Document> list(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
             @RequestParam(defaultValue="1") @Min(1) int page, @RequestParam(defaultValue="20") @Min(1) @Max(100) int size) {
@@ -39,6 +45,27 @@ public class InventoryController {
     @PostMapping("/{documentId}/fetch")
     public InventoryModels.Snapshot fetch(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
             @PathVariable @Positive long documentId) { return inventory.fetchDetail(user.id(), accountId, documentId); }
+
+    @PostMapping(value="/query", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundPage(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @RequestParam(defaultValue="1") @Min(1) int page) {
+        return tasks.submit(user.id(), accountId, Kind.INVENTORY_PAGE, page);
+    }
+
+    @PostMapping(value="/sync", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundSync(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId) {
+        return tasks.submit(user.id(), accountId, Kind.INVENTORY_SYNC, null);
+    }
+
+    @PostMapping(value="/{documentId}/fetch", headers="Prefer=respond-async")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BackgroundTaskService.Accepted backgroundDetail(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long documentId) {
+        return tasks.submit(user.id(), accountId, Kind.INVENTORY_DETAIL, documentId);
+    }
     @PostMapping("/{documentId}/ledgers")
     @ResponseStatus(HttpStatus.CREATED)
     public InventoryModels.Ledger create(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,

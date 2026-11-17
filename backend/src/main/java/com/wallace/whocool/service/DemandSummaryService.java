@@ -71,26 +71,31 @@ public class DemandSummaryService {
     }
 
     public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
-        return summarize(owner,account,ids,false);
+        return summarize(owner,account,ids,false).summary();
     }
 
     public DemandModels.Summary summarizeAndSave(long owner,long account,List<String> ids) {
+        return snapshotAndSave(owner,account,ids).summary();
+    }
+
+    public DemandModels.Snapshot snapshotAndSave(long owner,long account,List<String> ids) {
         return summarize(owner,account,ids,true);
     }
 
-    private DemandModels.Summary summarize(long owner,long account,List<String> ids,boolean save) {
+    private DemandModels.Snapshot summarize(long owner,long account,List<String> ids,boolean save) {
         var selection=readSelection(owner,account,ids);
         var before=selection.account();
         var sources=selection.sources();
         var conversions=documents.conversions();
         var result=calculator.summarize(sources,conversions);
-        transactions.executeWithoutResult(status -> {
+        return transactions.execute(status -> {
             DemandService.unchanged(before,accounts.lock(owner,account));
             suppliers.stage(before,sources);
             pending.stage(result);
             prices.observeDemand(sources,conversions);
-            if (save) records.save(before,result,ledgers.build(sources));
+            var ledger = save ? ledgers.build(sources) : null;
+            if (save) records.save(before,result,ledger);
+            return new DemandModels.Snapshot(result, ledger);
         });
-        return result;
     }
 }

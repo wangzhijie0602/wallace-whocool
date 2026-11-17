@@ -7,6 +7,7 @@ import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
+import BackgroundTaskBell from '../components/BackgroundTaskBell.vue'
 import HomeIcon from '../components/HomeIcon.vue'
 import { errorMessage } from '../api/errors'
 import { canAccessRoute } from '../router'
@@ -134,6 +135,7 @@ async function accountAction(command: string) {
             </ElDropdownMenu>
           </template>
         </ElDropdown>
+        <BackgroundTaskBell v-if="auth.user" :key="auth.user.id" />
         <ElDropdown ref="profileDropdown" trigger="click" placement="bottom-end" popper-class="header-profile-popper" :show-arrow="false" :disabled="leaving" @command="accountAction">
           <ElButton class="profile-menu-trigger" aria-label="账号菜单" :title="auth.user?.username" :disabled="leaving" @keydown.esc.stop="profileDropdown?.handleClose()">
             <span class="account-avatar" aria-hidden="true">{{ auth.user?.username.slice(0, 1) }}</span>

@@ -1,4 +1,5 @@
 import { http } from './http'
+import { backgroundPost } from './background-tasks'
 import type { SalesRecord, SalesReport } from '../types/sales'
 export type { SalesRecord, SalesReport } from '../types/sales'
 
@@ -12,6 +13,5 @@ export const salesApi = {
   remove: (accountId: number, id: string) =>
     http.delete<void>(`/manyibao-accounts/${accountId}/sales/${id}`),
   query: (accountId: number, startDate: string, endDate: string, signal: AbortSignal) =>
-    http.post<SalesReport>(`/manyibao-accounts/${accountId}/sales/query`,
-      { startDate, endDate }, { signal, timeout: 180000 }),
+    backgroundPost<SalesReport>(`/manyibao-accounts/${accountId}/sales/query`, { startDate, endDate }, { signal }),
 }

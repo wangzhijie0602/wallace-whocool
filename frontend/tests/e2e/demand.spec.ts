@@ -146,6 +146,57 @@ async function setup(page: Page, options: Options = {}) {
   })
   return { calls, release, summaries, reports, ledgers, deletions }
 }
+
+test('a queued demand summary is visible in the bell and can be opened after reloading', async ({ page }) => {
+  await setup(page)
+  const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
+  const timestamp = '2026-10-25T04:00:00Z'
+  let submitted = 0
+  let complete = false
+  let unread = true
+  await page.route('**/api/manyibao-accounts/11/demand/summary', async route => {
+    expect(route.request().headers()['prefer']).toBe('respond-async')
+    submitted++
+    await route.fulfill({ status: 202, json: { taskId } })
+  })
+  await page.route('**/api/background-tasks', route => route.fulfill({ json: submitted ? [{
+    id: taskId, kind: 'DEMAND_SUMMARY', accountId: 11, createdAt: timestamp,
+    status: complete ? 'SUCCEEDED' : 'RUNNING', finishedAt: complete ? timestamp : null,
+    unread: complete && unread, error: null,
+  }] : [] }))
+  await page.route('**/api/background-tasks/events', route => route.fulfill({
+    contentType: 'text/event-stream', body: 'event: changed\ndata: 1\n\n',
+  }))
+  await page.route(`**/api/background-tasks/${taskId}/result`, route => complete
+    ? route.fulfill({ json: {
+      summary: { goods: [], sources: [], stock: [], orderCount: 1, deliveryCount: 1, lineCount: 0 },
+      ledger: { frozen: [], dry: [], unclassified: [] },
+    } })
+    : route.fulfill({ status: 202 }))
+  await page.route(`**/api/background-tasks/${taskId}/read`, route => {
+    unread = false
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/demand?accountId=11&view=fetch')
+  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+  await expect.poll(() => submitted).toBe(1)
+  await page.reload()
+  const bell = page.getByRole('button', { name: /系统消息/ })
+  await bell.click()
+  const inbox = page.getByRole('region', { name: '系统消息' })
+  await expect(inbox).toContainText('处理中')
+  complete = true
+  await expect(bell).toHaveAccessibleName('系统消息，1 条未读', { timeout: 20000 })
+  await expect(inbox).toContainText('已完成')
+  await inbox.getByRole('button', { name: '查看结果' }).click()
+  const result = page.getByRole('dialog', { name: '要货汇总' })
+  await expect(result.getByRole('tab', { name: '货物汇总' })).toBeVisible()
+  await result.getByRole('tab', { name: '台账', exact: true }).click()
+  await expect(result.getByRole('table', { name: '冻货台账' })).toBeVisible()
+  await expect.poll(() => unread).toBe(false)
+  expect(submitted).toBe(1)
+})
 async function setMonth(page: Page, value: string) {
   const [year, month]=value.split('-')
   const input=page.getByLabel('配送月份',{exact:true})

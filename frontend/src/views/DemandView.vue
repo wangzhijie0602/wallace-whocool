@@ -58,8 +58,11 @@ async function summarize(ids: string[], title = '货物汇总', record?: DemandS
         summary.value = data.summary
       }
     } else {
-      const { data } = await demandApi.summary(id, summaryIds, signal)
-      if (alive && token === summaryGeneration && accountId.value === id) summary.value = data
+      const { data, ledger } = await demandApi.summary(id, summaryIds, signal)
+      if (alive && token === summaryGeneration && accountId.value === id) {
+        summary.value = data
+        savedLedger.value = ledger
+      }
     }
   } catch (cause) {
     if (alive && token === summaryGeneration) summaryError.value = errorMessage(cause)

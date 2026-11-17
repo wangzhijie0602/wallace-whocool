@@ -1,4 +1,5 @@
 import { http } from './http'
+import { backgroundPost } from './background-tasks'
 
 import type {
   InventoryDocument,
@@ -13,8 +14,8 @@ const root = (account: number) => `/manyibao-accounts/${account}/inventory`
 const options = (signal?: AbortSignal) => ({ signal, timeout: 90000 })
 export const inventoryApi = {
   query: (account: number, page = 1, signal?: AbortSignal) =>
-    http.post<PageResult<InventoryDocument>>(`${root(account)}/query`, null, {
-      ...options(signal),
+    backgroundPost<PageResult<InventoryDocument>>(`${root(account)}/query`, null, {
+      signal,
       params: { page },
     }),
   list: (account: number, page = 1, signal?: AbortSignal) =>
@@ -23,10 +24,10 @@ export const inventoryApi = {
       params: { page, size: 10 },
     }),
   sync: (account: number, signal?: AbortSignal) =>
-    http.post<InventoryDocument[]>(
+    backgroundPost<InventoryDocument[]>(
       `${root(account)}/sync`,
       null,
-      options(signal),
+      { signal },
     ),
   detail: (account: number, document: number, signal?: AbortSignal) =>
     http.get<InventorySnapshot>(
@@ -34,10 +35,10 @@ export const inventoryApi = {
       options(signal),
     ),
   fetchDetail: (account: number, document: number, signal?: AbortSignal) =>
-    http.post<InventorySnapshot>(
+    backgroundPost<InventorySnapshot>(
       `${root(account)}/${document}/fetch`,
       null,
-      options(signal),
+      { signal },
     ),
   createLedger: (account: number, document: number, signal?: AbortSignal) =>
     http.post<InventoryLedger>(
