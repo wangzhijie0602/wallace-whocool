@@ -20,6 +20,8 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -72,9 +74,13 @@ public class DemandController {
     }
 
     @GetMapping("/records/{recordId}")
-    public DemandModels.Snapshot record(@AuthenticationPrincipal SessionPrincipal user,
+    public ResponseEntity<DemandModels.Snapshot> record(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @PathVariable @Positive long recordId) {
-        return records.get(user.id(),accountId,recordId);
+        var snapshot = records.get(user.id(),accountId,recordId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(BackgroundTaskService.RECEIPT_HEADER, tasks.recordReceipt(user.id(), accountId, Kind.DEMAND_SUMMARY, Long.toString(recordId)))
+            .header(BackgroundTaskService.LEDGER_RECEIPT_HEADER, tasks.ledgerReceipt(user.id(), accountId, snapshot))
+            .body(snapshot);
     }
 
     @PatchMapping("/records/{recordId}/name")

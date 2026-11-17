@@ -15,6 +15,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -40,8 +42,13 @@ public class InventoryController {
     public PageView<InventoryModels.Document> query(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
             @RequestParam(defaultValue="1") @Min(1) int page) { return inventory.query(user.id(),accountId,page); }
     @GetMapping("/{documentId}")
-    public InventoryModels.Snapshot detail(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
-            @PathVariable @Positive long documentId) { return inventory.detail(user.id(), accountId, documentId); }
+    public ResponseEntity<InventoryModels.Snapshot> detail(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+            @PathVariable @Positive long documentId) {
+        var snapshot = inventory.detail(user.id(), accountId, documentId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(BackgroundTaskService.RECEIPT_HEADER, tasks.inventoryReceipt(user.id(), accountId, documentId, snapshot))
+            .body(snapshot);
+    }
     @PostMapping("/{documentId}/fetch")
     public InventoryModels.Snapshot fetch(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
             @PathVariable @Positive long documentId) { return inventory.fetchDetail(user.id(), accountId, documentId); }

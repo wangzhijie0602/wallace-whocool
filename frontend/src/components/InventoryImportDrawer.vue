@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import { ElAlert, ElButton, ElDatePicker, ElDatePickerPanel, ElDrawer, ElPagination, ElPopover } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
 import type { InventoryLedger } from '../types/inventory'
@@ -249,10 +250,11 @@ async function selectSalesRecord(record: SalesRecord) {
   const token = ++calculationGeneration, signal = calculationController.signal
   calculating.value = true; scrollContentToTop()
   try {
-    const { data } = await salesApi.get(context[0], record.id, signal)
+    const response = await salesApi.get(context[0], record.id, signal)
     if (!current() || token !== calculationGeneration || signal.aborted) return
-    useSalesReport(data)
+    useSalesReport(response.data)
     resultTab.value = 'preview'
+    acknowledgeViewed(response, signal, () => resultTab.value === 'preview')
   } catch (cause) {
     if (current() && token === calculationGeneration) calculationError.value = errorMessage(cause)
   } finally {
@@ -273,8 +275,9 @@ async function calculate() {
   try {
     if (purchase.value) {
       const ids = [...selectedIds.value]
-      const { data } = await demandApi.summary(context[0], ids, signal)
+      const response = await demandApi.summary(context[0], ids, signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
+      const { data } = response
       sources.value = data.stock
       sourceIssues.value = data.goods
         .filter(row => !row.mapping.materialCode || row.mapping.quantity === null || row.missingQuantityLines > 0)
@@ -282,20 +285,27 @@ async function calculate() {
           reason: [!row.mapping.materialCode || row.mapping.quantity === null ? row.mapping.status || '数量或盘点编码未完善' : '',
             row.missingQuantityLines > 0 ? '来源数量不完整' : ''].filter(Boolean).join('；') }))
       resultDescription.value = `已汇总 ${data.orderCount} 张货单、${data.deliveryCount} 张配送单，使用换算后的盘点物料数量。`
+      acknowledgeViewed(response, signal)
     } else if (scrap.value) {
-      const { data } = await scrapApi.summary(context[0], [...selectedIds.value], signal)
+      const response = await scrapApi.summary(context[0], [...selectedIds.value], signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
+      const { data } = response
       sources.value = data.goods
       resultDescription.value = `已汇总 ${data.billCount} 张报废单，按盘点编码导入报废数量。`
+      acknowledgeViewed(response, signal)
     } else if (sales.value) {
       const [start, end] = dates.value!
-      const { data } = await salesApi.query(context[0], start, end, signal)
+      const response = await salesApi.query(context[0], start, end, signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
-      useSalesReport(data)
+      useSalesReport(response.data)
+      acknowledgeViewed(response, signal)
       void loadSalesRecords(1)
     }
   } catch (cause) {
-    if (current() && token === calculationGeneration) calculationError.value = errorMessage(cause)
+    if (current() && token === calculationGeneration) {
+      calculationError.value = errorMessage(cause)
+      acknowledgeTaskError(cause, signal)
+    }
   } finally {
     if (current() && token === calculationGeneration) calculating.value = false
   }

@@ -8,6 +8,7 @@ import MarinadeReport from '../components/MarinadeReport.vue'
 import NewTabIcon from '../components/NewTabIcon.vue'
 import SavedRecordName from '../components/SavedRecordName.vue'
 import { errorMessage } from '../api/errors'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import {
   deleteMarinadeRecord, listMarinadeRecords, queryMarinade, renameMarinadeRecord,
   type MarinadeRecord, type SavedMarinadeReport,
@@ -109,14 +110,18 @@ async function fetchConsumption() {
   controller = request
   loading.value = true
   try {
-    const { data } = await queryMarinade(id, dates[0], dates[1], request.signal)
+    const response = await queryMarinade(id, dates[0], dates[1], request.signal)
     if (!request.signal.aborted) {
-      result.value = data
+      result.value = response.data
       dialogOpen.value = true
+      acknowledgeViewed(response, request.signal, () => dialogOpen.value)
       void loadHistory(1)
     }
   } catch (cause) {
-    if (!request.signal.aborted) error.value = errorMessage(cause)
+    if (!request.signal.aborted) {
+      error.value = errorMessage(cause)
+      acknowledgeTaskError(cause, request.signal)
+    }
   } finally {
     if (!request.signal.aborted) loading.value = false
   }

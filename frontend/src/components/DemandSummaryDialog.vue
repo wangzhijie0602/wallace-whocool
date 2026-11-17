@@ -11,7 +11,7 @@ import { viewUnitPricePermission } from '../utils/roles'
 
 const auth = useAuthStore()
 const showPrices = computed(() => auth.can(viewUnitPricePermission))
-const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; savedLedger?: DemandLedger | null; fromHistory?: boolean; loading: boolean; error: string }>()
+const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; savedLedger?: DemandLedger | null; ledgerReceipt?: string; fromHistory?: boolean; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources' | 'ledger'>('goods'), search = ref('')
 const ledgerVisited = ref(false)
@@ -135,6 +135,7 @@ watch(() => props.open, () => {
       <DemandLedgerPanel v-if="open && ledgerVisited && accountId" v-show="tab === 'ledger'"
         id="demand-ledger-panel" role="tabpanel" aria-labelledby="demand-ledger-tab"
         :account-id="accountId" :deliveries="summary.sources.map(source => source.info)" :saved-ledger="savedLedger"
+        :visible="tab === 'ledger'" :saved-receipt="ledgerReceipt"
         :download-target="ledgerDownloadTarget" />
     </template>
     <template #footer>

@@ -8,6 +8,7 @@ import ScrapSummaryDialog from '../components/ScrapSummaryDialog.vue'
 import type { ScrapSummary } from '../types/scrap'
 import { useManyibaoStore } from '../stores/manyibao'
 import { scrapApi } from '../api/scrap'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import type { ScrapBill } from '../types/scrap'
 import { formatAmount } from '../utils/demand-price'
 import { useAuthStore } from '../stores/auth'
@@ -43,11 +44,18 @@ async function summarize(ids: string[], title = '报废汇总') {
   const token = ++summaryGeneration
   summaryIds = [...new Set(ids)]; summaryTitle.value = title
   summaryVisible.value = true; summaryLoading.value = true
+  const signal = summaryController.signal
   try {
-    const { data } = await scrapApi.summary(id, summaryIds, summaryController.signal)
-    if (alive && token === summaryGeneration && accountId.value === id) summary.value = data
+    const response = await scrapApi.summary(id, summaryIds, signal)
+    if (alive && token === summaryGeneration && accountId.value === id) {
+      summary.value = response.data
+      acknowledgeViewed(response, signal)
+    }
   } catch (cause) {
-    if (alive && token === summaryGeneration) summaryError.value = errorMessage(cause)
+    if (alive && token === summaryGeneration) {
+      summaryError.value = errorMessage(cause)
+      acknowledgeTaskError(cause, signal)
+    }
   } finally {
     if (alive && token === summaryGeneration) summaryLoading.value = false
   }

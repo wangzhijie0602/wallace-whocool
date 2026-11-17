@@ -7,6 +7,7 @@ import SavedRecordName from '../components/SavedRecordName.vue'
 import SalesSummaryDialog from '../components/SalesSummaryDialog.vue'
 import { useManyibaoStore } from '../stores/manyibao'
 import { salesApi, type SalesReport, type SalesRecord } from '../api/sales'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 
 const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen: accountManagerOpen } = storeToRefs(useManyibaoStore())
@@ -71,8 +72,12 @@ async function openRecord(id: string) {
   closeDialog(); detailId = id; dialogOpen.value = true; detailLoading.value = true
   detailController = new AbortController(); const token = detailGeneration
   try {
-    const { data } = await salesApi.get(account, id, detailController.signal)
-    if (alive && token === detailGeneration) report.value = data
+    const signal = detailController.signal
+    const response = await salesApi.get(account, id, signal)
+    if (alive && token === detailGeneration) {
+      report.value = response.data
+      acknowledgeViewed(response, signal)
+    }
   } catch (cause) { if (alive && token === detailGeneration) detailError.value = errorMessage(cause) }
   finally { if (alive && token === detailGeneration) detailLoading.value = false }
 }
@@ -96,13 +101,21 @@ async function fetchSales() {
   }
   const id = accountId.value, [start, end] = range.value, token = generation
   controller = new AbortController(); loading.value = true
+  const signal = controller.signal
   try {
-    const { data } = await salesApi.query(id, start, end, controller.signal)
+    const response = await salesApi.query(id, start, end, signal)
+    const { data } = response
     if (alive && token === generation) {
       report.value = data; detailId = data.record.id; dialogOpen.value = true
+      acknowledgeViewed(response, signal, () => dialogOpen.value && detailId === data.record.id)
       void loadRecords(1)
     }
-  } catch (cause) { if (alive && token === generation) error.value = errorMessage(cause) }
+  } catch (cause) {
+    if (alive && token === generation) {
+      error.value = errorMessage(cause)
+      acknowledgeTaskError(cause, signal, () => Boolean(error.value))
+    }
+  }
   finally { if (alive && token === generation) loading.value = false }
 }
 function fetchedTime(value: string) {

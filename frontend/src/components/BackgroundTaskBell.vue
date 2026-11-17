@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElPopover } from 'element-plus'
-import { backgroundTasks, taskChangedEvent, taskLabels, type TaskNotice } from '../api/background-tasks'
+import { acknowledgeViewed, backgroundTasks, taskChangedEvent, taskLabels, taskReadEvent, type TaskNotice } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import { useManyibaoStore } from '../stores/manyibao'
 
@@ -13,6 +13,7 @@ const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: '
 const open = ref(false)
 const notices = ref<TaskNotice[]>([])
 const selected = ref<TaskNotice>()
+const expandedFailure = ref<string>()
 const error = ref('')
 const loading = ref(false)
 const unread = computed(() => notices.value.filter(item => item.unread).length)
@@ -22,18 +23,29 @@ const storeNames = computed(() => new Map(stores.accounts.map(account =>
 const controller = new AbortController()
 let stream: EventSource | undefined
 let poll: number | undefined
+let refreshAgain = false
+const readDuringRefresh = new Set<string>()
 
 async function refresh() {
-  if (loading.value || controller.signal.aborted) return
+  if (controller.signal.aborted) return
+  if (loading.value) {
+    refreshAgain = true
+    return
+  }
   loading.value = true
   try {
     const { data } = await backgroundTasks.list(controller.signal)
-    notices.value = data
+    notices.value = data.map(item => readDuringRefresh.has(item.id) ? { ...item, unread: false } : item)
     error.value = ''
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorMessage(cause)
   } finally {
     loading.value = false
+    readDuringRefresh.clear()
+    if (refreshAgain) {
+      refreshAgain = false
+      void refresh()
+    }
   }
 }
 
@@ -54,21 +66,22 @@ function syncSubscription() {
   }
 }
 
-async function markRead(item: TaskNotice) {
-  try {
-    if (!item.unread) return
-    await backgroundTasks.read(item.id, controller.signal)
-    const current = notices.value.find(notice => notice.id === item.id)
-    if (current) current.unread = false
-  } catch (cause) {
-    if (!controller.signal.aborted) error.value = errorMessage(cause)
-  }
+function applyRead(event: Event) {
+  const id = (event as CustomEvent<string>).detail
+  if (loading.value) readDuringRefresh.add(id)
+  const item = notices.value.find(notice => notice.id === id)
+  if (item) item.unread = false
+}
+
+function showFailure(item: TaskNotice) {
+  expandedFailure.value = expandedFailure.value === item.id ? undefined : item.id
+  if (item.unread && expandedFailure.value === item.id)
+    acknowledgeViewed(item.id, controller.signal, () => open.value && expandedFailure.value === item.id)
 }
 
 function openResult(item: TaskNotice) {
   selected.value = item
   open.value = false
-  void markRead(item)
 }
 
 onMounted(() => {
@@ -76,6 +89,7 @@ onMounted(() => {
   poll = window.setInterval(refreshVisible, 15000)
   document.addEventListener('visibilitychange', syncSubscription)
   window.addEventListener(taskChangedEvent, refresh)
+  window.addEventListener(taskReadEvent, applyRead)
 })
 onBeforeUnmount(() => {
   controller.abort()
@@ -83,6 +97,7 @@ onBeforeUnmount(() => {
   window.clearInterval(poll)
   document.removeEventListener('visibilitychange', syncSubscription)
   window.removeEventListener(taskChangedEvent, refresh)
+  window.removeEventListener(taskReadEvent, applyRead)
 })
 </script>
 
@@ -113,9 +128,10 @@ onBeforeUnmount(() => {
             <span>{{ storeNames.get(item.accountId) || `门店 ${item.accountId}` }}</span>
             <time :datetime="item.finishedAt || item.createdAt">{{ time.format(new Date(item.finishedAt || item.createdAt)) }}</time>
           </div>
-          <p v-if="item.error" class="task-failed">{{ item.error }}</p>
           <ElButton v-if="item.status === 'SUCCEEDED'" type="primary" link @click="openResult(item)">查看结果</ElButton>
-          <ElButton v-else-if="item.unread" link @click="markRead(item)">标为已读</ElButton>
+          <ElButton v-else-if="item.status === 'FAILED'" link :aria-expanded="expandedFailure === item.id"
+            @click="showFailure(item)">查看失败原因</ElButton>
+          <p v-if="expandedFailure === item.id" class="task-failed">{{ item.error }}</p>
         </li>
       </ul>
     </section>

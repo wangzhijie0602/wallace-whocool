@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMediaQuery } from '../composables/useMediaQuery'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   ElAlert,
@@ -30,6 +30,7 @@ import {
   parseQuantity,
 } from '../utils/inventory-calculator'
 import { errorMessage } from '../api/errors'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import InventoryLedgerName from './InventoryLedgerName.vue'
 import InventoryLedgerCell from './InventoryLedgerCell.vue'
 import { notifyLedgerChanged } from '../utils/inventory-events'
@@ -47,6 +48,7 @@ const editableColumns = computed(() => inputColumns.filter(column => showPrices.
 const props = defineProps<{
   account: ManyibaoAccount
   document?: InventoryDocument
+  initialSnapshot?: InventorySnapshot
   ledgerId?: string
   autoCreate?: boolean
 }>()
@@ -144,15 +146,19 @@ async function openDocument(document: InventoryDocument, refresh = false) {
   activeTab.value = 'raw'
   materialQuery.value = ''
   try {
-    const { data } =
+    const response =
       document.hasDetails && !refresh
         ? await inventoryApi.detail(id, document.id, controller.signal)
         : await inventoryApi.fetchDetail(id, document.id, controller.signal)
     if (!current(token, id)) return
-    snapshot.value = data
+    snapshot.value = response.data
     document.hasDetails = true
+    acknowledgeViewed(response, controller.signal, () => toRaw(snapshot.value) === response.data && activeTab.value === 'raw')
   } catch (cause) {
-    if (current(token, id)) error.value = errorMessage(cause)
+    if (current(token, id)) {
+      error.value = errorMessage(cause)
+      acknowledgeTaskError(cause, controller.signal, () => current(token, id) && Boolean(error.value))
+    }
   } finally {
     if (current(token, id)) busy.value = null
   }
@@ -408,6 +414,8 @@ onMounted(async () => {
         fetchedAt: ledger.value.updatedAt,
         ledgers: [],
       }
+  } else if (props.initialSnapshot) {
+    snapshot.value = props.initialSnapshot
   } else if (props.document) {
     await openDocument(props.document)
     if (props.autoCreate && snapshot.value) await createLedger()

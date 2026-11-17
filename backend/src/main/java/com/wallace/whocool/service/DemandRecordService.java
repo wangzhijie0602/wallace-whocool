@@ -45,17 +45,18 @@ public class DemandRecordService {
         this.json = json;
     }
 
-    void save(ManyibaoAccount account, DemandModels.Summary summary, DemandModels.Ledger ledger) {
+    long save(ManyibaoAccount account, DemandModels.Snapshot snapshot) {
+        var summary = snapshot.summary();
         var dates = summary.sources().stream().map(source -> source.info().deliverDate()).sorted().toList();
         var firstDate = dates.getFirst();
         var lastDate = dates.getLast();
         String range = firstDate.equals(lastDate) ? firstDate.toString() : firstDate + " 至 " + lastDate;
         String name = storeName(account, summary.sources().getFirst().info().storeName()) + " " + range + " 要货";
-        var snapshot = new DemandModels.Snapshot(summary, ledger);
-        jdbc.update("""
+        return jdbc.queryForObject("""
             INSERT INTO demand_records(owner_id, account_id, start_date, end_date, name, order_count, line_count, snapshot)
             VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
-            """, account.ownerId(), account.id(), firstDate, lastDate, name,
+            RETURNING id
+            """, Long.class, account.ownerId(), account.id(), firstDate, lastDate, name,
             summary.orderCount(), summary.lineCount(), json.writeValueAsString(snapshot));
     }
 

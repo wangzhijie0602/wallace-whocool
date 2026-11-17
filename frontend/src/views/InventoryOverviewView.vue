@@ -24,6 +24,7 @@ import {
   type LedgerSummary,
 } from '../api/inventory'
 import { errorMessage } from '../api/errors'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import { useMediaQuery } from '../composables/useMediaQuery'
 
 const tapTooltips = useMediaQuery('(max-width: 760px), (hover: none)')
@@ -103,16 +104,18 @@ async function loadPanel() {
   else histories.value = []
   try {
     if (selectedPanel === 'fetch') {
-      const { data } = await inventoryApi.query(
+      const response = await inventoryApi.query(
         id,
         documentPage.value,
         controller.signal,
       )
       if (!current(token, id, selectedPanel)) return
+      const { data } = response
       documents.value = data.items
       documentTotal.value = data.total
       const store = data.items[0]?.storeName
       if (store && account.value) account.value.storeName = store
+      acknowledgeViewed(response, controller.signal, () => current(token, id, selectedPanel))
     } else {
       const { data } = await inventoryApi.ledgers(
         id,
@@ -130,7 +133,10 @@ async function loadPanel() {
       historyTotal.value = data.total
     }
   } catch (cause) {
-    if (current(token, id, selectedPanel)) error.value = errorMessage(cause)
+    if (current(token, id, selectedPanel)) {
+      error.value = errorMessage(cause)
+      acknowledgeTaskError(cause, controller.signal, () => current(token, id, selectedPanel))
+    }
   } finally {
     if (current(token, id, selectedPanel)) loading.value = false
   }

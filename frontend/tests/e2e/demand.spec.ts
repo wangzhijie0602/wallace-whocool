@@ -28,7 +28,7 @@ function delivery(index: number, account = 11): DemandDelivery {
     supplierId: index < 2 || index === 30 ? '1' : '2', supplierName: index < 2 || index === 30 ? '供应商甲' : '供应商乙',
     billType: index < 2 || index === 30 ? 'YQS' : 'DQS' }
 }
-type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean }
+type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean; historyReceipt?: string }
 async function setup(page: Page, options: Options = {}) {
   let release = () => {}, failed = false, summaryFailed = false, reportFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -86,7 +86,8 @@ async function setup(page: Page, options: Options = {}) {
           records.set(account, saved.filter(item => item.info.id !== recordId))
           return route.fulfill({ status: 204 })
         }
-        return route.fulfill({ json: record.snapshot })
+        return route.fulfill({ json: record.snapshot,
+          headers: options.historyReceipt ? { 'x-background-task': options.historyReceipt } : undefined })
       }
       const current = Number(url.searchParams.get('page'))
       return route.fulfill({ json: { items: saved.slice((current - 1) * 10, current * 10).map(record => record.info),
@@ -154,6 +155,7 @@ test('a queued demand summary is visible in the bell and can be opened after rel
   let submitted = 0
   let complete = false
   let unread = true
+  let resultUnavailable = true
   await page.route('**/api/manyibao-accounts/11/demand/summary', async route => {
     expect(route.request().headers()['prefer']).toBe('respond-async')
     submitted++
@@ -167,7 +169,9 @@ test('a queued demand summary is visible in the bell and can be opened after rel
   await page.route('**/api/background-tasks/events', route => route.fulfill({
     contentType: 'text/event-stream', body: 'event: changed\ndata: 1\n\n',
   }))
-  await page.route(`**/api/background-tasks/${taskId}/result`, route => complete
+  await page.route(`**/api/background-tasks/${taskId}/result`, route => complete && resultUnavailable
+    ? route.fulfill({ status: 502, json: { message: '暂时无法读取结果' } })
+    : complete
     ? route.fulfill({ json: {
       summary: { goods: [], sources: [], stock: [], orderCount: 1, deliveryCount: 1, lineCount: 0 },
       ledger: { frozen: [], dry: [], unclassified: [] },
@@ -191,11 +195,50 @@ test('a queued demand summary is visible in the bell and can be opened after rel
   await expect(inbox).toContainText('已完成')
   await inbox.getByRole('button', { name: '查看结果' }).click()
   const result = page.getByRole('dialog', { name: '要货汇总' })
+  await expect(result.getByText('暂时无法读取结果')).toBeVisible()
+  expect(unread).toBe(true)
+  resultUnavailable = false
+  await result.getByRole('button', { name: '重新读取', exact: true }).click()
   await expect(result.getByRole('tab', { name: '货物汇总' })).toBeVisible()
   await result.getByRole('tab', { name: '台账', exact: true }).click()
   await expect(result.getByRole('table', { name: '冻货台账' })).toBeVisible()
   await expect.poll(() => unread).toBe(false)
   expect(submitted).toBe(1)
+})
+
+test('only an opened demand result is acknowledged in the original view or history', async ({ page }) => {
+  const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
+  const historyId = '62ff2636-98a2-4aaf-8e85-b014af04458d'
+  await setup(page, { historyReceipt: historyId })
+  const reads: string[] = []
+  await page.route('**/api/background-tasks/*/read', route => {
+    reads.push(new URL(route.request().url()).pathname.split('/').at(-2)!)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/demand?accountId=11&view=fetch')
+  const openDetails = page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true })
+  const details = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
+  await openDetails.click()
+  let dialog = details
+  await expect(dialog.getByRole('table', { name: '货物汇总' })).toContainText('汇总鸡肉')
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('tab', { name: '我的要货' }).click()
+  await expect(page.getByRole('button', { name: '查看记录' })).toBeVisible()
+  expect(reads).toEqual([])
+  await page.getByRole('button', { name: '查看记录' }).click()
+  dialog = page.getByRole('dialog', { name: /门店11.*要货/ })
+  await expect(dialog.getByRole('table', { name: '货物汇总' })).toContainText('汇总鸡肉')
+  await expect.poll(() => reads).toEqual([historyId])
+  await dialog.getByRole('button', { name: '关闭' }).click()
+
+  await page.route('**/api/manyibao-accounts/11/demand/summary', route => route.fulfill({ status: 202, json: { taskId } }))
+  await page.route(`**/api/background-tasks/${taskId}/result`, route => route.fulfill({
+    json: { summary: { goods: [], sources: [] }, ledger: { frozen: [], dry: [], unclassified: [] } },
+  }))
+  await page.getByRole('tab', { name: '要货', exact: true }).click()
+  await openDetails.click()
+  await expect(details).toContainText('暂无对应货物')
+  await expect.poll(() => reads).toEqual([historyId, taskId])
 })
 async function setMonth(page: Page, value: string) {
   const [year, month]=value.split('-')

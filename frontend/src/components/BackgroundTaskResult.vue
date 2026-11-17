@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
-import { backgroundTasks, taskLabels, type TaskNotice } from '../api/background-tasks'
+import { acknowledgeViewed, backgroundTasks, taskLabels, type TaskNotice } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import type { SavedMarinadeReport } from '../api/marinade'
 import type { DemandLedger, DemandSnapshot } from '../types/demand'
@@ -10,12 +10,12 @@ import type { SalesReport } from '../types/sales'
 import type { ScrapSummary } from '../types/scrap'
 import { useManyibaoStore } from '../stores/manyibao'
 
-const DemandSummaryDialog = defineAsyncComponent(() => import('./DemandSummaryDialog.vue'))
-const DemandLedgerPanel = defineAsyncComponent(() => import('./DemandLedgerPanel.vue'))
-const SalesSummaryDialog = defineAsyncComponent(() => import('./SalesSummaryDialog.vue'))
-const ScrapSummaryDialog = defineAsyncComponent(() => import('./ScrapSummaryDialog.vue'))
-const MarinadeReport = defineAsyncComponent(() => import('./MarinadeReport.vue'))
-const InventoryEditor = defineAsyncComponent(() => import('./InventoryEditor.vue'))
+import DemandSummaryDialog from './DemandSummaryDialog.vue'
+import DemandLedgerPanel from './DemandLedgerPanel.vue'
+import SalesSummaryDialog from './SalesSummaryDialog.vue'
+import ScrapSummaryDialog from './ScrapSummaryDialog.vue'
+import MarinadeReport from './MarinadeReport.vue'
+import InventoryEditor from './InventoryEditor.vue'
 
 const { task } = defineProps<{ task: TaskNotice }>()
 const emit = defineEmits<{ close: [] }>()
@@ -29,6 +29,11 @@ const editor = ref<{ confirmClose: () => Promise<boolean> }>()
 const selectedDocument = ref<InventoryDocument>()
 const downloadTarget = ref<HTMLElement | null>(null)
 const controller = new AbortController()
+const resultVisible = computed(() => !loading.value && !error.value && Boolean(result.value)
+  && (task.kind !== 'INVENTORY_DETAIL' || Boolean(selectedDocument.value && account.value)))
+watch(resultVisible, visible => {
+  if (visible && task.unread) acknowledgeViewed(task.id, controller.signal, () => resultVisible.value)
+}, { flush: 'post' })
 const demand = computed(() => result.value as DemandSnapshot | undefined)
 
 const ledger = computed(() => result.value as DemandLedger | undefined)
@@ -102,7 +107,8 @@ onBeforeUnmount(() => controller.abort())
         :saved-ledger="ledger" :deliveries="ledgerDates" :download-target="downloadTarget" />
       <template v-else-if="selectedDocument && account">
         <ElButton v-if="task.kind !== 'INVENTORY_DETAIL'" link @click="returnToDocuments">返回盘点单</ElButton>
-        <InventoryEditor ref="editor" :key="selectedDocument.id" :account="account" :document="selectedDocument" />
+        <InventoryEditor ref="editor" :key="selectedDocument.id" :account="account" :document="selectedDocument"
+          :initial-snapshot="task.kind === 'INVENTORY_DETAIL' ? result as InventorySnapshot : undefined" />
       </template>
       <ul v-else-if="documents.length" class="task-inventory-list">
         <li v-for="item in documents" :key="item.id">

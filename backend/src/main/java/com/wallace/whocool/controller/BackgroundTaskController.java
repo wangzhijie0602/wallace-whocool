@@ -1,5 +1,6 @@
 package com.wallace.whocool.controller;
 
+import com.wallace.whocool.common.ApiError;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.BackgroundTaskEvents;
 import com.wallace.whocool.service.BackgroundTaskService;
@@ -12,7 +13,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/background-tasks")
@@ -37,10 +37,15 @@ public class BackgroundTaskController {
     }
 
     @GetMapping("/{id}/result")
-    public ResponseEntity<JsonNode> result(@AuthenticationPrincipal SessionPrincipal user, @PathVariable UUID id) {
+    public ResponseEntity<?> result(@AuthenticationPrincipal SessionPrincipal user, @PathVariable UUID id) {
         var result = tasks.result(user.id(), id);
-        if (result == null) return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).build();
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+        var failure = result.failure();
+        if (failure != null) {
+            return ResponseEntity.status(failure.status()).cacheControl(CacheControl.noStore())
+                .header(BackgroundTaskService.RECEIPT_HEADER, id.toString()).body(new ApiError(failure.code(), failure.getMessage()));
+        }
+        if (result.value() == null) return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result.value());
     }
 
     @PostMapping("/{id}/read")

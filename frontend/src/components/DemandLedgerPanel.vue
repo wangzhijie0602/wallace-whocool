@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessageBox, ElPagination, ElSegmented } from 'element-plus'
 import { demandApi } from '../api/demand'
+import { acknowledgeViewed, receiptId } from '../api/background-tasks'
+import { isAxiosError } from 'axios'
 import { errorMessage } from '../api/errors'
 import type { DemandDelivery, DemandLedger } from '../types/demand'
 import { demandReportPageSize } from '../utils/demand'
@@ -11,6 +13,8 @@ const props = defineProps<{
   accountId: number
   deliveries: Pick<DemandDelivery, 'id' | 'deliverDate'>[]
   savedLedger?: DemandLedger | null
+  visible?: boolean
+  savedReceipt?: string
   downloadTarget: HTMLElement | null
 }>()
 const ledger = ref<DemandLedger | null>(props.savedLedger ?? null)
@@ -40,17 +44,26 @@ watch([page, category], () => {
 let inspector = ''
 const unclassifiedCount = computed(() => ledger.value?.unclassified.reduce((sum, item) => sum + item.count, 0) ?? 0)
 const controller = new AbortController()
+const fetchedReceipt = ref<string>()
+watch([() => props.visible !== false, () => props.savedReceipt || fetchedReceipt.value], ([visible, id]) => {
+  if (visible) acknowledgeViewed(id, controller.signal, () => props.visible !== false)
+}, { immediate: true, flush: 'post' })
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const { data } = await demandApi.ledger(props.accountId, props.deliveries.map(delivery => delivery.id), controller.signal)
+    const response = await demandApi.ledger(props.accountId, props.deliveries.map(delivery => delivery.id), controller.signal)
+    const { data } = response
     if (controller.signal.aborted) return
     category.value = initialCategory(data)
     ledger.value = data
+    fetchedReceipt.value = receiptId(response)
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = errorMessage(cause)
+    if (!controller.signal.aborted) {
+      error.value = errorMessage(cause)
+      if (isAxiosError(cause) && cause.response) fetchedReceipt.value = receiptId(cause.response)
+    }
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }

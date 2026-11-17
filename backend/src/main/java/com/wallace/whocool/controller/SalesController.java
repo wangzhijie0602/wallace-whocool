@@ -37,7 +37,10 @@ public class SalesController {
     }
     @GetMapping("/{id}")
     public ResponseEntity<SalesModels.Detail> get(@AuthenticationPrincipal SessionPrincipal user,@PathVariable @Positive long accountId,@PathVariable String id) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.get(user.id(),accountId,id));
+        var detail = records.get(user.id(),accountId,id);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(BackgroundTaskService.RECEIPT_HEADER, tasks.recordReceipt(user.id(), accountId, Kind.SALES, detail.record().id()))
+            .body(detail);
     }
     @PatchMapping("/{id}/name")
     public ResponseEntity<SalesModels.Record> rename(@AuthenticationPrincipal SessionPrincipal user,
@@ -95,7 +98,10 @@ public class SalesController {
     @PostMapping("/marinade/{id}/open")
     public ResponseEntity<MarinadeModels.SavedReport> openMarinadeRecord(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @PathVariable UUID id) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(marinade.open(user.id(),accountId,id));
+        var detail = marinade.open(user.id(),accountId,id);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(BackgroundTaskService.RECEIPT_HEADER, tasks.recordReceipt(user.id(), accountId, Kind.MARINADE, id.toString()))
+            .body(detail);
     }
 
     @PatchMapping("/marinade/{id}/name")

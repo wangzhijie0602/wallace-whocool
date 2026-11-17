@@ -194,6 +194,46 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void demandHistoryIdentifiesOnlyTheTaskThatCreatedTheOpenedRecord() throws Exception {
+        var account = businessAccounts.create(adminId, "receipt-store",
+            businessCipher.encrypt(adminId, "receipt-store", "mock-secret"), "消息测试门店");
+        var delivery = demandDelivery("15002", "", "101");
+        demandDocuments.upsert(adminId, account.id(), delivery);
+        demandDocuments.cache(adminId, account.id(), delivery.id(),
+            NativeReplies.demand(delivery, demandDetail(delivery, "1").lines()).rawResponseJson());
+        String base = "/manyibao-accounts/" + account.id() + "/demand";
+        var selection = Map.of("deliveryIds", List.of(delivery.id()));
+        try (Browser owner = new Browser()) {
+            assertThat(owner.login("admin").status()).isEqualTo(200);
+            var ids = new java.util.ArrayList<String>();
+            for (int number = 0; number < 2; number++) {
+                var accepted = owner.request("POST", base + "/summary", selection, true, true);
+                assertThat(accepted.status()).isEqualTo(202);
+                String id = accepted.body().path("taskId").asString();
+                ids.add(id);
+                String resultPath = "/background-tasks/" + id + "/result";
+                Response result = owner.request("GET", resultPath, null, false);
+                for (int attempt = 0; result.status() == 202 && attempt < 50; attempt++) {
+                    Thread.sleep(100);
+                    result = owner.request("GET", resultPath, null, false);
+                }
+                assertThat(result.status()).isEqualTo(200);
+            }
+            var records = owner.request("GET", base + "/records", null, false).body().path("items");
+            assertThat(records.size()).isEqualTo(2);
+            String openedPath = base + "/records/" + records.get(1).path("id").asString();
+            var opened = owner.request("GET", openedPath, null, false);
+            assertThat(opened.headers().firstValue("X-Background-Task")).contains(ids.getFirst());
+            assertThat(owner.request("GET", "/background-tasks", null, false).body().get(1).path("unread").asBoolean()).isTrue();
+            assertThat(owner.request("POST", "/background-tasks/" + ids.getFirst() + "/read", null, true).status()).isEqualTo(204);
+            var notices = owner.request("GET", "/background-tasks", null, false).body();
+            assertThat(notices.get(0).path("id").asString()).isEqualTo(ids.getLast());
+            assertThat(notices.get(0).path("unread").asBoolean()).isTrue();
+            assertThat(notices.get(1).path("unread").asBoolean()).isFalse();
+        }
+    }
+
+    @Test
     void registrationIsDeniedForEveryIdentityEvenWithValidCsrfAndNeverWritesAccounts() throws Exception {
         createAccount("registration-member@example.com", userRoleId);
         createAccount("registration-manager@example.com", adminRoleId);
@@ -2670,7 +2710,7 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
-    private record Response(int status, JsonNode body, String raw) { }
+    private record Response(int status, JsonNode body, String raw, java.net.http.HttpHeaders headers) { }
 
     private class Browser implements AutoCloseable {
         private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
@@ -2700,7 +2740,7 @@ class WallaceWhocoolApplicationTests {
                 builder.header(token.path("headerName").asString(), token.path("token").asString());
             }
             var result = client.send(builder.POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());
-            return new Response(result.statusCode(), JSON.readTree(result.body().isBlank() ? "null" : result.body()), result.body());
+            return new Response(result.statusCode(), JSON.readTree(result.body().isBlank() ? "null" : result.body()), result.body(), result.headers());
         }
 
         Response request(String method, String path, Object body, boolean csrf) throws Exception {
@@ -2732,7 +2772,7 @@ class WallaceWhocoolApplicationTests {
                     : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body));
             if (body != null) builder.header("Content-Type", "application/json");
             var response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString());
-            return new Response(response.statusCode(), JSON.readTree(response.body().isBlank() ? "null" : response.body()), response.body());
+            return new Response(response.statusCode(), JSON.readTree(response.body().isBlank() ? "null" : response.body()), response.body(), response.headers());
         }
 
         @Override public void close() { client.close(); }

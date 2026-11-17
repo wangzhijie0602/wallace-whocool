@@ -29,6 +29,7 @@ public class DemandSummaryService {
         this.pending=pending;this.transactions=transactions;this.prices=prices;this.ledgers=ledgers;this.records=records;
     }
     private record Selection(ManyibaoAccount account,List<DemandModels.Source> sources) { }
+    record SavedSnapshot(DemandModels.Snapshot snapshot, Long recordId) { }
 
     public DemandModels.Ledger ledger(long owner,long account,List<String> ids) {
         return ledgers.build(readSelection(owner,account,ids).sources());
@@ -71,18 +72,18 @@ public class DemandSummaryService {
     }
 
     public DemandModels.Summary summarize(long owner,long account,List<String> ids) {
-        return summarize(owner,account,ids,false).summary();
+        return summarize(owner,account,ids,false).snapshot().summary();
     }
 
     public DemandModels.Summary summarizeAndSave(long owner,long account,List<String> ids) {
-        return snapshotAndSave(owner,account,ids).summary();
+        return snapshotAndSave(owner,account,ids).snapshot().summary();
     }
 
-    public DemandModels.Snapshot snapshotAndSave(long owner,long account,List<String> ids) {
+    SavedSnapshot snapshotAndSave(long owner,long account,List<String> ids) {
         return summarize(owner,account,ids,true);
     }
 
-    private DemandModels.Snapshot summarize(long owner,long account,List<String> ids,boolean save) {
+    private SavedSnapshot summarize(long owner,long account,List<String> ids,boolean save) {
         var selection=readSelection(owner,account,ids);
         var before=selection.account();
         var sources=selection.sources();
@@ -93,9 +94,8 @@ public class DemandSummaryService {
             suppliers.stage(before,sources);
             pending.stage(result);
             prices.observeDemand(sources,conversions);
-            var ledger = save ? ledgers.build(sources) : null;
-            if (save) records.save(before,result,ledger);
-            return new DemandModels.Snapshot(result, ledger);
+            var snapshot = new DemandModels.Snapshot(result, save ? ledgers.build(sources) : null);
+            return new SavedSnapshot(snapshot, save ? records.save(before, snapshot) : null);
         });
     }
 }

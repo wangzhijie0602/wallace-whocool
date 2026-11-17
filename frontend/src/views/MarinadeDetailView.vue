@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import { errorMessage } from '../api/errors'
+import { acknowledgeViewed } from '../api/background-tasks'
 import { openMarinadeRecord, renameMarinadeRecord, type MarinadeRecord, type SavedMarinadeReport } from '../api/marinade'
 import MarinadeReport from '../components/MarinadeReport.vue'
 import SavedRecordName from '../components/SavedRecordName.vue'
@@ -29,8 +30,11 @@ watch(() => [route.params.accountId, route.params.recordId, retry.value] as cons
   error.value = ''
   loading.value = true
   try {
-    const { data } = await openMarinadeRecord(Number(accountId), String(recordId), request.signal)
-    if (!request.signal.aborted) result.value = data
+    const response = await openMarinadeRecord(Number(accountId), String(recordId), request.signal)
+    if (!request.signal.aborted) {
+      result.value = response.data
+      acknowledgeViewed(response, request.signal)
+    }
   } catch (cause) {
     if (!request.signal.aborted) error.value = errorMessage(cause)
   } finally {

@@ -9,6 +9,7 @@ import DemandSummaryDialog from '../components/DemandSummaryDialog.vue'
 import type { DemandLedger, DemandSavedRecord, DemandSummary } from '../types/demand'
 import { useManyibaoStore } from '../stores/manyibao'
 import { demandApi, type DemandDelivery } from '../api/demand'
+import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import { groupDemand, selectedDemandGroups, type DemandGroup } from '../utils/demand'
 
@@ -33,12 +34,13 @@ let requestedMonth: string | null = null
 const summaryVisible = ref(false), summaryLoading = ref(false), summaryError = ref(''), summaryTitle = ref('货物汇总')
 const summary = ref<DemandSummary | null>(null)
 const savedLedger = ref<DemandLedger | null>(null)
+const ledgerReceipt = ref<string>()
 const activeRecord = ref<DemandSavedRecord>()
 let summaryController = new AbortController(), summaryGeneration = 0, summaryIds: string[] = []
 function closeSummary() {
   summaryVisible.value = false; summaryController.abort(); summaryGeneration++
   summaryLoading.value = false; summaryError.value = ''; summary.value = null
-  savedLedger.value = null; activeRecord.value = undefined
+  savedLedger.value = null; ledgerReceipt.value = undefined; activeRecord.value = undefined
 }
 async function summarize(ids: string[], title = '货物汇总', record?: DemandSavedRecord) {
   const id = accountId.value
@@ -49,23 +51,31 @@ async function summarize(ids: string[], title = '货物汇总', record?: DemandS
   activeRecord.value = record
   summaryIds = [...new Set(ids)]; summaryTitle.value = title
   summaryVisible.value = true; summaryLoading.value = true
+  const signal = summaryController.signal
   try {
-    const signal = summaryController.signal
     if (record) {
-      const { data } = await demandApi.record(id, record.id, signal)
+      const response = await demandApi.record(id, record.id, signal)
+      const { data } = response
       if (alive && token === summaryGeneration && accountId.value === id) {
         savedLedger.value = data.ledger
+        ledgerReceipt.value = response.headers['x-background-ledger-task'] || undefined
         summary.value = data.summary
+        acknowledgeViewed(response, signal)
       }
     } else {
-      const { data, ledger } = await demandApi.summary(id, summaryIds, signal)
+      const response = await demandApi.summary(id, summaryIds, signal)
+      const { data, ledger } = response
       if (alive && token === summaryGeneration && accountId.value === id) {
         summary.value = data
         savedLedger.value = ledger
+        acknowledgeViewed(response, signal)
       }
     }
   } catch (cause) {
-    if (alive && token === summaryGeneration) summaryError.value = errorMessage(cause)
+    if (alive && token === summaryGeneration) {
+      summaryError.value = errorMessage(cause)
+      acknowledgeTaskError(cause, signal)
+    }
   } finally {
     if (alive && token === summaryGeneration) summaryLoading.value = false
   }
@@ -283,7 +293,8 @@ onBeforeUnmount(() => {
       </section>
     </template>
     <DemandSummaryDialog :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary"
-      :saved-ledger="savedLedger" :from-history="Boolean(activeRecord)" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
+      :saved-ledger="savedLedger" :ledger-receipt="ledgerReceipt" :from-history="Boolean(activeRecord)"
+      :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
   </AppShell>
 </template>
 

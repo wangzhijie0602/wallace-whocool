@@ -3,6 +3,7 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.vo.DemandModels;
 import jakarta.annotation.PreDestroy;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -27,6 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class BackgroundTaskService {
+    public static final String RECEIPT_HEADER = "X-Background-Task";
+    public static final String LEDGER_RECEIPT_HEADER = "X-Background-Ledger-Task";
     public enum Kind {
         DEMAND_SUMMARY("demand"), DEMAND_LEDGER("demand"), SALES("sales"), MARINADE("marinade"),
         INVENTORY_PAGE("inventory"), INVENTORY_SYNC("inventory"), INVENTORY_DETAIL("inventory"),
@@ -39,10 +42,14 @@ public class BackgroundTaskService {
 
     public record DateRange(LocalDate startDate, LocalDate endDate) { }
     public record Accepted(UUID taskId) { }
+    public record Result(JsonNode value, ApiException failure) { }
     public record Notice(UUID id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
                          OffsetDateTime finishedAt, boolean unread, String error, Long documentId) { }
     private record Job(UUID id, long owner, long account, Kind kind, String request, String status,
                        String result, int errorStatus, String errorCode, String errorMessage) { }
+    private record Output(Object value, String reference) {
+        Output(Object value) { this(value, null); }
+    }
 
     private static final Logger log = LoggerFactory.getLogger(BackgroundTaskService.class);
     private final JdbcTemplate jdbc;
@@ -123,21 +130,53 @@ public class BackgroundTaskService {
     }
 
     public void markRead(long owner, UUID id) {
-        jdbc.update("""
+        int changed = jdbc.update("""
             UPDATE background_tasks SET read_at=CURRENT_TIMESTAMP
             WHERE id=? AND owner_id=? AND finished_at IS NOT NULL AND read_at IS NULL
             """, id, owner);
+        if (changed > 0) events.changed(owner);
     }
 
-    public JsonNode result(long owner, UUID id) {
+    public String recordReceipt(long owner, long account, Kind kind, String reference) {
+        return findReceipt(owner, account, kind, reference, null);
+    }
+
+    public String inventoryReceipt(long owner, long account, long document, Object snapshot) {
+        return findReceipt(owner, account, Kind.INVENTORY_DETAIL, Long.toString(document), json.writeValueAsString(snapshot));
+    }
+
+    public String ledgerReceipt(long owner, long account, DemandModels.Snapshot snapshot) {
+        var ids = snapshot.summary().sources().stream().map(source -> source.info().id()).toList();
+        var latest = jdbc.query("""
+            SELECT id, read_at FROM background_tasks
+            WHERE owner_id=? AND account_id=? AND kind='DEMAND_LEDGER' AND status='SUCCEEDED'
+                AND request=CAST(? AS jsonb) AND result=CAST(? AS jsonb)
+            ORDER BY finished_at DESC, id DESC LIMIT 1
+            """, (rs, row) -> rs.getTimestamp("read_at") == null ? rs.getString("id") : "",
+            owner, account, json.writeValueAsString(ids), json.writeValueAsString(snapshot.ledger()));
+        return latest.isEmpty() ? "" : latest.getFirst();
+    }
+
+    private String findReceipt(long owner, long account, Kind kind, String reference, String snapshot) {
+        var latest = jdbc.query("""
+            SELECT id, read_at FROM background_tasks
+            WHERE owner_id=? AND account_id=? AND kind=? AND status='SUCCEEDED' AND result_ref=?
+                AND (CAST(? AS jsonb) IS NULL OR result=CAST(? AS jsonb))
+            ORDER BY finished_at DESC, id DESC LIMIT 1
+            """, (rs, row) -> rs.getTimestamp("read_at") == null ? rs.getString("id") : "",
+            owner, account, kind.name(), reference, snapshot, snapshot);
+        return latest.isEmpty() ? "" : latest.getFirst();
+    }
+
+    public Result result(long owner, UUID id) {
         var rows = jdbc.query("SELECT * FROM background_tasks WHERE id=? AND owner_id=?", this::job, id, owner);
         if (rows.isEmpty()) throw missing();
         Job task = rows.getFirst();
         checkPermission(task);
         return switch (task.status()) {
-            case "SUCCEEDED" -> json.readTree(task.result());
-            case "FAILED" -> throw new ApiException(HttpStatus.valueOf(task.errorStatus()), task.errorCode(), task.errorMessage());
-            default -> null;
+            case "SUCCEEDED" -> new Result(json.readTree(task.result()), null);
+            case "FAILED" -> new Result(null, new ApiException(HttpStatus.valueOf(task.errorStatus()), task.errorCode(), task.errorMessage()));
+            default -> new Result(null, null);
         };
     }
 
@@ -179,12 +218,13 @@ public class BackgroundTaskService {
         events.changed(task.owner());
         try {
             checkPermission(task);
-            String result = json.writeValueAsString(execute(task));
+            Output output = execute(task);
+            String result = json.writeValueAsString(output.value());
             jdbc.update("""
                 UPDATE background_tasks SET status='SUCCEEDED', finished_at=CURRENT_TIMESTAMP,
-                    lease_until=NULL, result=CAST(? AS jsonb)
+                    lease_until=NULL, result=CAST(? AS jsonb), result_ref=?
                 WHERE id=? AND status='RUNNING'
-                """, result, task.id());
+                """, result, output.reference(), task.id());
         } catch (ApiException cause) {
             fail(task, cause.status(), cause.code(), cause.getMessage());
         } catch (RuntimeException cause) {
@@ -221,23 +261,31 @@ public class BackgroundTaskService {
         worker.shutdownNow();
     }
 
-    private Object execute(Job task) {
+    private Output execute(Job task) {
         long owner = task.owner(), account = task.account();
         return switch (task.kind()) {
-            case DEMAND_SUMMARY -> demand.snapshotAndSave(owner, account, ids(task));
-            case DEMAND_LEDGER -> demand.ledger(owner, account, ids(task));
-            case SCRAP_SUMMARY -> scrap.summarize(owner, account, ids(task));
+            case DEMAND_SUMMARY -> {
+                var saved = demand.snapshotAndSave(owner, account, ids(task));
+                yield new Output(saved.snapshot(), saved.recordId().toString());
+            }
+            case DEMAND_LEDGER -> new Output(demand.ledger(owner, account, ids(task)));
+            case SCRAP_SUMMARY -> new Output(scrap.summarize(owner, account, ids(task)));
             case SALES -> {
                 var dates = json.readValue(task.request(), DateRange.class);
-                yield sales.query(owner, account, dates.startDate(), dates.endDate());
+                var report = sales.query(owner, account, dates.startDate(), dates.endDate());
+                yield new Output(report, report.record().id());
             }
             case MARINADE -> {
                 var dates = json.readValue(task.request(), DateRange.class);
-                yield marinade.query(owner, account, dates.startDate(), dates.endDate());
+                var report = marinade.query(owner, account, dates.startDate(), dates.endDate());
+                yield new Output(report, report.record().id().toString());
             }
-            case INVENTORY_PAGE -> inventory.query(owner, account, json.readValue(task.request(), Integer.class));
-            case INVENTORY_SYNC -> inventory.synchronize(owner, account);
-            case INVENTORY_DETAIL -> inventory.fetchDetail(owner, account, json.readValue(task.request(), Long.class));
+            case INVENTORY_PAGE -> new Output(inventory.query(owner, account, json.readValue(task.request(), Integer.class)));
+            case INVENTORY_SYNC -> new Output(inventory.synchronize(owner, account));
+            case INVENTORY_DETAIL -> {
+                long document = json.readValue(task.request(), Long.class);
+                yield new Output(inventory.fetchDetail(owner, account, document), Long.toString(document));
+            }
         };
     }
 
