@@ -197,6 +197,47 @@
     min-height: 44px;
   }
 
+  .demand-summary-ready.el-dialog {
+    height: calc(100dvh - 16px);
+  }
+
+  .demand-summary-ready > .el-dialog__body,
+  .demand-summary-ready .demand-ledger-panel {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .demand-summary-ready > .el-dialog__body > :not(.summary-scroll, .demand-ledger-panel),
+  .demand-summary-ready .demand-ledger-panel > :not(.ledger-scroll, .ledger-notices) {
+    flex: none;
+  }
+
+  .demand-summary-ready.store-report-dialog :is(.summary-scroll, .ledger-scroll) {
+    flex: 1 1 0;
+    min-height: 48px;
+    max-height: none;
+  }
+
+  .demand-summary-ready .ledger-notices {
+    min-height: 0;
+    max-height: min(24dvh, 180px);
+    overflow-y: auto;
+  }
+
+  .demand-summary-ready .summary-toolbar { margin-bottom: 8px; }
+
+  .demand-summary-ready :is(.ledger-categories, .ledger-scroll, .summary-pagination, .ledger-pagination) {
+    margin-top: 8px;
+  }
+
+  .demand-summary-ready .ledger-missing { margin: 8px 0 0; }
+
+  .demand-summary-ready .ledger-missing ul {
+    max-height: none;
+  }
+
   .store-operation-drawer.el-drawer {
     width: 100% !important; /* Element Plus applies the desktop width inline. */
   }

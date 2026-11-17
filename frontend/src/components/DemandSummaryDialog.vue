@@ -54,7 +54,9 @@ watch(() => props.open, () => {
 </script>
 
 <template>
-  <ElDialog class="demand-summary-dialog store-report-dialog responsive-dialog" :class="{ 'demand-history-summary': fromHistory }" :model-value="open" :title="title" :show-close="false" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
+  <ElDialog class="demand-summary-dialog store-report-dialog responsive-dialog"
+    :class="{ 'demand-history-summary': fromHistory, 'demand-summary-ready': summary && !loading }"
+    :model-value="open" :title="title" :show-close="false" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <p v-if="loading" class="summary-loading" role="status">{{ fromHistory ? '正在读取要货记录…' : '正在读取货单并汇总货物…' }}</p>
     <template v-if="summary && !loading">

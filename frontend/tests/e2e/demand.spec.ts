@@ -666,6 +666,16 @@ test('exports complete goods and details despite search and aligns actions to th
   expect(calls).toHaveLength(2)
   expect(summaries).toHaveLength(1)
   await dialog.screenshot({ path: testInfo.outputPath('demand-export.png') })
+
+  await page.setViewportSize({ width: 360, height: 460 })
+  await search.clear()
+  await expect(pages).toHaveText(['1'])
+  await expect(pages.first()).toBeInViewport({ ratio: 1 })
+  await dialog.getByRole('tab', { name: '明细', exact: true }).click()
+  await expect(pages).toHaveText(['1', '2', '3'])
+  await expect(pages.last()).toBeInViewport({ ratio: 1 })
+  await pages.last().click()
+  await expect(sourceRows).toHaveCount(5)
 })
 
 test('downloads ledgers from one menu as individual workbooks or a ZIP', async ({ page }, testInfo) => {
@@ -808,11 +818,18 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
 })
 
 test('reopens saved demand and the original ledger after reload', async ({ page }) => {
-  const ledger: DemandLedger = { frozen: [], unclassified: [], dry: [{
+  const row = {
     purchaseDate: '2026-10-28', productName: '历史干货', specification: '10克/箱',
     quantity: '12345678.12345678', quantityUnit: '箱', supplier: '供应商', phone: '0001',
     batchNumber: '0002', storageCondition: '常温',
-  }] }
+  }
+  const ledger: DemandLedger = {
+    frozen: [],
+    dry: [row, ...Array.from({ length: 13 }, (_, index) => ({ ...row, productName: `历史物料 ${index + 1}` }))],
+    unclassified: Array.from({ length: 5 }, (_, index) => ({
+      materialId: String(index), productName: `未分类物料 ${index + 1}`, count: 1,
+    })),
+  }
   const { calls, summaries, ledgers, deletions } = await setup(page, { ledger })
   await page.goto('/demand?accountId=11')
   const tabs = page.getByRole('tablist', { name: '要货子页面' })
@@ -862,8 +879,18 @@ test('reopens saved demand and the original ledger after reload', async ({ page 
   await expect(page.getByRole('dialog')).toHaveCount(1)
   const table = page.getByRole('table', { name: '干货台账' })
   await expect(table.getByRole('cell', { name: '历史干货', exact: true })).toBeVisible()
-  await expect(table.getByRole('cell', { name: /12345678\.12345678箱/ })).toBeVisible()
+  await expect(table.getByRole('row').filter({ hasText: '历史干货' }).getByRole('cell', { name: /12345678\.12345678箱/ })).toBeVisible()
   expect(await table.evaluate(element => element.scrollWidth <= element.parentElement!.clientWidth)).toBe(true)
+  await page.setViewportSize({ width: 360, height: 460 })
+  await saved.getByText('查看未分类物料', { exact: true }).click()
+  const ledgerPages = saved.locator('.ledger-pagination .el-pager li')
+  await expect(ledgerPages).toHaveText(['1', '2'])
+  await expect(ledgerPages.last()).toBeInViewport({ ratio: 1 })
+  const ledgerScroll = saved.getByRole('region', { name: '进货台账明细' })
+  expect(await ledgerScroll.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+  await ledgerPages.last().click()
+  await expect(table.locator('tbody tr')).toHaveCount(1)
+  await expect(table).toContainText('历史物料 13')
   expect(summaries).toHaveLength(1)
   expect(ledgers).toHaveLength(0)
 

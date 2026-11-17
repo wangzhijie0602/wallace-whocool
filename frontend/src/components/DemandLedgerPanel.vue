@@ -91,21 +91,23 @@ onBeforeUnmount(() => controller.abort())
 </script>
 
 <template>
-  <div :aria-busy="loading">
+  <div class="demand-ledger-panel" :aria-busy="loading">
     <p v-if="loading" role="status">正在读取本次货单的台账资料…</p>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <template v-if="ledger">
-      <ElAlert v-if="unclassifiedCount" :title="`有 ${unclassifiedCount} 条明细缺少可用的保存条件，未计入台账。`"
-        type="warning" :closable="false" show-icon />
-      <details v-if="unclassifiedCount" class="ledger-missing">
-        <summary>查看未分类物料</summary>
-        <p>{{ savedLedger ? '以下物料在保存这份记录时缺少保存条件。' : '在「货物资料」补齐供应商物料的保存条件后，可关闭汇总后重新查看台账。' }}</p>
-        <ul>
-          <li v-for="item in ledger.unclassified" :key="(item.materialId || item.deliveryCode) + ':' + item.productName">
-            {{ item.productName }}<span v-if="item.materialId">（物料 ID {{ item.materialId }}）</span><span v-else-if="item.deliveryCode">（配送编码 {{ item.deliveryCode }}）</span> · {{ item.count }} 条
-          </li>
-        </ul>
-      </details>
+      <div v-if="unclassifiedCount" class="ledger-notices">
+        <ElAlert :title="`有 ${unclassifiedCount} 条明细缺少可用的保存条件，未计入台账。`"
+          type="warning" :closable="false" show-icon />
+        <details class="ledger-missing">
+          <summary>查看未分类物料</summary>
+          <p>{{ savedLedger ? '以下物料在保存这份记录时缺少保存条件。' : '在「货物资料」补齐供应商物料的保存条件后，可关闭汇总后重新查看台账。' }}</p>
+          <ul>
+            <li v-for="item in ledger.unclassified" :key="(item.materialId || item.deliveryCode) + ':' + item.productName">
+              {{ item.productName }}<span v-if="item.materialId">（物料 ID {{ item.materialId }}）</span><span v-else-if="item.deliveryCode">（配送编码 {{ item.deliveryCode }}）</span> · {{ item.count }} 条
+            </li>
+          </ul>
+        </details>
+      </div>
       <div class="ledger-categories">
         <ElSegmented v-model="category" :options="categories" aria-label="台账分类" />
         <span>{{ categoryRows.length }} 条</span>
