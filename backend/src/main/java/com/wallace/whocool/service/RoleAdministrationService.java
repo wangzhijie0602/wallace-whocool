@@ -25,9 +25,12 @@ public class RoleAdministrationService {
         this.authorization = authorization;
     }
 
+    /** 超级管理员可查看所有角色详情，其他管理员只看到可分配角色的基本信息。 */
     public List<RoleView> list(long actorId) {
-        if (access.isSuperAdmin(actorId)) return access.findRoles().stream().map(this::view).toList();
         authorization.requireAuthority(actorId, USER_MANAGEMENT);
+        if (access.isSuperAdmin(actorId)) {
+            return access.findRoles().stream().map(this::view).toList();
+        }
         var assignable = Set.copyOf(access.findAssignableRoleIds(actorId));
         return access.findRoles().stream().filter(role -> assignable.contains(role.id()))
                 .map(role -> new RoleView(role.id(), role.code(), role.name(), List.of(), List.of(), false, 0, 0, List.of()))
@@ -107,6 +110,12 @@ public class RoleAdministrationService {
         permissionIds.forEach(id -> access.grantPermission(role.id(), id));
     }
 
+    /**
+     * 调整可分配角色。角色获得管理权限后，从其他管理员的可分配清单移除。
+     *
+     * @param roleId 被修改的角色
+     * @param requested 新清单。为 null 时保留原清单，失去管理权限时仍清除清单
+     */
     private void updateDelegations(long roleId, Set<Long> requested) {
         var protectedIds = Set.copyOf(access.findProtectedRoleIds());
         if (protectedIds.contains(roleId)) access.removeDelegatedRole(roleId);

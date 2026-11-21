@@ -12,7 +12,7 @@
 2026-10-25 获得用户明确的“建表”授权后执行正式初始化；此前的自动审批限制已按授权解除。
 测试只使用随机命名的隔离 schema，不将测试账号留在正式业务表中。
 
-## 建议 审查顺序
+## 建议审查顺序
 
 1. [数据模型和安全边界](../architecture/identity-and-access.md)：确认第一版范围和权限模型。
 2. [V1 表结构](../../backend/src/main/resources/db/migration/V1__create_identity_and_session_tables.sql)：唯一约束、外键、索引和会话表。
@@ -20,9 +20,9 @@
 4. 历史注册事务：原先原子写入账号和默认角色；该服务现已随公开注册关闭而移除。
 5. [认证配置](../../backend/src/main/java/com/wallace/whocool/config/SecurityConfig.java) 和 [登录接口](../../backend/src/main/java/com/wallace/whocool/controller/AuthController.java)：密码编码、CSRF、会话 ID 轮换、显式保存上下文。
 6. [实时授权过滤器](../../backend/src/main/java/com/wallace/whocool/security/CurrentUserFilter.java)：账号禁用和权限撤销对旧会话生效。
-7. [用户管理事务](../../backend/src/main/java/com/wallace/whocool/service/UserAdministrationService.java)：替换角色、删除禁用账号会话、并发最后管理员保护。
-8. [角色授权事务](../../backend/src/main/java/com/wallace/whocool/service/RoleAdministrationService.java)：拒绝修改 ADMIN，验证整个权限集合后替换。
-9. [管理员引导](../../backend/src/main/java/com/wallace/whocool/config/AdminBootstrap.java)：显式初始密码、幂等创建、拒绝提升已有普通账号。
+7. [用户管理事务](../../backend/src/main/java/com/wallace/whocool/service/UserAdministrationService.java)：校验账号归属和可分配角色，停用账号后删除旧会话。
+8. [角色授权事务](../../backend/src/main/java/com/wallace/whocool/service/RoleAdministrationService.java)：保护固定的 SUPER_ADMIN，校验自定义角色和初始角色的权限及可分配清单。
+9. [管理员引导](../../backend/src/main/java/com/wallace/whocool/config/AdminBootstrap.java)：首次生成随机密码、按角色幂等查找、拒绝提升同名普通账号。
 10. [前端 HTTP 客户端](../../frontend/src/api/http.ts)、[会话状态](../../frontend/src/stores/auth.ts)、[路由](../../frontend/src/router/index.ts)：CSRF 刷新、401 处理、导航权限。会话查询的 401 由路由自行处理，避免重复重启导航。
 11. [集成测试](../../backend/src/test/java/com/wallace/whocool/WallaceWhocoolApplicationTests.java)：真实 HTTP + Cookie + PostgreSQL，而非仅模拟服务。
 
@@ -61,8 +61,8 @@ CI 已配置独立 PostgreSQL 服务，尚未触发远端 CI；不能把本地�
 在隔离测试环境启动后：由管理员创建普通用户，再使用该账号登录。登录页没有注册入口，直接访问旧 `/register` 回到登录页；直接调用旧注册接口即使携带有效 CSRF 也不能创建账号。
 普通用户不应看到管理入口，直接访问 `/users` 应回到概览。退出后应进入登录页，不能停留在空白账号概览。
 
-用管理员登录，刷新页面后应保持会话。用户管理页应能搜索、打开角色设置；权限页给 USER 分配“查看用户”后，普通用户刷新应出现只读用户入口。
-撤销该权限后，普通用户的原会话也不能继续访问管理接口。不要在正式环境用 USER 角色的全局授权做试验。
+用管理员登录，刷新页面后应保持会话。用户管理页应能搜索并打开角色设置。在隔离环境给测试角色授予 `users:manage` 后，其账号应可进入用户管理，只看到归自己管理的普通账号。
+撤销该权限后，测试账号的原会话也不能继续访问管理接口。
 
 在 390px 宽度检查登录和角色页面，页面本身不应出现横向滚动，用户表格可以在自己的容器内横向滚动。
 

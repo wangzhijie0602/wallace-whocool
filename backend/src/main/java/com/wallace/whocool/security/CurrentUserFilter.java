@@ -33,7 +33,10 @@ public class CurrentUserFilter extends OncePerRequestFilter {
             UserAccount account = users.findById(principal.id());
             if (account == null || !account.enabled() || account.credentialVersion() != principal.credentialVersion()
                     || !account.username().equals(principal.username())) {
-                if (request.getSession(false) != null) request.getSession(false).invalidate();
+                var session = request.getSession(false);
+                if (session != null) {
+                    session.invalidate();
+                }
                 SecurityContextHolder.clearContext();
             } else {
                 var authorities = access.findUserPermissions(principal.id()).stream()

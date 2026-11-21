@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -65,18 +65,32 @@ const assignableRoles = computed(() =>
 )
 const manageable = (user: CurrentUser) => canManageUser(auth.user, user)
 
+let activeListRequest: AbortController | undefined
+
 async function load() {
+  // 搜索或翻页只接受最新结果，旧请求也不能清除新请求的加载状态。
+  activeListRequest?.abort()
+  const request = new AbortController()
+  activeListRequest = request
+  const { signal } = request
   loading.value = true
   error.value = ''
   try {
-    const result = await administrationApi.users(page.value, query.value)
-    users.value = result.data.items
-    total.value = result.data.total
-    if (canEdit.value) roles.value = (await administrationApi.roles()).data
+    const { data } = await administrationApi.users(page.value, query.value, signal)
+    if (signal.aborted) return
+    users.value = data.items
+    total.value = data.total
+    if (canEdit.value) {
+      const { data: availableRoles } = await administrationApi.roles(signal)
+      if (!signal.aborted) roles.value = availableRoles
+    }
   } catch (cause) {
-    error.value = errorMessage(cause)
+    if (!signal.aborted) error.value = errorMessage(cause)
   } finally {
-    loading.value = false
+    if (activeListRequest === request) {
+      activeListRequest = undefined
+      loading.value = false
+    }
   }
 }
 
@@ -259,6 +273,7 @@ async function act(user: CurrentUser, action: 'status' | 'delete') {
 }
 
 onMounted(load)
+onBeforeUnmount(() => activeListRequest?.abort())
 </script>
 
 <template>

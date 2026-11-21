@@ -27,6 +27,7 @@ public class ProfileService {
         this.passwords = passwords;
     }
 
+    /** 保存新用户名并撤销该账号按旧用户名索引的全部会话。 */
     @Transactional
     public void update(SessionPrincipal principal, UpdateProfileRequest request) {
         access.lockAccessChanges();
@@ -39,6 +40,7 @@ public class ProfileService {
         users.deleteSessions(user.username());
     }
 
+    /** 更新密码哈希及凭据版本，并在同一事务撤销当前账号的全部会话。 */
     @Transactional
     public void changePassword(SessionPrincipal principal, ChangePasswordRequest request) {
         access.lockAccessChanges();
@@ -48,6 +50,7 @@ public class ProfileService {
     }
 
     private UserAccount verify(SessionPrincipal principal, String currentPassword) {
+        // 进入控制器时的会话校验可能早于并发改密，因此持写锁后再次检查版本。
         var user = profiles.requireUser(principal.id());
         if (!user.enabled() || user.credentialVersion() != principal.credentialVersion()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "登录状态已失效，请重新登录");

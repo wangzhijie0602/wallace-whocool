@@ -20,7 +20,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProfileController {
     private final ProfileService profiles;
 
-    public ProfileController(ProfileService profiles) { this.profiles = profiles; }
+    public ProfileController(ProfileService profiles) {
+        this.profiles = profiles;
+    }
 
     @PutMapping("/profile")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -39,7 +41,10 @@ public class ProfileController {
     }
 
     private void invalidate(HttpServletRequest request) {
-        if (request.getSession(false) != null) request.getSession(false).invalidate();
+        var session = request.getSession(false);
+        if (session != null) {
+            session.invalidate();
+        }
         SecurityContextHolder.clearContext();
     }
 }

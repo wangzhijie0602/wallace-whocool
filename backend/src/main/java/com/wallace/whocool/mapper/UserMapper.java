@@ -42,6 +42,7 @@ public interface UserMapper {
     @Select("SELECT count(*)" + USER_SEARCH)
     long count(@Param("search") String search, @Param("actorId") long actorId, @Param("superAdmin") boolean superAdmin);
 
+    /** 只查询可公开的账号归属信息。归属账号不存在时返回 null。 */
     @Select("SELECT id, username FROM app_users WHERE id = #{id}")
     AccountOwnerView findOwner(long id);
 
@@ -52,13 +53,14 @@ public interface UserMapper {
         """)
     List<AccountOwnerView> findEligibleOwners();
 
-    // V51 initializes the management scope from the creator. A super administrator can reassign it.
+    /** V51 以创建者初始化管理归属，后续可由超级管理员重新分配。 */
     @Update("UPDATE app_users SET created_by_user_id = #{ownerId} WHERE id = #{id}")
     void updateOwner(@Param("id") long id, @Param("ownerId") long ownerId);
 
     @Update("UPDATE app_users SET enabled = #{enabled}, credential_version = credential_version + 1 WHERE id = #{id}")
     void setEnabled(@Param("id") long id, @Param("enabled") boolean enabled);
 
+    /** 使用会话建立时的用户名撤销会话，改名时传入旧用户名。 */
     @Delete("DELETE FROM spring_session WHERE principal_name = #{username}")
     void deleteSessions(String username);
 

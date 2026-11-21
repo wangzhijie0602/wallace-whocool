@@ -19,7 +19,7 @@ const accessBusy = ref(false)
 const error = ref('')
 
 async function saveProfile() {
-  if (saving.value) return
+  if (saving.value || accessBusy.value) return
   error.value = ''
   saving.value = true
   try {

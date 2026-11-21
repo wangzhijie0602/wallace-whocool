@@ -14,6 +14,7 @@ const pending = ref(false)
 const error = ref('')
 
 async function submit() {
+  if (pending.value) return
   pending.value = true
   error.value = ''
   try {

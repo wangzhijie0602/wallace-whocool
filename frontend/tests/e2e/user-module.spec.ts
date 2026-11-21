@@ -133,6 +133,43 @@ async function setup(page: Page, currentUser = owner) {
   return mutations
 }
 
+test('较早的用户搜索被取消，页面保留较新的结果', async ({ page }) => {
+  await setup(page)
+  let releaseOldSearch!: () => void
+  const oldSearchDelay = new Promise<void>(resolve => {
+    releaseOldSearch = resolve
+  })
+  const matchesSearch = (url: URL) => url.pathname === '/api/admin/users' && !!url.searchParams.get('query')
+  await page.route(matchesSearch, async route => {
+    const search = new URL(route.request().url()).searchParams.get('query')
+    if (search === 'old-search') await oldSearchDelay
+    const username = search === 'old-search' ? 'outdated-member' : 'latest-member'
+    await route.fulfill({ json: {
+      items: [{ ...member, username }], total: 1, page: 1, size: 20,
+    } }).catch(() => {
+      // 浏览器可能在模拟响应返回前取消旧请求。
+    })
+  })
+
+  await page.goto('/users')
+  const search = page.getByRole('textbox', { name: '搜索用户名' })
+  await expect(page.getByText(member.username, { exact: true }).first()).toBeVisible()
+  const oldRequest = page.waitForRequest(request => request.url().includes('query=old-search'))
+  await search.fill('old-search')
+  await search.evaluate(input => (input as HTMLInputElement).form?.requestSubmit())
+  const request = await oldRequest
+  const cancelled = page.waitForEvent('requestfailed', { predicate: failed => failed === request })
+  try {
+    await search.fill('latest-search')
+    await search.evaluate(input => (input as HTMLInputElement).form?.requestSubmit())
+    await expect(page.getByText('latest-member', { exact: true }).first()).toBeVisible()
+    await cancelled
+  } finally {
+    releaseOldSearch()
+  }
+  await expect(page.getByText('outdated-member', { exact: true })).toHaveCount(0)
+})
+
 test('右上角进入个人主页，普通用户可维护账号但不能自行提升权限', async ({
   page,
 }, info) => {

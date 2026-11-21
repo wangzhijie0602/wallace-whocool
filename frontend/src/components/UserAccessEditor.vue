@@ -26,7 +26,7 @@ const readOnlyRoles = computed(() =>
   props.user.roles.filter(code => !assignableRoles.value.some(role => role.code === code)),
 )
 async function load() {
-  if (!manageable.value) return
+  if (!manageable.value || loading.value || saving.value) return
   loading.value = true
   error.value = ''
   try {
@@ -42,6 +42,8 @@ async function load() {
 }
 
 async function save() {
+  // 角色选项未就绪或权限已失效时，不提交空的角色清单。
+  if (!manageable.value || loading.value || saving.value || error.value || !assignableRoles.value.length) return
   saving.value = true
   emit('busy', true)
   error.value = ''

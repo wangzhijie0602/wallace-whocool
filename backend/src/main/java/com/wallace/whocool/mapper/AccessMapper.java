@@ -15,9 +15,11 @@ public interface AccessMapper {
     @Select("SELECT id, code, name FROM app_roles ORDER BY id")
     List<Role> findRoles();
 
+    /** 查找角色。目标不存在时返回 null。 */
     @Select("SELECT id, code, name FROM app_roles WHERE id = #{id}")
     Role findRole(long id);
 
+    /** 按角色代码查找。未配置该角色时返回 null。 */
     @Select("SELECT id, code, name FROM app_roles WHERE code = #{code}")
     Role findRoleByCode(String code);
 

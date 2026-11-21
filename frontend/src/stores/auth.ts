@@ -5,6 +5,7 @@ import { authApi } from '../api/auth'
 import { errorMessage } from '../api/errors'
 import type { CurrentUser, LoginCredentials } from '../types/auth'
 
+/** 管理当前身份。登录和退出会让此前发出的会话查询结果失效。 */
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<CurrentUser | null>(null)
   const sessionChecked = ref(false)

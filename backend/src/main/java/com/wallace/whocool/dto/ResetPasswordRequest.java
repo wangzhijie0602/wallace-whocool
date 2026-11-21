@@ -4,5 +4,13 @@ import com.wallace.whocool.common.ValidationLimits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+/** 请求模型中包含密码，诊断输出使用脱敏表示。 */
 public record ResetPasswordRequest(
-        @NotBlank @Size(min = ValidationLimits.PASSWORD_MIN_LENGTH, max = ValidationLimits.PASSWORD_MAX_LENGTH) String newPassword) { }
+        @NotBlank @Size(min = ValidationLimits.PASSWORD_MIN_LENGTH, max = ValidationLimits.PASSWORD_MAX_LENGTH)
+        String newPassword) {
+
+    @Override
+    public String toString() {
+        return "ResetPasswordRequest[REDACTED]";
+    }
+}

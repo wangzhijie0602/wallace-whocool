@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class AdminBootstrap implements ApplicationRunner {
     private static final String INITIAL_USERNAME = "admin";
+    private static final int INITIAL_PASSWORD_BYTES = 24;
     private final UserMapper users;
     private final AccessMapper access;
     private final PasswordEncoder passwords;
@@ -35,6 +36,11 @@ public class AdminBootstrap implements ApplicationRunner {
         }
     }
 
+    /**
+     * 在管理写锁内创建唯一的初始账号。
+     *
+     * @return 首次创建时需交付的初始密码。现有超级管理员可用时返回 null
+     */
     private String initialize() {
         access.lockAccessChanges();
         Long existingId = access.findSuperAdminId();
@@ -48,7 +54,7 @@ public class AdminBootstrap implements ApplicationRunner {
         if (users.findByUsername(INITIAL_USERNAME) != null) {
             throw new IllegalStateException("The initial super administrator username is already in use");
         }
-        byte[] randomBytes = new byte[24];
+        byte[] randomBytes = new byte[INITIAL_PASSWORD_BYTES];
         new SecureRandom().nextBytes(randomBytes);
         String password = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
         var account = users.create(INITIAL_USERNAME, passwords.encode(password), null);

@@ -1,12 +1,14 @@
 import { http } from './http'
 import type { AccountOwner, CurrentUser, Page, Permission, Role, RoleInput } from '../types/auth'
 
+/** 用户与角色管理 API。可管理的账号和可分配角色以服务端结果为准。 */
 export const administrationApi = {
-  users: (page: number, query: string) =>
+  users: (page: number, query: string, signal?: AbortSignal) =>
     http.get<Page<CurrentUser>>('/admin/users', {
       params: { page, size: 20, query },
+      signal,
     }),
-  roles: () => http.get<Role[]>('/admin/roles'),
+  roles: (signal?: AbortSignal) => http.get<Role[]>('/admin/roles', { signal }),
   permissions: () => http.get<Permission[]>('/admin/permissions'),
   eligibleOwners: () => http.get<AccountOwner[]>('/admin/users/eligible-owners'),
   updateUserOwner: (id: number, ownerId: number) =>

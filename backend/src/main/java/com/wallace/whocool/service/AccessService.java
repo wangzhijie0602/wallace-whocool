@@ -25,7 +25,9 @@ public class AccessService {
 
     public UserAccount requireUser(long id) {
         UserAccount user = users.findById(id);
-        if (user == null) throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "用户不存在");
+        if (user == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "用户不存在");
+        }
         return user;
     }
 

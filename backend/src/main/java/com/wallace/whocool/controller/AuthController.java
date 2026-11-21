@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -39,7 +40,9 @@ public class AuthController {
     }
 
     @GetMapping("/csrf")
-    public CsrfView csrf(CsrfToken token) { return new CsrfView(token.getHeaderName(), token.getToken()); }
+    public CsrfView csrf(CsrfToken token) {
+        return new CsrfView(token.getHeaderName(), token.getToken());
+    }
 
     @PostMapping("/login")
     public UserView login(@Valid @RequestBody LoginRequest credentials,
@@ -47,7 +50,12 @@ public class AuthController {
         var verified = authentication.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(
                 credentials.account(), credentials.password()));
         var details = (LoginUserDetails) verified.getPrincipal();
-        UserView user = profiles.view(profiles.requireUser(details.userId()));
+        var account = profiles.requireUser(details.userId());
+        // 密码校验完成后重新确认凭据版本，以免并发重置或停用时保存过期身份。
+        if (!account.enabled() || account.credentialVersion() != details.credentialVersion()) {
+            throw new BadCredentialsException("Account credentials changed during authentication");
+        }
+        UserView user = profiles.view(account);
         var principal = new SessionPrincipal(user.id(), user.username(), details.credentialVersion());
         var loggedIn = UsernamePasswordAuthenticationToken.authenticated(principal, null, verified.getAuthorities());
         // 自定义 JSON 登录必须轮换会话标识和 CSRF 令牌，并显式保存认证上下文。

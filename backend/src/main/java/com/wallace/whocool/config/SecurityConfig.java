@@ -46,7 +46,9 @@ public class SecurityConfig {
     UserDetailsService userDetailsService(UserMapper users) {
         return accountName -> {
             var account = users.findByUsername(AccountIdentifier.normalize(accountName));
-            if (account == null) throw new UsernameNotFoundException("Account not found");
+            if (account == null) {
+                throw new UsernameNotFoundException("Account not found");
+            }
             return new LoginUserDetails(account);
         };
     }
@@ -64,7 +66,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    CsrfTokenRepository csrfTokenRepository() { return new HttpSessionCsrfTokenRepository(); }
+    CsrfTokenRepository csrfTokenRepository() {
+        return new HttpSessionCsrfTokenRepository();
+    }
 
     @Bean
     SessionAuthenticationStrategy sessionAuthenticationStrategy(CsrfTokenRepository csrf) {
@@ -84,6 +88,7 @@ public class SecurityConfig {
                     .requestMatchers("/auth/csrf", "/auth/login", "/actuator/health", "/error").permitAll()
                     .requestMatchers("/manyibao-accounts/*/inventory/**").hasAuthority("inventory:access")
                     .requestMatchers("/manyibao-accounts/*/demand/**").hasAuthority("demand:access")
+                    // 腌制路由位于销售前缀下，应先匹配，使用独立的腌制权限。
                     .requestMatchers("/manyibao-accounts/*/sales/marinade/**").hasAuthority("marinade:access")
                     .requestMatchers("/manyibao-accounts/*/sales/**").hasAuthority("sales:access")
                     .requestMatchers("/manyibao-accounts/*/scrap/**").hasAuthority("scrap:access")

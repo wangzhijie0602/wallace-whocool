@@ -16,6 +16,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import static com.wallace.whocool.service.AccountAuthorization.USER_MANAGEMENT;
 
@@ -36,6 +37,8 @@ public class UserAdministrationService {
         this.passwords = passwords;
     }
 
+    /** 使用同一个数据库快照读取授权范围、当前页和总数。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageView<UserView> list(long actorId, int page, int size, String query) {
         authorization.requireAuthority(actorId, USER_MANAGEMENT);
         boolean superAdmin = access.isSuperAdmin(actorId);
@@ -90,6 +93,7 @@ public class UserAdministrationService {
         added.removeAll(before);
         authorization.validateRoles(actorId, added);
         var updated = new HashSet<>(roleIds);
+        // 部分角色对普通管理员只读，前端提交的可编辑清单可能省略这些角色。
         if (!access.isSuperAdmin(actorId)) {
             var assignable = Set.copyOf(access.findAssignableRoleIds(actorId));
             before.stream().filter(id -> !assignable.contains(id)).forEach(updated::add);

@@ -51,7 +51,7 @@
 {"account":"admin","password":"your-initial-password"}
 ```
 
-登录时将 `account` 设为用户名。账号不存在、密码错误、账号禁用均返回相同的 401 错误内容。
+登录时将 `account` 设为用户名。账号不存在、密码错误、账号禁用或密码校验期间凭据发生变化时，均返回相同的 `401 INVALID_CREDENTIALS`。
 
 ## 管理接口
 

@@ -1,6 +1,7 @@
 import { http } from './http'
 import type { CurrentUser, LoginCredentials } from '../types/auth'
 
+/** 同源会话 API。写入由 HTTP 客户端获取 CSRF 凭证，修改资料或密码会撤销原会话。 */
 export const authApi = {
   me: () => http.get<CurrentUser>('/auth/me'),
   login: (credentials: LoginCredentials) =>

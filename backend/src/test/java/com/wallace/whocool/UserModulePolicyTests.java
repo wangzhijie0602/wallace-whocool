@@ -5,7 +5,11 @@ import java.util.List;
 import java.util.Set;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.config.AdminBootstrap;
+import com.wallace.whocool.controller.AuthController;
 import com.wallace.whocool.dto.ChangePasswordRequest;
+import com.wallace.whocool.dto.CreateUserRequest;
+import com.wallace.whocool.dto.LoginRequest;
+import com.wallace.whocool.dto.ResetPasswordRequest;
 import com.wallace.whocool.dto.UpdateProfileRequest;
 import com.wallace.whocool.entity.Permission;
 import com.wallace.whocool.entity.Role;
@@ -13,10 +17,12 @@ import com.wallace.whocool.entity.UserAccount;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.UserMapper;
 import com.wallace.whocool.security.CurrentUserFilter;
+import com.wallace.whocool.security.LoginUserDetails;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.AccessService;
 import com.wallace.whocool.service.AccountAuthorization;
 import com.wallace.whocool.service.ProfileService;
+import com.wallace.whocool.service.RoleAdministrationService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,17 +31,29 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 无需数据库的边界验证；真实 SQL、迁移和会话持久化仍由隔离集成测试覆盖。 */
 @ExtendWith(OutputCaptureExtension.class)
@@ -126,6 +144,53 @@ class UserModulePolicyTests {
         assertThatThrownBy(() -> profile.changePassword(new SessionPrincipal(3, member.username(), 0), new ChangePasswordRequest("correct", "New-password-42!")))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("UNAUTHENTICATED"));
         verify(users, never()).updatePassword(anyLong(), anyString());
+    }
+
+    @Test
+    void changedCredentialsAfterVerificationDoNotStartASession() {
+        var authentication = mock(AuthenticationManager.class);
+        var sessions = mock(SessionAuthenticationStrategy.class);
+        var contexts = mock(SecurityContextRepository.class);
+        when(authentication.authenticate(any())).thenReturn(UsernamePasswordAuthenticationToken.authenticated(
+                new LoginUserDetails(member), null, List.of()));
+        when(users.findById(member.id())).thenReturn(account(member.id(), member.username(), 1));
+        var controller = new AuthController(profiles, authentication, sessions, contexts);
+
+        assertThatThrownBy(() -> controller.login(new LoginRequest(member.username(), "test-password"),
+                new MockHttpServletRequest(), new MockHttpServletResponse()))
+                .isInstanceOf(BadCredentialsException.class);
+        verifyNoInteractions(sessions, contexts);
+    }
+
+    @Test
+    void diagnosticOutputAndAccountJsonDoNotExposeCredentials() {
+        String currentPassword = "current-test-password";
+        String newPassword = "replacement-test-password";
+        var requests = List.of(
+                new LoginRequest(member.username(), currentPassword),
+                new UpdateProfileRequest(member.username(), currentPassword),
+                new ChangePasswordRequest(currentPassword, newPassword),
+                new CreateUserRequest(member.username(), newPassword, Set.of()),
+                new ResetPasswordRequest(newPassword));
+
+        assertThat(requests).allSatisfy(request ->
+                assertThat(request.toString()).doesNotContain(currentPassword, newPassword));
+        assertThat(member.toString()).doesNotContain(member.passwordHash());
+        assertThat(JsonMapper.builder().build().valueToTree(member).has("passwordHash")).isFalse();
+    }
+
+    @Test
+    void disabledActorCannotListRoles() {
+        var disabled = new UserAccount(owner.id(), owner.username(), owner.passwordHash(),
+                false, owner.createdAt(), owner.credentialVersion(), null);
+        when(users.findById(owner.id())).thenReturn(disabled);
+        when(access.isSuperAdmin(owner.id())).thenReturn(true);
+        var roles = new RoleAdministrationService(access, authorization);
+
+        assertThatThrownBy(() -> roles.list(owner.id()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("FORBIDDEN"));
+        verify(access, never()).findRoles();
     }
 
     @Test
