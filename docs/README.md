@@ -18,7 +18,7 @@
 
 - [用户模块扩展与当前验证状态](development/user-module.md)
 
-- [项目目录与约定](project-structure.md)
+- [项目目录、编码规范与测试入口](project-structure.md)
 - [版本与发布管理](development/versioning.md)
 - `api/`：RESTful API 设计、请求响应示例与错误码。
 - `architecture/`：架构设计、模块边界与数据模型。

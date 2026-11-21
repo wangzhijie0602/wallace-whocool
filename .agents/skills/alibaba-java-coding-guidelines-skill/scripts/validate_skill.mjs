@@ -25,7 +25,8 @@ for (const filePath of [skill, reference]) {
   }
 }
 
-const skillText = readFileSync(skill, "utf8");
+// 安装包可能保留 Windows 换行，解析前统一为 LF。
+const skillText = readFileSync(skill, "utf8").replaceAll("\r\n", "\n");
 if (!skillText.startsWith("---\n")) {
   fail("SKILL.md 缺少 YAML frontmatter");
 }

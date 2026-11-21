@@ -40,7 +40,8 @@ func main() {
 		}
 	}
 
-	skillText := mustRead(skill)
+	// 安装包可能保留 Windows 换行，解析前统一为 LF。
+	skillText := strings.ReplaceAll(mustRead(skill), "\r\n", "\n")
 	if !strings.HasPrefix(skillText, "---\n") {
 		fail("SKILL.md 缺少 YAML frontmatter")
 	}

@@ -48,7 +48,7 @@ go run scripts/validate_skill.go
 也可以一次性验证三种入口：
 
 ```bash
-tests/test_validators.sh
+bash tests/test_validators.sh
 ```
 
 ## 兼容性说明

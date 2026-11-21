@@ -19,6 +19,7 @@ wallace-whocool/
 │   │   │   │   ├── dto/
 │   │   │   │   └── vo/
 │   │   │   └── resources/
+│   │   │       ├── db/migration/
 │   │   │       ├── mapper/
 │   │   │       ├── application.yml
 │   │   │       ├── application-dev.yml
@@ -50,6 +51,8 @@ wallace-whocool/
 │   ├── .env.development.example
 │   ├── .env.production.example
 │   └── README.md
+├── .agents/skills/
+├── AGENTS.md
 ├── shared/china-regions.json
 ├── docs/
 │   ├── api/
@@ -68,21 +71,16 @@ wallace-whocool/
 └── README.md
 ```
 
-## 初始化范围
+## 编码与审查
 
-- 建立目录、模块说明和环境配置占位。
-- 空目录使用 `.gitkeep` 保留，以便 Git 跟踪。
-- 使用本地 Git 仓库管理项目，初始分支为 `main`。
-- 后端已补充 Java 21、Spring Boot 4.1.2、Gradle Wrapper、启动类及健康检查集成测试，详见 [后端说明](../backend/README.md)。
-- 前端已初始化 Vue 3、TypeScript、Vite、路由、状态管理和后端连接检查页面。
-- 已接入 PostgreSQL、MyBatis-Plus、Flyway 和 Spring Session，并实现认证与权限接口；项目统一版本见根目录 `VERSION`。
+- 以 [AGENTS.md](../AGENTS.md) 和 [编辑器配置](../.editorconfig) 为准。后端使用两套 Java 技能的 Spring 和通用规则，阿里 Java 规约优先。数据库使用 PostgreSQL，继续检查通用 SQL、参数绑定和索引要求，MySQL 专用语法和存储约定不适用。
+- 前端使用通用 TypeScript 和 JavaScript 规则，组件、路由与状态管理遵循 Vue 3、Vue Router 和 Pinia 的现有写法。React、Next.js 和 Quarkus 专用条款不适用。
+- 审查时记录违反的规则、级别、文件和行号。修复并验证强制项，记录推荐项的例外理由，并按根规范核对本次改动中的注释。
 
-## 后续初始化顺序
+## 测试入口
 
-1. 后端基础工程：已完成 Gradle 构建、Java 21 工具链、Spring Boot 启动类与健康检查。
-2. 数据访问：已接入 PostgreSQL、MyBatis-Plus、Flyway 迁移。
-3. 前端基础工程：已完成 Vue 3 + TypeScript + Vite、路由、状态管理、UI 组件与请求客户端。
-4. 联调：已采用同源 `/api` 代理和 Cookie 会话；认证接口、启动和验证流程见相关文档。
+- 后端在 `backend/` 下运行 `./gradlew test`，Windows PowerShell 使用 `.\gradlew.bat test`。数据库集成测试需要独立 PostgreSQL 测试库和 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD`，配置见 [后端说明](../backend/README.md)。
+- 在仓库根目录运行 `pnpm --dir frontend typecheck` 检查类型，运行 `pnpm --dir frontend test:e2e` 检查浏览器流程，运行 `pnpm --dir frontend/server test` 检查静态服务。全量构建与部署验证以 [CI 工作流](../.github/workflows/ci.yml) 为准。
 
 ## 配置与版本管理
 
