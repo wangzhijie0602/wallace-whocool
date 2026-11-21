@@ -106,6 +106,21 @@ class DemandSummaryCalculatorTests {
         var absent=calculator.summarize(List.of(source("2",true,line("c","D1","袋","1"))),relations);
         assertThat(absent.goods().getFirst().mapping().status()).startsWith("配送单位不一致：");
     }
+    @Test
+    void unmatchedUnitDoesNotAssignStockWhenExistingUnitsReferToDifferentMaterials() {
+        var relations = List.of(
+                new DemandModels.Conversion("D1", "M1", "腿肉", "片", "箱", decimal("150"), "片"),
+                new DemandModels.Conversion("D1", "M2", "鸡肉", "片", "包", decimal("25"), "片"));
+        var input = source("1", false, line("a", "D1", "袋", "1"));
+        var result = calculator.summarize(List.of(input), relations);
+
+        var mapping = result.goods().getFirst().mapping();
+        assertThat(mapping.status()).startsWith("配送单位不一致：");
+        assertThat(mapping.materialCode()).isEmpty();
+        assertThat(mapping.quantity()).isNull();
+        assertThat(result.stock()).isEmpty();
+    }
+
     DemandModels.Line packed(String id,String code,String specification,String quantity) {
         return new DemandModels.Line(id,code,"货物",specification,"箱",decimal(quantity),null,null,null);
     }

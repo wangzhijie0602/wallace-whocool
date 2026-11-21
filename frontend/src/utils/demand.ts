@@ -10,9 +10,18 @@ export interface DemandGroup {
   info: DemandDelivery
   children: DemandDelivery[]
 }
+/** 合并所选主单的已知子单。月份重载时当前页可能只含其中一部分。 */
 export function selectedDemandGroups(groups: DemandGroup[], retained: DemandGroup[], selected: Set<string>) {
-  return [...new Map([...retained, ...groups].map(group => [group.key, group])).values()]
-    .filter(group => selected.has(group.key))
+  const selections = new Map(retained.filter(group => selected.has(group.key)).map(group => [group.key, group]))
+  for (const group of groups) {
+    if (!selected.has(group.key)) continue
+    const previous = selections.get(group.key)
+    const children = previous
+      ? [...new Map([...previous.children, ...group.children].map(child => [child.id, child])).values()]
+      : group.children
+    selections.set(group.key, { ...group, children })
+  }
+  return [...selections.values()]
 }
 
 export function demandFormatLabel(group: DemandGroup): string {
@@ -20,7 +29,7 @@ export function demandFormatLabel(group: DemandGroup): string {
   return group.orderNo.startsWith('YS') ? '司机送货单' : '合并要货'
 }
 
-// 按完整来源单号分组，保留 YS 单号的后缀。
+/** 按完整来源单号及业务身份分组，保留 YS 单号的后缀。 */
 export function groupDemand(rows: DemandDelivery[]): DemandGroup[] {
   const groups = new Map<string, DemandGroup>()
   for (const row of rows) {

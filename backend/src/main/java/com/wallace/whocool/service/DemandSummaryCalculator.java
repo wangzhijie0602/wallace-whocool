@@ -3,7 +3,17 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.vo.DemandModels;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.*;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import org.springframework.stereotype.Component;
 
 /** 按配送编码和单位汇总，转换质量/体积单位，不猜测计数单位。 */
@@ -42,10 +52,18 @@ public class DemandSummaryCalculator {
     public DemandModels.Summary summarize(List<DemandModels.Source> sources,List<DemandModels.Conversion> conversions) {
         Map<Key,DemandModels.Conversion> relations=new HashMap<>();
         Map<String,DemandModels.Conversion> knownCodes=new TreeMap<>();
+        Set<String> ambiguousCodes = new HashSet<>();
         for(var relation:conversions.stream().sorted(Comparator.comparing(DemandModels.Conversion::deliveryCode)
                 .thenComparing(DemandModels.Conversion::deliveryUnit,Comparator.nullsFirst(Comparator.naturalOrder()))).toList()) {
-            relations.put(new Key(relation.deliveryCode().strip(),Objects.requireNonNullElse(relation.deliveryUnit(),"").strip()),relation);
-            knownCodes.putIfAbsent(relation.deliveryCode().strip(),relation);
+            String code = relation.deliveryCode().strip();
+            String unit = Objects.requireNonNullElse(relation.deliveryUnit(), "").strip();
+            if (!unit.isEmpty()) {
+                relations.put(new Key(code, unit), relation);
+            }
+            var existing = knownCodes.putIfAbsent(code, relation);
+            if (existing != null && !existing.materialCode().equals(relation.materialCode())) {
+                ambiguousCodes.add(code);
+            }
         }
         Map<Key,Total> goods=new LinkedHashMap<>(),stock=new LinkedHashMap<>(),convertedGoods=new LinkedHashMap<>();
         Map<Key,MoneyTotal> money=new HashMap<>();
@@ -63,7 +81,8 @@ public class DemandSummaryCalculator {
                 if(total.specification.isEmpty() && !line.specification().isEmpty())total.specification=line.specification();
                 total.add(line.quantity());
                 money.computeIfAbsent(new Key(line.code(),line.unit()),ignored->new MoneyTotal()).add(line);
-                var mapping=map(line.code(),line.unit(),line.quantity(),relations,knownCodes,line.specification());
+                var mapping = map(line.code(), line.unit(), line.quantity(), relations, knownCodes,
+                        ambiguousCodes, line.specification());
                 var converted=convertedGoods.computeIfAbsent(new Key(line.code(),line.unit()),ignored->new Total(line.name(),""));
                 converted.add(mapping.quantity());
                 if(!mapping.correction().isEmpty())converted.corrections.add(mapping.correction());
@@ -74,7 +93,7 @@ public class DemandSummaryCalculator {
         Comparator<Key> order=Comparator.comparing(Key::code).thenComparing(Key::unit);
         var goodsRows=goods.entrySet().stream().sorted(Map.Entry.comparingByKey(order)).map(entry->{
             var key=entry.getKey();var value=entry.getValue();
-            var mapping=map(key.code(),key.unit(),value.value(),relations,knownCodes,"");
+            var mapping = map(key.code(), key.unit(), value.value(), relations, knownCodes, ambiguousCodes, "");
             var converted=convertedGoods.get(key);
             return new DemandModels.Goods(key.code(),value.name,value.specification,key.unit(),value.value(),value.issues,
                 new DemandModels.Mapping(mapping.materialCode(),mapping.materialName(),mapping.standardUnit(),mapping.factor(),
@@ -87,33 +106,43 @@ public class DemandSummaryCalculator {
             entry.getKey().code(),entry.getValue().name,entry.getKey().unit(),entry.getValue().value(),entry.getValue().issues)).toList();
         return new DemandModels.Summary(orders.size(),deliveryCount,lineCount,cached,sources.size()-cached,goodsRows,stockRows,List.copyOf(sources));
     }
-    private DemandModels.Mapping map(String code,String unit,BigDecimal quantity,Map<Key,DemandModels.Conversion> relations,Map<String,DemandModels.Conversion> knownCodes,String specification) {
-        var relation=relations.get(new Key(code.strip(),unit.strip()));
-        if(relation==null)relation=knownCodes.get(code.strip());
-        if(relation==null)return new DemandModels.Mapping("","","",null,"",null,"配送编码未匹配");
+    private DemandModels.Mapping map(String code, String unit, BigDecimal quantity,
+            Map<Key, DemandModels.Conversion> relations, Map<String, DemandModels.Conversion> knownCodes,
+            Set<String> ambiguousCodes, String specification) {
+        String deliveryCode = code.strip();
+        String deliveryUnit = unit.strip();
+        var relation = relations.get(new Key(deliveryCode, deliveryUnit));
+        if (relation == null) {
+            var known = knownCodes.get(deliveryCode);
+            if (known == null) {
+                return new DemandModels.Mapping("", "", "", null, "", null, "配送编码未匹配");
+            }
+            String actual = deliveryUnit.isEmpty() ? "空" : deliveryUnit;
+            if (ambiguousCodes.contains(deliveryCode)) {
+                // 现有规格关联多个物料，未知单位无从归属，避免给某个物料增加错误的缺失量。
+                return new DemandModels.Mapping("", "", "", null, "", null, "配送单位不一致：" + actual);
+            }
+            String expected = Objects.requireNonNullElse(known.deliveryUnit(), "").strip();
+            return new DemandModels.Mapping(known.materialCode(), known.materialName(),
+                    Objects.requireNonNullElse(known.standardUnit(), ""), known.conversionFactor(),
+                    Objects.requireNonNullElse(known.conversionUnit(), ""), null,
+                    "配送单位不一致：" + actual + " / " + (expected.isEmpty() ? "空" : expected));
+        }
         String status="已匹配",correction="";BigDecimal converted=null;
-        if(!unit.strip().equals(relation.deliveryUnit()))status="配送单位不一致："+(unit.isEmpty()?"空":unit)+" / "+relation.deliveryUnit();
-        else if(relation.conversionFactor()==null || relation.conversionFactor().signum()<=0 || relation.conversionUnit()==null || relation.conversionUnit().isEmpty())status="换算系数或换算单位未完善";
-        else {
-            var factor=convert(relation.conversionFactor(),relation.conversionUnit(),relation.standardUnit());
-            if(factor==null)status="换算单位不一致："+relation.conversionUnit()+" / "+relation.standardUnit();
+        if (relation.conversionFactor() == null || relation.conversionFactor().signum() <= 0
+                || relation.conversionUnit() == null || relation.conversionUnit().isBlank()) {
+            status = "换算系数或换算单位未完善";
+        } else {
+            var unitFactor = MaterialUnits.factor(relation.conversionUnit(), relation.standardUnit());
+            if(unitFactor==null)status="换算单位不一致："+relation.conversionUnit()+" / "+relation.standardUnit();
             else if(quantity==null)status="缺少配送数量";
             else {
-                var restored=DeliveryPackagingQuantity.restore(quantity,factor,specification,unit);
+                var restored = DeliveryPackagingQuantity.restore(
+                        quantity, relation.conversionFactor().multiply(unitFactor), specification, deliveryUnit);
                 converted=restored.quantity();correction=restored.note();
             }
         }
         return new DemandModels.Mapping(relation.materialCode(),relation.materialName(),Objects.requireNonNullElse(relation.standardUnit(),""),
             relation.conversionFactor(),Objects.requireNonNullElse(relation.conversionUnit(),""),converted,status,correction);
-    }
-    private BigDecimal convert(BigDecimal quantity,String from,String to) {
-        if(from==null || to==null)return null;
-        if(from.equals(to) && !from.isEmpty())return quantity;
-        String a=from.toLowerCase(Locale.ROOT),b=to.toLowerCase(Locale.ROOT);
-        Set<String> mass=Set.of("克","g","千克","kg"),volume=Set.of("毫升","ml","升","l");
-        if(!(mass.contains(a)&&mass.contains(b)) && !(volume.contains(a)&&volume.contains(b)))return null;
-        BigDecimal source=Set.of("千克","kg","升","l").contains(a)?new BigDecimal("1000"):BigDecimal.ONE;
-        BigDecimal target=Set.of("千克","kg","升","l").contains(b)?new BigDecimal("1000"):BigDecimal.ONE;
-        return quantity.multiply(source).divide(target);
     }
 }

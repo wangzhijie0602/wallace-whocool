@@ -3,6 +3,7 @@ import { backgroundPost } from './background-tasks'
 import type { DemandLedger, DemandPage, DemandSavedRecord, DemandSnapshot, DemandSummary } from '../types/demand'
 export type { DemandDelivery, DemandPage } from '../types/demand'
 
+/** 要货明细编号和业务小数保留为字符串。历史写入由服务端校验账号归属和记录版本。 */
 export const demandApi = {
   records: (account: number, page: number, signal?: AbortSignal) =>
     http.get<{ items: DemandSavedRecord[]; total: number; page: number; size: number }>(`/manyibao-accounts/${account}/demand/records`, { params: { page }, signal }),

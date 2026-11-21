@@ -45,6 +45,7 @@ public class DemandRecordService {
         this.json = json;
     }
 
+    /** 按实际配送日期和门店显示名生成默认名称，保存汇总及台账快照。 */
     long save(ManyibaoAccount account, DemandModels.Snapshot snapshot) {
         var summary = snapshot.summary();
         var dates = summary.sources().stream().map(source -> source.info().deliverDate()).sorted().toList();
@@ -77,6 +78,9 @@ public class DemandRecordService {
         requireAccount(owner, account);
         long total = jdbc.queryForObject(
             "SELECT count(*) FROM demand_records WHERE owner_id=? AND account_id=?", Long.class, owner, account);
+        if (total == 0) {
+            return new PageView<>(List.of(), total, page, PAGE_SIZE);
+        }
         var rows = jdbc.query("SELECT " + RECORD_COLUMNS
             + "FROM demand_records WHERE owner_id=? AND account_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
             this::savedRecord, owner, account, PAGE_SIZE, (long) (page - 1) * PAGE_SIZE);
@@ -92,13 +96,14 @@ public class DemandRecordService {
         return json.readValue(rows.getFirst(), DemandModels.Snapshot.class);
     }
 
+    /** 按当前版本更新名称，只在凭证匹配时提交，保留历史快照内容。 */
     @Transactional
     public DemandModels.SavedRecord rename(long owner, long account, long id, RenameDemandRecordRequest request) {
         var rows = jdbc.query("""
             WITH renamed AS (
                 UPDATE demand_records SET name=?, version=version+1
                 WHERE owner_id=? AND account_id=? AND id=? AND version=?
-                RETURNING *
+                RETURNING id, name, version, saved_at, start_date, end_date, order_count, line_count, snapshot
             )
             SELECT %s FROM renamed
             """.formatted(RECORD_COLUMNS), this::savedRecord, request.name().strip(), owner, account, id, request.version());

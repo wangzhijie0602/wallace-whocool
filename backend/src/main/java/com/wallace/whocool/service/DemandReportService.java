@@ -7,12 +7,15 @@ import org.springframework.stereotype.Service;
 @Service
 public class DemandReportService {
     private final DemandSummaryService summaries;
-    private final DemandDeliveryPendingService pending;
-    public DemandReportService(DemandSummaryService summaries,DemandDeliveryPendingService pending) {
-        this.summaries=summaries;this.pending=pending;
+
+    public DemandReportService(DemandSummaryService summaries) {
+        this.summaries = summaries;
     }
-    public record Result(int reportedCount,int existingCount) {}
-    public Result report(long owner,long account,List<String> ids) {
-        return pending.stage(summaries.summarize(owner,account,ids));
+
+    public record Result(int reportedCount, int existingCount) {}
+
+    /** 按旧客户端约定返回自动上报后的已处理数量。 */
+    public Result report(long owner, long account, List<String> ids) {
+        return summaries.reportUnmatched(owner, account, ids);
     }
 }

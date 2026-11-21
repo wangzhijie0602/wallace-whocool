@@ -603,6 +603,20 @@ test('driver list uses a single source, displays only the requested columns, and
   await expect.poll(() => summaries[0]?.ids).toEqual(['9000', '9001', '9030'])
 })
 
+test('重置月份筛选后同一主单保留尚未重新加载的已选子单', async ({ page }) => {
+  const { summaries } = await setup(page)
+  await page.goto('/demand?view=fetch')
+  await expect(page.getByText('已获取 30 / 31', { exact: false })).toBeVisible()
+  await setMonth(page, '2026-10')
+  await expect(page.getByText('已获取 3 / 3', { exact: false })).toBeVisible()
+  await page.getByRole('checkbox', { name: '选择货单 YH-MERGED 9000', exact: true }).check()
+
+  await page.getByRole('button', { name: '重置筛选', exact: true }).click()
+  await expect(page.getByText('已获取 30 / 31', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: '汇总所选货单', exact: true }).click()
+  await expect.poll(() => summaries[0]?.ids).toEqual(['9000', '9001', '9030'])
+})
+
 test('summary includes selected bills outside filters and displays goods stock and source details', async ({ page }) => {
   const { summaries } = await setup(page)
   await page.goto('/demand?view=fetch')

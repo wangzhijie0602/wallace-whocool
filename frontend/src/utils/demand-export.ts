@@ -7,7 +7,7 @@ type Report = { title: string; headers: string[]; widths: number[]; align: ('lef
 const quantity = (value: string | null) => value === null ? '-' : value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
 const correction = (value: string) => value.split('；').map(part => part.replace(/^按包装规格还原[：:]\s*/, '')).join('；')
 
-// 编码始终按文本输出；超过 Excel 15 位有效数字的数量也保留为文本。
+/** 超出 Excel 数值精度的数量按文本导出，避免改变原始数字。 */
 export function excelQuantity(value: string | null): ExportCell {
   if (value === null) return '-'
   const digits = value.replace(/^[+-]/, '').replace('.', '').replace(/^0+/, '').length
@@ -55,7 +55,9 @@ export async function exportDemandExcel(summary: DemandSummary, showPrices: bool
     sheet.addRows(report.rows)
     sheet.autoFilter = `A1:${String.fromCharCode(64 + report.headers.length)}${Math.max(1, sheet.rowCount)}`
     if (showPrices && report.title === '货物汇总') summary.goods.forEach((row, index) => {
-      if (row.priceVaries) sheet.getCell(index + 2, 7).note = '加权均价：按汇总金额与配送数量计算。'
+      if (row.priceVaries && row.unitPrice != null) {
+        sheet.getCell(index + 2, 7).note = '加权均价：汇总金额除以换算后的标准数量。'
+      }
     })
     sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' }
     sheet.headerFooter.oddFooter = '&R第 &P 页 / 共 &N 页'
@@ -88,7 +90,15 @@ export async function exportDemandPdf(summary: DemandSummary, showPrices: boolea
       { text: report.title, fontSize: 15, margin: [0, 0, 0, 12], ...(index ? { pageBreak: 'before' as const } : {}) },
       { table: { headerRows: 1, widths: report.widths.map(width => width / weight * available),
         body: [report.headers.map((text, column): TableCell => ({ text, fillColor: '#25675a', color: '#ffffff', alignment: report.align[column] })),
-          ...report.rows.map((row, rowIndex) => row.map((text, column): TableCell => ({ text: String(text) + (index === 0 && column === 6 && summary.goods[rowIndex]?.priceVaries ? '\n加权均价' : ''), alignment: report.align[column], fillColor: rowIndex % 2 ? '#f0f5f1' : '#ffffff' })))],
+          ...report.rows.map((row, rowIndex) => row.map((text, column): TableCell => {
+            const goods = summary.goods[rowIndex]
+            const weighted = index === 0 && column === 6 && goods?.priceVaries && goods.unitPrice != null
+            return {
+              text: String(text) + (weighted ? '\n加权均价' : ''),
+              alignment: report.align[column],
+              fillColor: rowIndex % 2 ? '#f0f5f1' : '#ffffff',
+            }
+          }))],
       }, layout: { hLineWidth: () => .4, vLineWidth: () => .4, hLineColor: () => '#dce6df', vLineColor: () => '#dce6df', paddingLeft: () => 4, paddingRight: () => 4, paddingTop: () => 7, paddingBottom: () => 7 } },
     ]
   })

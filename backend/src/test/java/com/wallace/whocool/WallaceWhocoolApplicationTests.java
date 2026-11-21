@@ -1528,6 +1528,53 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void ambiguousDeliveryUnitStagesWithoutMaterialAndBlankUnitDoesNotStage() throws Exception {
+        String code = "D-AMBIGUOUS-UNIT";
+        jdbc.update("""
+                INSERT INTO catalog_delivery_options(delivery_code, delivery_name, delivery_unit,
+                    material_code, conversion_factor, conversion_unit)
+                VALUES (?, '腿肉', '箱', '11003', 150, '片'), (?, '沙拉酱', '包', '21004', 25, '克')
+                """, code, code);
+        var delivery = demandDelivery("1202", "", "101");
+        var rows = List.of(
+                new com.wallace.whocool.vo.DemandModels.Line("L1", code, "配送货物", "", "袋",
+                        BigDecimal.ONE, null, null, null),
+                new com.wallace.whocool.vo.DemandModels.Line("L2", code, "配送货物", "", "",
+                        BigDecimal.ONE, null, null, null));
+        when(demandGateway.demandPage(any(), anyString(), anyInt()))
+                .thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery), 1, 1, 30));
+        when(demandGateway.demandDetails(any(), anyString(), any()))
+                .thenReturn(List.of(NativeReplies.demand(delivery, rows)));
+
+        try (Browser admin = new Browser()) {
+            admin.login("admin");
+            var account = admin.request("POST", "/manyibao-accounts",
+                    Map.of("username", "ambiguous-unit-store", "password", "private-password", "remark", ""), true);
+            String base = "/manyibao-accounts/" + account.body().path("id").asLong() + "/demand";
+            assertThat(admin.request("POST", base + "/query", null, true).status()).isEqualTo(200);
+            var report = admin.request("POST", base + "/report-unmatched",
+                    Map.of("deliveryIds", List.of(delivery.id())), true);
+            assertThat(report.status()).isEqualTo(200);
+            assertThat(report.body().path("reportedCount").asInt()).isZero();
+            assertThat(report.body().path("existingCount").asInt()).isEqualTo(1);
+            var pending = jdbc.queryForList("""
+                    SELECT data->>'delivery_unit' AS unit, data->>'material_code' AS material,
+                           data->>'conversion_unit' AS conversion_unit, missing_fields::text AS missing_fields
+                    FROM catalog_pending_items WHERE data->>'delivery_code'=?
+                    """, code);
+            assertThat(pending).singleElement().satisfies(draft -> {
+                assertThat(draft.get("unit")).isEqualTo("袋");
+                assertThat(draft.get("material")).isNull();
+                assertThat(draft.get("conversion_unit")).isNull();
+                assertThat(draft.get("missing_fields")).asString().contains("material_code", "conversion_unit");
+            });
+        } finally {
+            jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'delivery_code'=?", code);
+            jdbc.update("DELETE FROM catalog_delivery_options WHERE delivery_code=?", code);
+        }
+    }
+
+    @Test
     void demandReportUnitMismatchStoresActualUnitAndUpdatesOnlyAfterAdminCompletion() throws Exception {
         createAccount("unit-report@example.com",userRoleId);
         var delivery=demandDelivery("1201","","101");
