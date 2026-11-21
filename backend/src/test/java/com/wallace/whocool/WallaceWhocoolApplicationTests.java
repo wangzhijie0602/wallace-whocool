@@ -914,6 +914,8 @@ class WallaceWhocoolApplicationTests {
             String id=created.body().path("id").asString();
             assertThat(created.body().path("period").asString()).isEqualTo("2026-10");
             var inputs=Map.of("0",Map.of("C","10","E","20","G","100","transferIn","1.25","transferOut","0.25","I","5","K","0","L","-1","O","2.25"));
+            assertThat(browser.request("PUT", path + "/ledgers/" + id, Map.of("inputs", inputs), true).status())
+                    .isEqualTo(400);
             var saved=browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",inputs),true);
             assertThat(saved.status()).isEqualTo(200);
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-193.50");
@@ -1103,6 +1105,10 @@ class WallaceWhocoolApplicationTests {
             var created=browser.request("POST",root+"/"+document+"/ledgers",null,true);
             String id=created.body().path("id").asString(),path=root+"/ledgers/"+id;
             String source=jdbc.queryForObject("SELECT raw_source_json::text FROM inventory_ledgers WHERE id=?",String.class,id);
+            assertThat(browser.request("PATCH", path + "/name", Map.of("name", "缺少版本"), true).status())
+                    .isEqualTo(400);
+            assertThat(browser.request("PATCH", path + "/name",
+                    JSON.readTree("{\"name\":\"空版本\",\"version\":null}"), true).status()).isEqualTo(400);
             var inputs=Map.of("0",Map.of("C","12.5"));
             assertThat(browser.request("PUT",path,Map.of("version",0,"inputs",inputs),true).status()).isEqualTo(200);
             var rename=Map.of("version",1,"name","  十月门店台账  ");

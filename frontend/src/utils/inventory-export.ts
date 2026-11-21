@@ -14,7 +14,7 @@ export interface LedgerExportData {
   rows: { source: InventoryMaterial; cells: Numeric[] }[]
 }
 
-// 异步导出前捕获全部物料和当前填写，不受页面搜索筛选影响。
+/** 捕获完整台账及当前手填值，包含未保存输入，并按导出权限选择显示列。 */
 export function captureLedgerExport(ledger: InventoryLedger, inputs: Record<string, Record<string, string>>, username: string, unsaved: boolean, showPrices: boolean): LedgerExportData {
   const columns = visibleLedgerColumns(showPrices)
   return {

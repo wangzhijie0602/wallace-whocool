@@ -31,19 +31,21 @@ export interface ImportEntry {
 }
 export interface ImportPlan { entries: ImportEntry[]; changes: ImportChange[]; matchedCount: number }
 
+const conversionUnits = new Map<string, readonly [string, bigint]>([
+  ['g', ['mass', 1n]], ['克', ['mass', 1n]], ['kg', ['mass', 1000n]], ['千克', ['mass', 1000n]],
+  ['ml', ['volume', 1n]], ['毫升', ['volume', 1n]], ['l', ['volume', 1000n]], ['升', ['volume', 1000n]],
+])
+
 function unitFactor(from: string, to: string): Fraction | null {
   const a = from.trim(), b = to.trim()
   if (!a || !b) return null
   if (a === b) return fraction(1n)
-  const units: Record<string, readonly [string, bigint]> = {
-    g: ['mass', 1n], '克': ['mass', 1n], kg: ['mass', 1000n], '千克': ['mass', 1000n],
-    ml: ['volume', 1n], '毫升': ['volume', 1n], l: ['volume', 1000n], '升': ['volume', 1000n],
-  }
-  const source = units[a.toLowerCase()], target = units[b.toLowerCase()]
+  const source = conversionUnits.get(a.toLowerCase())
+  const target = conversionUnits.get(b.toLowerCase())
   return source && target && source[0] === target[0] ? fraction(source[1], target[1]) : null
 }
 
-// 用完整台账匹配，保留编码前导零；同一编码任一来源不完整时不导入部分数量。
+/** 按完整编码匹配台账。任一来源不完整时跳过同编码的整项导入。 */
 export function prepareInventoryImport(
   ledger: Pick<InventoryLedger, 'rows'>,
   inputs: Record<string, Record<string, string>>,

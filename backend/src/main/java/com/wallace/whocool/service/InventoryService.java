@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -51,10 +53,16 @@ public class InventoryService {
         this.parser=parser;
     }
 
+    /** 总数、盘点单与关联台账来自同一数据库快照。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageView<InventoryModels.Document> documents(long owner, long account, int page, int size) {
         account(owner, account);
-        return new PageView<>(views(owner, account, data.documents(owner, account, size, (long)(page-1)*size)),
-                data.countDocuments(owner, account), page, size);
+        long total = data.countDocuments(owner, account);
+        if (total == 0) {
+            return new PageView<>(List.of(), total, page, size);
+        }
+        var documents = data.documents(owner, account, size, (long) (page - 1) * size);
+        return new PageView<>(views(owner, account, documents), total, page, size);
     }
 
     public PageView<InventoryModels.Document> query(long owner, long accountId, int page) {
@@ -129,9 +137,16 @@ public class InventoryService {
         });
     }
 
+    /** 读取同一快照内的台账页和总数，避免并发生成或删除时计数与列表不一致。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageView<InventoryModels.LedgerSummary> ledgers(long owner, long accountId, int page, int size) {
         account(owner, accountId);
-        return new PageView<>(data.ledgers(owner, accountId, size, (long)(page-1)*size), data.countLedgers(owner, accountId), page, size);
+        long total = data.countLedgers(owner, accountId);
+        if (total == 0) {
+            return new PageView<>(List.of(), total, page, size);
+        }
+        var ledgers = data.ledgers(owner, accountId, size, (long) (page - 1) * size);
+        return new PageView<>(ledgers, total, page, size);
     }
 
     public InventoryModels.Ledger ledger(long owner, long accountId, String id) {
@@ -141,6 +156,7 @@ public class InventoryService {
         return ledgerView(ledger);
     }
 
+    /** 按历史原件校验输入行，用版本条件写入手填值，计算结果在返回时重新生成。 */
     public InventoryModels.Ledger save(long owner, long accountId, String id, SaveInventoryLedgerRequest request) {
         return transactions.execute(status -> {
             var account = account(owner, accountId);

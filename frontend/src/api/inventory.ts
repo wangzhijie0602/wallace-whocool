@@ -12,6 +12,7 @@ import type {
 export type * from '../types/inventory'
 const root = (account: number) => `/manyibao-accounts/${account}/inventory`
 const options = (signal?: AbortSignal) => ({ signal, timeout: 90000 })
+/** 台账保存和重命名提交读取时的版本，业务数量保留十进制字符串。 */
 export const inventoryApi = {
   query: (account: number, page = 1, signal?: AbortSignal) =>
     backgroundPost<PageResult<InventoryDocument>>(`${root(account)}/query`, null, {

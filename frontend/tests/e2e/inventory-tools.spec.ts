@@ -246,6 +246,16 @@ test('销售数量精确合并后仅四舍五入一次到8位小数', () => {
   expect(plan.entries[0]!.rounded).toBe(true)
 })
 
+test('非内置单位仅在原文完全相同时直接导入', () => {
+  const ledger = ledgerFixture()
+  ledger.rows[0]!.source.unit = '__proto__'
+  const source = { code: 'M1', name: '鸡肉', unit: '__proto__', quantity: '1' }
+  expect(prepareInventoryImport(ledger, {}, 'C', [source]).changes).toHaveLength(1)
+  const invalid = prepareInventoryImport(ledger, {}, 'C', [{ ...source, unit: 'constructor' }])
+  expect(invalid.changes).toEqual([])
+  expect(invalid.entries[0]?.reason).toContain('单位无法换算')
+})
+
 test('右侧计算器默认收起，可用箭头展开、键盘计算并收起，不修改台账', async ({ page }) => {
   const state = await setup(page)
   await expect(page.getByLabel('计算器面板')).toHaveCount(0)

@@ -390,7 +390,7 @@ test('无查看单价权限时，盘点仍可保存数量并导出无价格的�
 })
 
 test('导出台账使用自动参考单价及相同金额计算', async ({ page }) => {
-  const state = await setup(page, { referencePrice: '2.5' })
+  const state = await setup(page, { referencePrice: '0.000125' })
   await page.goto(`/inventory/accounts/11/ledgers/${state.books.get(11)![0]!.id}`)
   for (const [label, number] of [['进货', '0'], ['销售', '0'], ['现存', '90']])
     await page.getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true }).fill(number!)
@@ -401,8 +401,9 @@ test('导出台账使用自动参考单价及相同金额计算', async ({ page 
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.readFile(path!)
   const sheet = workbook.worksheets[0]!
-  expect(sheet.getCell('P4').value).toBe(2.5)
-  expect(sheet.getCell('Q4').result).toBe(-25)
+  expect(sheet.getCell('P4').value).toBe(0.000125)
+  expect(sheet.getCell('P4').numFmt).toBe('0.00######;[Red]-0.00######;0.00')
+  expect(sheet.getCell('Q4').result).toBe(-0.00125)
 })
 
 test('默认我的台账显示四列、每页10条，并使用所选门店的全部台账', async ({
@@ -862,6 +863,7 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   expect(sheet.getCell('Q4').result).toBe(-193.5)
   for (const column of ['D', 'F', 'K', 'N', 'O', 'Q']) expect(sheet.getCell(column + '4').formula).toBeTruthy()
   expect(sheet.getCell('K4').formula).toContain('G4+SUM(H4)-SUM(I4)-F4+SUM(J4)')
+  expect(sheet.getCell('O4').formula).toContain('ROUND(N4-F4+SUM(J4),8)')
   expect(sheet.getCell('K4').result).toBe(16)
   expect(sheet.getCell('N4').result).toBe(-1)
   expect(sheet.getCell('O4').result).toBe(-86)

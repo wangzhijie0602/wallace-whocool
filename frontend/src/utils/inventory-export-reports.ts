@@ -2,7 +2,7 @@ import type { Worksheet, CellValue } from 'exceljs'
 import type { TableCell, TDocumentDefinitions } from 'pdfmake/interfaces'
 import type { InventoryMaterial, Numeric } from '../types/inventory'
 import type { LedgerExportData } from './inventory-export'
-import { inputColumns, isLedgerMoneyColumn, ledgerColumns } from './inventory-calculator'
+import { inputColumns, ledgerColumns } from './inventory-calculator'
 
 const sourceHeaders = ['序号', '物料编码', '名称', '单位', '实盘数量', '理论数量', '调整后数量', '账面数量']
 const ledgerHeaders = (data: LedgerExportData) => ['名称', ...data.columns.map(([, label]) => label)]
@@ -12,6 +12,8 @@ type LedgerColumn = typeof ledgerColumns[number][0]
 const excelColumns = Object.fromEntries(ledgerColumns.map(([column], index) => [column, String.fromCharCode(66 + index)])) as Record<LedgerColumn, string>
 const lastExcelColumn = (data: LedgerExportData) => excelColumns[data.columns.at(-1)![0]]
 const sourceWidths = [14, 18, 38, 14, 14, 14, 14, 14]
+const amountFormat = '0.00;[Red]-0.00;0.00'
+const unitPriceFormat = '0.00######;[Red]-0.00######;0.00'
 const theme = { text: '20283E', header: '24374C', adjustmentHeader: '63477E', border: 'CAD4E0', negative: 'C43C45' }
 const rowLabel = (source: InventoryMaterial) => `${source.index + 1}-${source.name}${source.unit ? `（${source.unit}）` : ''}`
 const rawValues = (source: InventoryMaterial) => [source.index + 1, source.code, source.name, source.unit, source.factQty, source.theryQty, source.adjustedQty, source.accQty]
@@ -47,12 +49,14 @@ function bodyColor(index: number, column: number, raw = false) {
 function formulas(row: number): Record<string, string> {
   const cell = (column: LedgerColumn) => excelColumns[column] + row
   const currentStock = `${cell('G')}+SUM(${cell('transferIn')})-SUM(${cell('transferOut')})`
+  // 将数量恢复到八位小数格点，避免 Excel 浮点残差把零差异算成损耗。
+  const quantity = (expression: string) => `ROUND(${expression},8)`
   return {
-    D: `IF(ISNUMBER(${cell('B')}),SUM(${cell('B')},${cell('C')}),"")`,
-    F: `IF(COUNT(${cell('B')},${cell('C')},${cell('E')})=3,${cell('D')}-${cell('E')},"")`,
-    J: `IF(COUNT(${cell('F')},${cell('G')})=2,${currentStock}-${cell('F')}+SUM(${cell('I')}),"")`,
-    M: `IF(COUNT(${cell('G')},${cell('K')})>0,IF(ISNUMBER(${cell('K')}),${cell('K')},${currentStock})+SUM(${cell('L')}),"")`,
-    N: `IF(COUNT(${cell('F')},${cell('M')})=2,${cell('M')}-${cell('F')}+SUM(${cell('I')}),"")`,
+    D: `IF(ISNUMBER(${cell('B')}),${quantity(`SUM(${cell('B')},${cell('C')})`)},"")`,
+    F: `IF(COUNT(${cell('B')},${cell('C')},${cell('E')})=3,${quantity(`${cell('D')}-${cell('E')}`)},"")`,
+    J: `IF(COUNT(${cell('F')},${cell('G')})=2,${quantity(`${currentStock}-${cell('F')}+SUM(${cell('I')})`)},"")`,
+    M: `IF(COUNT(${cell('G')},${cell('K')})>0,${quantity(`IF(ISNUMBER(${cell('K')}),${cell('K')},${currentStock})+SUM(${cell('L')})`)},"")`,
+    N: `IF(COUNT(${cell('F')},${cell('M')})=2,${quantity(`${cell('M')}-${cell('F')}+SUM(${cell('I')})`)},"")`,
     P: `IF(ISNUMBER(${cell('N')}),IF(${cell('N')}<0,IF(ISNUMBER(${cell('O')}),${cell('N')}*${cell('O')},""),0),"")`,
   }
 }
@@ -112,8 +116,9 @@ export async function exportLedgerExcel(data: LedgerExportData) {
       cell.font = { name: 'Microsoft YaHei', size: 10, color: { argb: 'FF' + (snapshot && column > 1 && item.cells[column - 2]?.startsWith('-') ? theme.negative : theme.text) } }
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + bodyColor(index, column) } }
       cell.alignment = { vertical: 'middle', horizontal: column === 1 ? 'left' : 'right', wrapText: true }
-      cell.numFmt = snapshot && column > 1 && typeof excelNumber(item.cells[column - 2] ?? null) === 'string'
-        ? '@' : column > 1 && isLedgerMoneyColumn(data.columns[column - 2]![0]) ? '0.00;[Red]-0.00;0.00' : 'General'
+      const key = data.columns[column - 2]?.[0]
+      const exactText = snapshot && column > 1 && typeof excelNumber(item.cells[column - 2] ?? null) === 'string'
+      cell.numFmt = exactText ? '@' : key === 'O' ? unitPriceFormat : key === 'P' ? amountFormat : 'General'
       cell.protection = { locked: !input || snapshot }
       cell.border = Object.fromEntries(['top', 'bottom', 'left', 'right'].map((side) => [side, { style: 'thin', color: { argb: 'FF' + theme.border } }]))
     }
@@ -144,6 +149,15 @@ function money(value: Numeric) {
   return `${negative && amount ? '-' : ''}${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
 }
 
+// 单价可能低于一分，PDF 保留全部有效小数。金额仍显示两位。
+function reportValue(column: LedgerColumn, value: Numeric): string {
+  if (value === null) return ''
+  if (column === 'P') return money(value)
+  if (column !== 'O') return value
+  const [whole, fraction = ''] = value.split('.')
+  return `${whole}.${fraction.padEnd(2, '0')}`
+}
+
 export async function exportLedgerPdf(data: LedgerExportData) {
   const { default: pdfMake } = await import('pdfmake/build/pdfmake')
   const font = new URL(`${import.meta.env.BASE_URL}fonts/NotoSansCJKsc-Regular.otf`, location.origin).href
@@ -167,7 +181,12 @@ export async function exportLedgerPdf(data: LedgerExportData) {
       { table: { headerRows: 1, dontBreakRows: true, widths: widths(ledgerWidths(data)),
         body: [header(ledgerHeaders(data)), ...data.rows.map((item, index): TableCell[] => [
           { text: rowLabel(item.source), fillColor: '#' + bodyColor(index, 1) },
-          ...item.cells.map((value, position): TableCell => ({ text: isLedgerMoneyColumn(data.columns[position]![0]) ? money(value) : value ?? '', fillColor: '#' + bodyColor(index, position + 2), alignment: 'right', color: '#' + (value?.startsWith('-') ? theme.negative : theme.text) })),
+          ...item.cells.map((value, position): TableCell => ({
+            text: reportValue(data.columns[position]![0], value),
+            fillColor: '#' + bodyColor(index, position + 2),
+            alignment: 'right',
+            color: '#' + (value?.startsWith('-') ? theme.negative : theme.text),
+          })),
         ])],
       }, layout },
       { pageBreak: 'before', table: { headerRows: 1, dontBreakRows: true, widths: widths(sourceWidths),
