@@ -1,4 +1,5 @@
 server:
+  # 生产后端位于反向代理之后，使用代理转发的协议恢复客户端 HTTPS 上下文。
   forward-headers-strategy: framework
   servlet:
     session:

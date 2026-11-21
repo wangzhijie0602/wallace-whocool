@@ -7,6 +7,7 @@ spring:
     import: optional:file:./application-local.yml
   servlet:
     multipart:
+      # 文件限制与工时导入校验一致，请求上限额外留出表单字段和 multipart 边界空间。
       max-file-size: 10MB
       max-request-size: 11MB
   datasource:
@@ -22,6 +23,7 @@ spring:
   session:
     timeout: 8h
     jdbc:
+      # 会话表和业务表一并由 Flyway 管理。
       initialize-schema: never
 
 server:

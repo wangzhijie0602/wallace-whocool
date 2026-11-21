@@ -44,10 +44,22 @@ import com.wallace.whocool.vo.SalesModels;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.*;
-
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 /** 使用真实 HTTP 和 PostgreSQL 验证；本测试类仅创建和删除自己的独立 schema。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -83,7 +95,9 @@ class WallaceWhocoolApplicationTests {
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry properties) {
         String url = System.getenv("TEST_DATABASE_URL");
-        properties.add("spring.datasource.url", () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA);
+        // 测试连接和 Flyway 使用同一个随机 schema，避免碰触现有表。
+        String separator = url.contains("?") ? "&" : "?";
+        properties.add("spring.datasource.url", () -> url + separator + "currentSchema=" + SCHEMA);
         properties.add("spring.datasource.username", () -> System.getenv("TEST_DATABASE_USERNAME"));
         properties.add("spring.datasource.password", () -> System.getenv("TEST_DATABASE_PASSWORD"));
         properties.add("spring.flyway.default-schema", () -> SCHEMA);
@@ -122,7 +136,9 @@ class WallaceWhocoolApplicationTests {
 
     @AfterAll
     void removeOnlyTheGeneratedSchema() {
-        if (!SCHEMA.matches("auth_it_[a-f0-9]{32}")) throw new IllegalStateException("Unexpected schema name");
+        if (!SCHEMA.matches("auth_it_[a-f0-9]{32}")) {
+            throw new IllegalStateException("Unexpected schema name");
+        }
         assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
         jdbc.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
     }
