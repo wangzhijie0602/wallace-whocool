@@ -6,10 +6,24 @@ import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 import { userManagementPermission } from '../utils/roles'
 
-export function canAccessRoute(meta: RouteMeta) {
+declare module 'vue-router' {
+  interface RouteMeta {
+    requiresAuth?: boolean
+    guestOnly?: boolean
+    superAdminOnly?: boolean
+    permission?: string
+    permissionLabel?: string
+    fullWidth?: boolean
+    standaloneDetail?: boolean
+  }
+}
+
+/** 供路由守卫、导航入口和根组件同步检查页面的访问条件。 */
+export function canAccessRoute(meta: RouteMeta): boolean {
   const auth = useAuthStore()
-  return (!meta.superAdminOnly || !!auth.user?.superAdmin) &&
-    (typeof meta.permission !== 'string' || auth.can(meta.permission))
+  return (!meta.requiresAuth || auth.loggedIn)
+    && (!meta.superAdminOnly || auth.user?.superAdmin === true)
+    && (meta.permission === undefined || auth.can(meta.permission))
 }
 
 function permissionDenied(meta: RouteMeta) {
@@ -148,20 +162,19 @@ router.beforeEach(async (to) => {
   return true
 })
 
-export async function refreshRouteAccess() {
+/** 后台复核会话及当前页面的权限，已结束的导航不会被旧目标覆盖。 */
+export async function refreshRouteAccess(): Promise<void> {
   const auth = useAuthStore()
   try {
     await auth.refresh()
-    // 检查当前页面，而不是发起查询时的旧目标，避免连续点击后跳回旧页面。
-    const current = router.currentRoute.value
-    if (!current.meta.requiresAuth) return
+    await nextTick()
+    // 等身份和视图同步后读取当前路由，旧页面的权限结果不会干扰新导航。
+    const { meta } = router.currentRoute.value
+    if (!meta.requiresAuth) return
     if (!auth.loggedIn) {
-      await nextTick()
       await router.replace({ name: 'login' })
-    } else if (!canAccessRoute(current.meta)) {
-      await nextTick()
-      if (router.currentRoute.value === current)
-        await router.replace(permissionDenied(current.meta))
+    } else if (!canAccessRoute(meta)) {
+      await router.replace(permissionDenied(meta))
     }
   } catch {
     // 网络或服务异常由会话提示展示，不能把它误判为用户已经退出登录。
@@ -173,7 +186,5 @@ router.afterEach((to, from, failure) => {
   // 页面先完成切换，再后台校验权限；账号失效或权限撤销仍会移出受限页面。
   void refreshRouteAccess()
 })
-
-window.addEventListener('auth:forbidden', () => void refreshRouteAccess())
 
 export default router

@@ -1,5 +1,6 @@
 import axios from 'axios'
 
+/** 同源 API 客户端。写请求共享其取消信号与前置 CSRF 请求。 */
 export const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 10000,
@@ -12,6 +13,7 @@ http.interceptors.request.use(async (request) => {
     // 登录和退出会轮换令牌，因此每次写请求前重新获取，避免复用过期令牌。
     const { data } = await http.get<{ headerName: string; token: string }>(
       '/auth/csrf',
+      { signal: request.signal },
     )
     request.headers.set(data.headerName, data.token)
   }
@@ -21,15 +23,14 @@ http.interceptors.request.use(async (request) => {
 http.interceptors.response.use(
   (response) => response,
   (error: unknown) => {
-    if (
-      axios.isAxiosError(error) &&
-      error.response?.status === 401 &&
-      !['/auth/login', '/auth/me'].includes(error.config?.url || '')
-    ) {
-      // /auth/me 的未登录响应由路由守卫处理，此处再发事件会重复启动同一次导航。
+    if (!axios.isAxiosError<{ code?: unknown }>(error)) return Promise.reject(error)
+
+    const status = error.response?.status
+    const requestUrl = error.config?.url ?? ''
+    if (status === 401 && !['/auth/login', '/auth/me'].includes(requestUrl)) {
+      // 登录失败和会话检查由各自的调用方处理，避免重复跳转。
       window.dispatchEvent(new Event('auth:expired'))
-    }
-    if (axios.isAxiosError(error) && error.response?.status === 403 && error.response.data?.code === 'FORBIDDEN') {
+    } else if (status === 403 && error.response?.data?.code === 'FORBIDDEN') {
       window.dispatchEvent(new Event('auth:forbidden'))
     }
     return Promise.reject(error)

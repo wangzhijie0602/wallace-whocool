@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
@@ -10,6 +10,7 @@ import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
 import BackgroundTaskBell from '../components/BackgroundTaskBell.vue'
 import HomeIcon from '../components/HomeIcon.vue'
 import { errorMessage } from '../api/errors'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { canAccessRoute } from '../router'
 
 const auth = useAuthStore()
@@ -19,13 +20,9 @@ const router = useRouter()
 const route = useRoute()
 const standaloneDetail = computed(() => route.meta.standaloneDetail === true)
 const siteIcon = `${import.meta.env.BASE_URL}favicon.svg`
-const hoverQuery = window.matchMedia('(min-width: 761px) and (hover: hover)')
-const navigationTrigger = ref<'hover' | 'click'>(hoverQuery.matches ? 'hover' : 'click')
-function updateNavigationTrigger(event: MediaQueryListEvent) {
-  navigationTrigger.value = event.matches ? 'hover' : 'click'
-}
-onMounted(() => hoverQuery.addEventListener('change', updateNavigationTrigger))
-onBeforeUnmount(() => hoverQuery.removeEventListener('change', updateNavigationTrigger))
+// 悬停只用于宽屏且支持悬停的设备，窄屏和触屏始终使用点按。
+const hoverNavigation = useMediaQuery('(min-width: 761px) and (hover: hover)')
+const navigationTrigger = computed(() => hoverNavigation.value ? 'hover' : 'click')
 const navigationGroups = computed(() => [
   { label: '店铺运营', items: [
     { label: '盘点', name: 'inventory' },

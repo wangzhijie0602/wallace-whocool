@@ -17,7 +17,7 @@
     display: none;
   }
 
-  /* Keep column headings available to assistive technology. */
+  /* 视觉上隐藏表头，保留供辅助技术识别的列名。 */
   .mobile-record-list thead {
     position: absolute;
     width: 1px;

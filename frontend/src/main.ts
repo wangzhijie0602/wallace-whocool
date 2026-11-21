@@ -4,14 +4,11 @@ import 'element-plus/dist/index.css'
 import './styles/main.css'
 import './styles/operations-mobile.css'
 import App from './App.vue'
-import router from './router'
-import { useAuthStore } from './stores/auth'
+import router, { refreshRouteAccess } from './router'
 
 const pinia = createPinia()
 const app = createApp(App).use(pinia)
-window.addEventListener('auth:expired', () => {
-  useAuthStore(pinia).clear()
-  if (router.currentRoute.value.meta.requiresAuth)
-    void router.replace({ name: 'login' })
-})
+// 旧请求可能在重新登录后才返回 401，按当前会话复核再决定是否跳转。
+window.addEventListener('auth:expired', () => void refreshRouteAccess())
+window.addEventListener('auth:forbidden', () => void refreshRouteAccess())
 app.use(router).mount('#app')
