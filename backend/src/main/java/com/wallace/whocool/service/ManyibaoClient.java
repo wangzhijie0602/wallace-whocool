@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -76,9 +77,17 @@ public class ManyibaoClient {
             String csrf, Set<String> cookieNames, Instant expires) {
         @Override public String toString() { return "SalesSession[redacted]"; }
     }
+    // 访问这些时间戳的业务入口使用同一把锁，普通间隔和 429 冷却分别管理。
     private long nextRequestAt;
-    private String lastRawResponseJson;
-    private record Reply(JsonNode node,String rawJson) {}
+    private long rateLimitUntilNanos;
+
+    /** 把已解析数据和同一次请求的原始正文一起传给缓存。 */
+    private record Reply(JsonNode node, String rawJson) {
+        @Override
+        public String toString() {
+            return "ManyibaoReply[redacted]";
+        }
+    }
 
     private record Session(long owner, String username, String ciphertext, String token, String userId, String storeId) {
         @Override public String toString() { return "ManyibaoSession[redacted]"; }
@@ -142,9 +151,10 @@ public class ManyibaoClient {
     private PageView<InventoryModels.Summary> inventoryPage(ManyibaoAccount account,String password,int page) {
         if (page < 1) throw new IllegalArgumentException("Invalid inventory page");
         Session session = session(account, password);
-        JsonNode result = authenticated(account, session, password, LIST, ordered("stockType", "month_inventory",
+        Reply result = authenticatedReply(account, session, password, LIST, ordered("stockType", "month_inventory",
                 "page", ordered("pageSize", 10, "currentPage", page), "desc", "id"));
-        JsonNode data = result.path("data"), records = data.path("records");
+        JsonNode data = result.node().path("data");
+        JsonNode records = data.path("records");
         if (!records.isArray() || records.size() > 10) throw malformed();
         long total = data.path("total").asLong(-1);
         if (total < 0 || data.path("size").asInt(-1) != 10 || data.path("current").asInt(-1) != page
@@ -153,11 +163,11 @@ public class ManyibaoClient {
         List<InventoryModels.Summary> summaries = new ArrayList<>();
         Set<String> ids = new HashSet<>();
         for (JsonNode record : records) {
-            var summary = parser.inventorySummary(record, session.storeId(), false,lastRawResponseJson);
+            var summary = parser.inventorySummary(record, session.storeId(), false, result.rawJson());
             if (!ids.add(summary.remoteId())) throw malformed();
             summaries.add(summary);
         }
-        return new PageView<>(summaries, total, page, 10,lastRawResponseJson);
+        return new PageView<>(summaries, total, page, 10, result.rawJson());
     }
 
     public synchronized InventoryModels.Snapshot detail(ManyibaoAccount account, String password, String remoteId) {
@@ -166,8 +176,9 @@ public class ManyibaoClient {
     private InventoryModels.Snapshot inventoryDetail(ManyibaoAccount account,String password,String remoteId) {
         if (!remoteId.matches("[0-9]{1,32}")) throw malformed();
         Session session = session(account, password);
-        authenticated(account, session, password, DETAIL, ordered("id", remoteId, "operationType", "查看"));
-        return parser.inventory(lastRawResponseJson,session.storeId(),remoteId);
+        Reply reply = authenticatedReply(account, session, password, DETAIL,
+                ordered("id", remoteId, "operationType", "查看"));
+        return parser.inventory(reply.rawJson(), session.storeId(), remoteId);
     }
 
     public synchronized PageView<DemandModels.Delivery> demandPage(ManyibaoAccount account, String password, int page) {
@@ -176,8 +187,9 @@ public class ManyibaoClient {
     private PageView<DemandModels.Delivery> fetchDemandPage(ManyibaoAccount account,String password,int page) {
         if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid demand page");
         Session session = session(account, password);
-        JsonNode data = authenticated(account, session, password, DEMAND_LIST, ordered("billType", "YQS,DQS",
-                "page", ordered("pageSize", 30, "currentPage", page))).path("data");
+        Reply reply = authenticatedReply(account, session, password, DEMAND_LIST, ordered("billType", "YQS,DQS",
+                "page", ordered("pageSize", 30, "currentPage", page)));
+        JsonNode data = reply.node().path("data");
         JsonNode records = data.path("records");
         long total = data.path("total").asLong(-1);
         if (!records.isArray() || total < 0 || total > 15000 || data.path("size").asInt(-1) != 30
@@ -198,7 +210,7 @@ public class ManyibaoClient {
                         text(row, "billType", 128, false)));
             } catch (RuntimeException error) { throw malformedDemand(); }
         }
-        return new PageView<>(items, total, page, 30,lastRawResponseJson);
+        return new PageView<>(items, total, page, 30, reply.rawJson());
     }
 
     public synchronized PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,
@@ -212,8 +224,8 @@ public class ManyibaoClient {
                 body.put("deliveryDateEnd",endDate.toString());
             }
             body.put("evaluationStatus","");
-            authenticated(account,session,password,DRIVER_LIST,body);
-            return parser.driverPage(lastRawResponseJson,session.storeId(),page,startDate,endDate);
+            Reply reply = authenticatedReply(account, session, password, DRIVER_LIST, body);
+            return parser.driverPage(reply.rawJson(), session.storeId(), page, startDate, endDate);
         });
     }
 
@@ -222,8 +234,8 @@ public class ManyibaoClient {
         if (!id.matches("[0-9]{1,32}")) throw malformedDemand();
         Session session = session(account,password);
         if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
-        authenticated(account,session,password,DRIVER_DETAIL,ordered("id",id));
-        return List.of(parser.driverDetail(lastRawResponseJson,requested));
+        Reply reply = authenticatedReply(account, session, password, DRIVER_DETAIL, ordered("id", id));
+        return List.of(parser.driverDetail(reply.rawJson(), requested));
     }
 
     public synchronized List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
@@ -235,14 +247,17 @@ public class ManyibaoClient {
         Session session = session(account,password);
         if (!session.storeId().equals(requested.storeId())) throw malformedDemand();
         boolean single = !requested.usesMergedDetails();
-        JsonNode data = authenticated(account,session,password,single ? DEMAND_SINGLE : DEMAND_MERGED,ordered("id",requested.id())).path("data");
+        var body = ordered("id", requested.id());
+        Reply reply = authenticatedReply(account, session, password, single ? DEMAND_SINGLE : DEMAND_MERGED, body);
+        JsonNode data = reply.node().path("data");
         JsonNode initialRows = data.path("list");
         if (!single && data.path("mergeInfoList").isEmpty() && initialRows.isArray()
                 && (initialRows.isEmpty() || (initialRows.size()==1 && initialRows.get(0).isNull()))) {
-            data = authenticated(account,session,password,DEMAND_SINGLE,ordered("id",requested.id())).path("data");
+            // 合并接口没有明细时，缓存单单接口实际返回的正文。
+            reply = authenticatedReply(account, session, password, DEMAND_SINGLE, body);
             single = true;
         }
-        return parser.demand(lastRawResponseJson,requested,single);
+        return parser.demand(reply.rawJson(), requested, single);
     }
 
     private ApiException malformedDemand() {
@@ -254,8 +269,10 @@ public class ManyibaoClient {
     private PageView<ScrapModels.Bill> fetchScrapPage(ManyibaoAccount account,String password,int page) {
         if (page < 1 || page > 1500) throw new IllegalArgumentException("Invalid scrap page");
         Session session = session(account,password);
-        JsonNode data = authenticated(account,session,password,SCRAP_LIST,ordered("page",ordered("pageSize",10,"currentPage",page),
-                "auditStatusName","单据状态","scrapType",1)).path("data");
+        Reply reply = authenticatedReply(account, session, password, SCRAP_LIST,
+                ordered("page", ordered("pageSize", 10, "currentPage", page),
+                        "auditStatusName", "单据状态", "scrapType", 1));
+        JsonNode data = reply.node().path("data");
         try {
             JsonNode records=data.path("records");
             long total=data.path("total").asLong(-1);
@@ -269,7 +286,7 @@ public class ManyibaoClient {
                 if (!ids.add(bill.id())) throw malformedScrap();
                 items.add(bill);
             }
-            return new PageView<>(items,total,page,10,lastRawResponseJson);
+            return new PageView<>(items, total, page, 10, reply.rawJson());
         } catch (RuntimeException error) { throw malformedScrap(); }
     }
 
@@ -278,8 +295,8 @@ public class ManyibaoClient {
     }
     private ScrapModels.Catalog fetchScrapCatalog(ManyibaoAccount account,String password) {
         Session session=session(account,password);
-        authenticated(account,session,password,SCRAP_CATALOG,ordered());
-        return parser.scrapCatalog(lastRawResponseJson);
+        Reply reply = authenticatedReply(account, session, password, SCRAP_CATALOG, ordered());
+        return parser.scrapCatalog(reply.rawJson());
     }
 
     public synchronized ScrapModels.Detail scrapDetail(ManyibaoAccount account,String password,ScrapModels.Bill requested) {
@@ -289,8 +306,8 @@ public class ManyibaoClient {
         if(!requested.id().matches("[0-9]{1,32}")) throw malformedScrap();
         Session session=session(account,password);
         if(!session.storeId().equals(requested.storeId())) throw malformedScrap();
-        authenticated(account,session,password,SCRAP_DETAIL,ordered("id",requested.id()));
-        return parser.scrap(lastRawResponseJson,requested);
+        Reply reply = authenticatedReply(account, session, password, SCRAP_DETAIL, ordered("id", requested.id()));
+        return parser.scrap(reply.rawJson(), requested);
     }
 
     private ApiException malformedScrap() { return new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_INVALID_SCRAP_DATA","满意堡返回的报废数据不完整或门店不匹配，请刷新后重试"); }
@@ -391,6 +408,7 @@ public class ManyibaoClient {
     private String biRequest(long accountId,String path,String referer,Object payload,String csrf,java.net.CookieManager cookies) {
         if (!path.equals(SalesReportProtocol.DASHBOARD) && !path.equals(SalesReportProtocol.CHART))
             throw new IllegalArgumentException("Unsupported sales endpoint");
+        rejectDuringCooldown("销售报表");
         URI uri=URI.create(payload==null ? referer : salesOrigin+path);
         try {
             long wait=nextRequestAt-System.currentTimeMillis();
@@ -411,11 +429,8 @@ public class ManyibaoClient {
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload),StandardCharsets.UTF_8));
             var response=send(accountId,builder.build(),ignored->new LimitedHttpBody(32 * 1024 * 1024));
             cookies.put(uri,response.headers().map());
-            if(response.statusCode()==429) {
-                String retry=response.headers().firstValue("Retry-After").orElse("");
-                int seconds=retry.matches("[0-9]{1,8}") ? Math.min(300,Math.max(60,Integer.parseInt(retry))) : 60;
-                nextRequestAt=System.currentTimeMillis()+seconds*1000L;
-                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"MANYIBAO_RATE_LIMITED","销售报表要求暂停请求，请至少"+seconds+"秒后重试");
+            if (response.statusCode() == 429) {
+                throw startCooldown("销售报表", response);
             }
             if(response.statusCode()==401)
                 throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SALES_AUTH_REJECTED","销售报表会话已失效，请重新获取");
@@ -508,10 +523,10 @@ public class ManyibaoClient {
             throw new IllegalArgumentException("Direct requests are restricted to loopback protocol tests");
         return testHttp.send(request,handler);
     }
-    private JsonNode authenticated(ManyibaoAccount account, Session original,String password,String path,Object body) {
-        var reply=authenticatedReply(account,original,password,path,body,driverPath(path)?SALES_USER_AGENT:USER_AGENT);
-        lastRawResponseJson=reply.rawJson();
-        return reply.node();
+    private Reply authenticatedReply(ManyibaoAccount account, Session original, String password,
+            String path, Object body) {
+        return authenticatedReply(account, original, password, path, body,
+                driverPath(path) ? SALES_USER_AGENT : USER_AGENT);
     }
     private Reply authenticatedReply(ManyibaoAccount account,Session original,String password,String path,Object body,String userAgent) {
         Session active=session(account,password);
@@ -544,6 +559,7 @@ public class ManyibaoClient {
     }
     private Reply requestReply(long accountId,String path, Object body, String token,String userAgent) {
         if (!ALLOWED.contains(path)) throw new IllegalArgumentException("Unsupported Manyibao endpoint");
+        rejectDuringCooldown("满意堡");
         try {
             long wait = nextRequestAt - System.currentTimeMillis();
             if (wait > 0) Thread.sleep(wait);
@@ -561,11 +577,7 @@ public class ManyibaoClient {
                 throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_PROTOCOL_MISMATCH", "满意堡未协商到小程序使用的HTTP/2协议，请稍后重试");
             int status = response.statusCode();
             if (status == 429) {
-                String retryAfter = response.headers().firstValue("Retry-After").orElse("");
-                int seconds = retryAfter.matches("[0-9]+")
-                    ? (retryAfter.length() > 8 ? 300 : Math.min(300, Math.max(60, Integer.parseInt(retryAfter)))) : 60;
-                nextRequestAt = System.currentTimeMillis() + seconds * 1000L;
-                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "MANYIBAO_RATE_LIMITED", "满意堡要求暂停请求，请至少" + seconds + "秒后重试");
+                throw startCooldown("满意堡", response);
             }
             if (status == 401) throw expired(path);
             if (status == 403) throw new ApiException(HttpStatus.FORBIDDEN,"MANYIBAO_FORBIDDEN","当前账号无权访问该满意堡功能，请确认权限");
@@ -593,6 +605,35 @@ public class ManyibaoClient {
             long quietMillis = quietIntervalMillis();
             nextRequestAt = Math.max(nextRequestAt, System.currentTimeMillis() + quietMillis);
         }
+    }
+
+    private ApiException startCooldown(String service, HttpResponse<?> response) {
+        String retryAfter = response.headers().firstValue("Retry-After").orElse("");
+        int seconds = 60;
+        if (retryAfter.matches("[0-9]+")) {
+            seconds = retryAfter.length() > 8 ? 300 : Math.clamp(Integer.parseInt(retryAfter), 60, 300);
+        }
+        rateLimitUntilNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        return rateLimitError(service, seconds);
+    }
+
+    private void rejectDuringCooldown(String service) {
+        if (rateLimitUntilNanos == 0) {
+            return;
+        }
+
+        // 冷却期用单调时钟计算，并立即拒绝，避免持锁睡眠阻塞其他调用。
+        long remaining = rateLimitUntilNanos - System.nanoTime();
+        if (remaining > 0) {
+            long seconds = TimeUnit.NANOSECONDS.toSeconds(remaining - 1) + 1;
+            throw rateLimitError(service, seconds);
+        }
+        rateLimitUntilNanos = 0;
+    }
+
+    private ApiException rateLimitError(String service, long seconds) {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "MANYIBAO_RATE_LIMITED",
+                service + "要求暂停请求，请至少" + seconds + "秒后重试");
     }
 
     /** 每次响应后的随机静默间隔；传0仅供本地协议测试关闭等待。 */

@@ -1,10 +1,12 @@
 package com.wallace.whocool.service;
 
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
+/** 按已验证的满意堡用户和门店共享业务响应，供绑定到同一远端身份的网站账号读取。 */
 @Service
 public class ManyibaoBusinessCache {
     enum Kind { DEMAND, SCRAP, SCRAP_CATALOG, INVENTORY, DAILY_SALES }
@@ -18,6 +20,7 @@ public class ManyibaoBusinessCache {
         this.json = json;
     }
 
+    /** 按业务类型和有序参数查找完整响应，未命中时返回 {@code null}。 */
     Entry find(Kind kind, ManyibaoClient.CacheIdentity identity, Object... key) {
         var rows = jdbc.query("""
             SELECT payload::text, fetched_at FROM manyibao_business_cache
@@ -27,6 +30,7 @@ public class ManyibaoBusinessCache {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 写入完整响应，并在同一缓存项冲突时一并更新时间。 */
     void save(Kind kind, ManyibaoClient.CacheIdentity identity, String raw, Object... key) {
         jdbc.update("""
             INSERT INTO manyibao_business_cache(kind, upstream_user_id, store_id, cache_key, payload)
@@ -44,6 +48,6 @@ public class ManyibaoBusinessCache {
     }
 
     private String encode(Object[] key) {
-        return json.writeValueAsString(java.util.Arrays.asList(key));
+        return json.writeValueAsString(Arrays.asList(key));
     }
 }

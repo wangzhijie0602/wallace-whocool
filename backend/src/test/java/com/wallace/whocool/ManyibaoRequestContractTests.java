@@ -4,17 +4,28 @@ import com.sun.net.httpserver.HttpServer;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.service.ManyibaoClient;
-import java.net.InetSocketAddress;
 import java.io.ByteArrayOutputStream;
-import java.util.zip.GZIPOutputStream;
-import java.util.zip.DeflaterOutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.http.HttpStatus;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Expected requests are extracted directly from native Manyibao mini-program flow.json/request.bin captures. */
 class ManyibaoRequestContractTests {
@@ -79,6 +90,28 @@ class ManyibaoRequestContractTests {
                         assertThat(error.getMessage()).contains(expected + "秒");
                     });
             }
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void rejectsRequestsDuringCooldownWithoutSendingAnotherRequest() throws Exception {
+        var reference = fixture();
+        try (var receiver = new Receiver(reference)) {
+            receiver.retryAfter = "120";
+            var client = receiver.client();
+            var now = OffsetDateTime.now();
+            var account = new ManyibaoAccount(11, 1, reference.path("username").asString(), "enc", "", now, now);
+            String password = reference.path("password").asString();
+
+            for (int attempt = 0; attempt < 2; attempt++) {
+                assertThatThrownBy(() -> client.recent(account, password))
+                        .isInstanceOfSatisfying(ApiException.class, error -> {
+                            assertThat(error.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                            assertThat(error.code()).isEqualTo("MANYIBAO_RATE_LIMITED");
+                        });
+            }
+            assertThat(receiver.captured).hasSize(1);
         }
     }
 
