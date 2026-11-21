@@ -9,13 +9,21 @@ import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.ScrapModels;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ScrapService {
+    private static final int FETCH_LOCK_COUNT = 64;
     private final ManyibaoAccountMapper accounts;
     private final ScrapMapper documents;
     private final ManyibaoClient client;
@@ -26,7 +34,7 @@ public class ScrapService {
     private final MaterialPriceService prices;
     private final ManyibaoResponseParser parser;
     private final ScrapListings listings;
-    private final Object[] locks=java.util.stream.IntStream.range(0,64).mapToObj(ignored->new Object()).toArray();
+    private final Object[] locks = IntStream.range(0, FETCH_LOCK_COUNT).mapToObj(ignored -> new Object()).toArray();
     public ScrapService(ManyibaoAccountMapper accounts,ScrapMapper documents,ManyibaoPasswordCipher cipher,
             ScrapGateway gateway,TransactionTemplate transactions,MaterialPriceService prices,
             ManyibaoResponseParser parser,ScrapListings listings,
@@ -67,6 +75,7 @@ public class ScrapService {
             return result;
         }
     }
+    /** 汇总已在本账号获取的单据。价格学习使用原件，展示补充字段只用于本次结果。 */
     public ScrapModels.Summary summarize(long owner,long accountId,List<String> requested) {
         if(requested==null || requested.isEmpty() || requested.size()>15000
                 || requested.stream().anyMatch(id->id==null || !id.matches("[0-9]{1,32}"))
@@ -84,42 +93,87 @@ public class ScrapService {
             if(bill==null) throw missing();
             bills.add(bill);
         }
-        var sources=new ArrayList<ScrapModels.Source>();
-        for(var bill:bills) sources.add(enrich(account,detail(account,bill)));
+        var originalSources = bills.stream().map(bill -> detail(account, bill)).toList();
+        // 同一汇总只读取一次目录。有非审核中单据需要目录时，沿用该单据的缓存规则。
+        var catalogSource = originalSources.stream().filter(ScrapService::needsCatalog)
+                .min(Comparator.comparing(source -> source.info().awaitingAmounts()))
+                .orElse(null);
+        var sources = catalogSource == null ? originalSources
+                : enrich(originalSources, catalog(account, catalogSource));
         transactions.executeWithoutResult(status->{
             DemandService.unchanged(account,accounts.lock(owner,accountId));
-            prices.observeScrap(sources);
+            // 目录补齐的编码和单位只用于展示，不能用来建立正式物料单价。
+            prices.observeScrap(originalSources);
         });
         return summarizeSources(prices.fillScrap(sources));
     }
-    private ScrapModels.Source enrich(ManyibaoAccount account,ScrapModels.Source source) {
-        if(source.lines().stream().noneMatch(line->line.code().isEmpty() || line.name().isEmpty() || line.unit().isEmpty())) return source;
-        String raw=documents.catalog(account.ownerId(),account.id());
-        if(raw==null) {
-            String password=cipher.decrypt(account.ownerId(),account.username(),account.passwordCiphertext());
-            var identity=client.cacheIdentity(account,password,source.info().storeId());
-            var shared=sharedCache.find(Kind.SCRAP_CATALOG,identity);
-            raw=shared!=null ? shared.raw() : gateway.catalog(account,password).rawResponseJson();
-            if(shared==null) client.confirmCacheIdentity(account,password,identity);
-            parser.scrapCatalog(raw);
-            if(shared==null && !source.info().awaitingAmounts()) {
-                String original=raw;
-                transactions.executeWithoutResult(status->{
-                    DemandService.unchanged(account,accounts.lock(account.ownerId(),account.id()));
-                    documents.saveCatalog(account.ownerId(),account.id(),original);
-                    sharedCache.save(Kind.SCRAP_CATALOG,identity,original);
+
+    private static boolean needsCatalog(ScrapModels.Source source) {
+        return source.lines().stream()
+                .anyMatch(line -> line.code().isEmpty() || line.name().isEmpty() || line.unit().isEmpty());
+    }
+
+    private ScrapModels.Catalog catalog(ManyibaoAccount account, ScrapModels.Source source) {
+        long owner = account.ownerId();
+        long accountId = account.id();
+        String cached = documents.catalog(owner, accountId);
+        if (cached != null) {
+            return parser.scrapCatalog(cached);
+        }
+        synchronized (lock(account)) {
+            DemandService.unchanged(account, accounts.find(owner, accountId));
+            // 进入远端队列后复查缓存，避免并发读取缺字段明细时重复下载目录。
+            cached = documents.catalog(owner, accountId);
+            if (cached != null) {
+                return parser.scrapCatalog(cached);
+            }
+            String password = cipher.decrypt(owner, account.username(), account.passwordCiphertext());
+            var identity = client.cacheIdentity(account, password, source.info().storeId());
+            var shared = sharedCache.find(Kind.SCRAP_CATALOG, identity);
+            if (shared != null) {
+                return parser.scrapCatalog(shared.raw());
+            }
+            var fetched = gateway.catalog(account, password);
+            client.confirmCacheIdentity(account, password, identity);
+            if (fetched == null) {
+                throw mismatch();
+            }
+            var catalog = parser.scrapCatalog(fetched.rawResponseJson());
+            var latest = listings.get(account, source.info().id());
+            if (!source.info().awaitingAmounts() && (latest == null || !latest.awaitingAmounts())) {
+                transactions.executeWithoutResult(status -> {
+                    DemandService.unchanged(account, accounts.lock(owner, accountId));
+                    documents.saveCatalog(owner, accountId, catalog.rawResponseJson());
+                    sharedCache.save(Kind.SCRAP_CATALOG, identity, catalog.rawResponseJson());
                 });
             }
+            return catalog;
         }
-        var materials=new HashMap<String,ScrapModels.Material>();
-        for(var material:parser.scrapCatalog(raw).items()) materials.put(material.id(),material);
-        return new ScrapModels.Source(source.info(),source.lines().stream().map(line->{
-            var material=materials.get(line.materialId());
-            if(material==null) return line;
-            return new ScrapModels.Line(line.id(),line.materialId(),line.code().isEmpty()?material.code():line.code(),
-                line.name().isEmpty()?material.name():line.name(),line.unit().isEmpty()?material.unit():line.unit(),
-                line.quantity(),line.price(),line.amount());
-        }).toList(),source.fetchedAt(),source.previouslyCached());
+    }
+
+    private static List<ScrapModels.Source> enrich(List<ScrapModels.Source> sources, ScrapModels.Catalog catalog) {
+        var materials = new HashMap<String, ScrapModels.Material>();
+        catalog.items().forEach(material -> materials.put(material.id(), material));
+        return sources.stream().map(source -> {
+            if (!needsCatalog(source)) {
+                return source;
+            }
+            var lines = source.lines().stream().map(line -> completeMetadata(line, materials)).toList();
+            return new ScrapModels.Source(source.info(), lines, source.fetchedAt(), source.previouslyCached());
+        }).toList();
+    }
+
+    private static ScrapModels.Line completeMetadata(
+            ScrapModels.Line line, Map<String, ScrapModels.Material> materials) {
+        var material = materials.get(line.materialId());
+        if (material == null) {
+            return line;
+        }
+        return new ScrapModels.Line(line.id(), line.materialId(),
+                line.code().isEmpty() ? material.code() : line.code(),
+                line.name().isEmpty() ? material.name() : line.name(),
+                line.unit().isEmpty() ? material.unit() : line.unit(),
+                line.quantity(), line.price(), line.amount());
     }
     private ScrapModels.Source source(ScrapModels.Cached cached,boolean previouslyCached) {
         var detail=parser.scrap(cached.rawDetailJson(),cached.info());
@@ -166,9 +220,17 @@ public class ScrapService {
                 return new ScrapModels.Source(detail.info(),detail.lines(),OffsetDateTime.now(),false);
             }
             if(documents.upsert(account.ownerId(),account.id(),detail.info())==null) throw mismatch();
-            if(documents.cache(account.ownerId(),account.id(),bill.id(),fetched.rawResponseJson())!=1) throw mismatch();
+            int inserted = documents.cache(account.ownerId(), account.id(), bill.id(), fetched.rawResponseJson());
+            var saved = documents.cached(account.ownerId(), account.id(), bill.id());
+            if (saved == null || saved.rawDetailJson() == null) {
+                throw mismatch();
+            }
+            if (inserted == 0) {
+                // 其他进程可能先完成同一条明细，使用已保存原件，避免把竞争误报为上游错误。
+                return source(saved, true);
+            }
             sharedCache.save(Kind.SCRAP,identity,fetched.rawResponseJson(),cacheKey(bill));
-            return source(documents.cached(account.ownerId(),account.id(),bill.id()),false);
+            return source(saved, false);
         });
     }
     static ScrapModels.Summary summarizeSources(List<ScrapModels.Source> sources) {

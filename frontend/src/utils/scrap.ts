@@ -1,6 +1,14 @@
 import type { ScrapLine } from '../types/scrap'
 
-export const scrapStatus = (value: string) => ({ approved: '督导审批通过', reviewing: '督导审批中', approving: '审核中' })[value] || value || '未标注'
+/** 将原生报废状态转换为列表和明细共用的显示文本。 */
+export function scrapStatus(value: string) {
+  switch (value) {
+    case 'approved': return '督导审批通过'
+    case 'reviewing': return '督导审批中'
+    case 'approving': return '审核中'
+    default: return value || '未标注'
+  }
+}
 export const scrapQuantity = (value: string) => value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
 export const scrapAwaitingAmounts = (status: string) => ['approving', '审核中'].includes(status.trim().toLocaleLowerCase())
 
@@ -10,14 +18,15 @@ export function scrapPricedTotal(lines: ScrapLine[]): string | null {
     const [whole, fraction = ''] = value.split('.')
     return { digits: BigInt(whole + fraction), scale: fraction.length }
   }
+  const multiply = (price: string, quantity: string) => {
+    const left = decimal(price), right = decimal(quantity)
+    return { digits: left.digits * right.digits, scale: left.scale + right.scale }
+  }
   let total = 0n, scale = 0, hasPrice = false
   for (const line of lines) {
     if (line.price === null) continue
     hasPrice = true
-    const price = decimal(line.price), quantity = decimal(line.quantity)
-    const amount = line.amount === null
-      ? { digits: price.digits * quantity.digits, scale: price.scale + quantity.scale }
-      : decimal(line.amount)
+    const amount = line.amount !== null ? decimal(line.amount) : multiply(line.price, line.quantity)
     const nextScale = Math.max(scale, amount.scale)
     total = total * 10n ** BigInt(nextScale - scale) + amount.digits * 10n ** BigInt(nextScale - amount.scale)
     scale = nextScale

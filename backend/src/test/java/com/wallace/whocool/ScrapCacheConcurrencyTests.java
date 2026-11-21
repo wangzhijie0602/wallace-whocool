@@ -33,7 +33,10 @@ class ScrapCacheConcurrencyTests {
         new ManyibaoResponseParser(JsonMapper.builder().build()),listings,
         mock(ManyibaoClient.class),mock(ManyibaoBusinessCache.class));
     private ScrapModels.Bill bill(String status) {
-        return new ScrapModels.Bill("1001","101","门店","BF1001",LocalDate.of(2026,10,29),status,"",BigDecimal.TEN);
+        return bill("1001", status);
+    }
+    private ScrapModels.Bill bill(String id, String status) {
+        return new ScrapModels.Bill(id, "101", "门店", "BF" + id, LocalDate.of(2026, 10, 29), status, "", BigDecimal.TEN);
     }
     private ScrapModels.Cached cached(ScrapModels.Bill bill,String raw) {
         return new ScrapModels.Cached(bill.id(),bill.storeId(),bill.storeName(),bill.billNo(),bill.billDate(),
@@ -99,5 +102,92 @@ class ScrapCacheConcurrencyTests {
             verify(cipher,times(1)).decrypt(1,"store","encrypted");
             release.countDown();refresh.get(5,TimeUnit.SECONDS);
         } finally {release.countDown();executor.shutdownNow();executor.awaitTermination(5,TimeUnit.SECONDS);}
+    }
+
+    @Test
+    void concurrentCatalogMissesShareOneFetchAndKeepPriceObservationsOnRawLines() throws Exception {
+        prepare();
+        var approved = bill("approved");
+        var raw = new ScrapModels.Line("1", "110", "", "鸡肉", "", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN);
+        stored.set(cached(approved, NativeReplies.scrap(approved, List.of(raw), null).rawResponseJson()));
+        var catalog = NativeReplies.catalog(List.of(new ScrapModels.Material("110", "M1", "目录名称", "千克")), null);
+        var persisted = new AtomicReference<String>();
+        when(documents.saveCatalog(eq(1L), eq(11L), anyString())).thenAnswer(call -> {
+            persisted.set(call.getArgument(2));
+            return 1;
+        });
+        var entered = new CountDownLatch(1);
+        var secondRead = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(documents.catalog(1, 11)).thenAnswer(call -> {
+            if (entered.getCount() == 0) {
+                secondRead.countDown();
+            }
+            return persisted.get();
+        });
+        when(gateway.catalog(any(), anyString())).thenAnswer(call -> {
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Catalog request was not released");
+            }
+            return catalog;
+        });
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> service.summarize(1, 11, List.of("1001")));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var second = executor.submit(() -> service.summarize(1, 11, List.of("1001")));
+                assertThat(secondRead.await(5, TimeUnit.SECONDS)).isTrue();
+                release.countDown();
+                var displayed = first.get(5, TimeUnit.SECONDS).goods().getFirst();
+                assertThat(displayed.code()).isEqualTo("M1");
+                assertThat(displayed.unit()).isEqualTo("千克");
+                assertThat(second.get(5, TimeUnit.SECONDS).goods()).containsExactly(displayed);
+            } finally {
+                release.countDown();
+            }
+        }
+        verify(gateway).catalog(any(), anyString());
+        verify(prices, times(2)).observeScrap(argThat(sources -> {
+            var line = sources.getFirst().lines().getFirst();
+            return line.code().isEmpty() && line.unit().isEmpty();
+        }));
+    }
+
+    @Test
+    void pendingBillsUseOneCatalogForTheResultWithoutSavingIt() {
+        prepare();
+        var first = bill("approving");
+        var second = bill("1002", "approving");
+        listings.remember(account, List.of(first, second));
+        var raw = new ScrapModels.Line("1", "110", "", "鸡肉", "", BigDecimal.ONE, null, null);
+        when(gateway.detail(any(), anyString(), any())).thenAnswer(call ->
+                NativeReplies.scrap(call.getArgument(2), List.of(raw), null));
+        when(gateway.catalog(any(), anyString())).thenReturn(NativeReplies.catalog(
+                List.of(new ScrapModels.Material("110", "M1", "目录名称", "千克")), null));
+
+        var result = service.summarize(1, 11, List.of(first.id(), second.id()));
+        assertThat(result.goods().getFirst().quantity()).isEqualByComparingTo("2");
+        verify(gateway).catalog(any(), anyString());
+        verify(documents, never()).saveCatalog(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void concurrentCacheWinnerIsReusedInsteadOfReportingAMismatch() {
+        prepare();
+        var approved = bill("approved");
+        var original = NativeReplies.scrap(approved, List.of(new ScrapModels.Line(
+                "1", "110", "M1", "鸡肉", "千克", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN)), null);
+        stored.set(cached(approved, null));
+        when(gateway.detail(any(), anyString(), any())).thenReturn(original);
+        when(documents.cache(eq(1L), eq(11L), eq("1001"), anyString())).thenAnswer(call -> {
+            stored.set(cached(approved, original.rawResponseJson()));
+            return 0;
+        });
+
+        var result = service.summarize(1, 11, List.of("1001"));
+        assertThat(result.cachedCount()).isEqualTo(1);
+        assertThat(result.goods().getFirst().quantity()).isEqualByComparingTo("1");
     }
 }

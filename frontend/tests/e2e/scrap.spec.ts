@@ -1,7 +1,7 @@
 import { selectStore } from './helpers/store-selection'
 import { expect, test, type Page } from '@playwright/test'
 import type { ScrapBill, ScrapLine } from '../../src/types/scrap'
-import { scrapPricedTotal } from '../../src/utils/scrap'
+import { scrapPricedTotal, scrapStatus } from '../../src/utils/scrap'
 import { formatAmount } from '../../src/utils/demand-price'
 
 test.beforeEach(async ({ page }) => {
@@ -10,6 +10,12 @@ test.beforeEach(async ({ page }) => {
 
 const accounts = [11, 22].map(id => ({ id, username: 'store-' + id, remark: '门店' + id, createdAt: '', updatedAt: '' }))
 const pricedLine = (values: Partial<ScrapLine> = {}): ScrapLine => ({ id: '1', materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: '1', price: '1', amount: null, ...values })
+
+test('报废状态使用固定译名，未知状态保留文本', () => {
+  expect(scrapStatus('reviewing')).toBe('督导审批中')
+  expect(scrapStatus('constructor')).toBe('constructor')
+  expect(scrapStatus('')).toBe('未标注')
+})
 
 test('有单价合计精确累加，保留原始金额，排除缺价并区分真实零金额', () => {
   const total = scrapPricedTotal([
