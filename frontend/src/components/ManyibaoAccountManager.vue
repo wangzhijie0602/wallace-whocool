@@ -51,26 +51,33 @@ const secretName = ref('')
 const secret = ref('')
 const secretLoading = ref(false)
 const secretError = ref('')
-let secretRequest = 0
-let listRequest = 0
+const passwordVisibleMs = 30_000
+let secretRequest: AbortController | undefined
+let listRequest: AbortController | undefined
 let secretTimer: ReturnType<typeof setTimeout> | undefined
 
 async function load() {
-  const request = ++listRequest
+  listRequest?.abort()
+  const request = new AbortController()
+  listRequest = request
+  const { signal } = request
   loading.value = true
   error.value = ''
   try {
-    const { data } = await manyibaoApi.list(page.value, appliedQuery.value)
-    if (request !== listRequest) return
+    const { data } = await manyibaoApi.list(page.value, appliedQuery.value, signal)
+    if (signal.aborted) return
     accounts.value = data.items
     total.value = data.total
   } catch (cause) {
-    if (request === listRequest) {
+    if (!signal.aborted) {
       accounts.value = []
       error.value = errorMessage(cause)
     }
   } finally {
-    if (request === listRequest) loading.value = false
+    if (listRequest === request) {
+      listRequest = undefined
+      loading.value = false
+    }
   }
 }
 
@@ -113,8 +120,14 @@ async function save() {
   }
   busy.value = true
   try {
-    const [provinceCode, cityCode = ''] = form.region.split('/')
-    const body = { username: form.username.trim(), password: form.password, remark: form.remark, provinceCode: provinceCode!, cityCode }
+    const [provinceCode = '', cityCode = ''] = form.region.split('/')
+    const body = {
+      username: form.username.trim(),
+      password: form.password,
+      remark: form.remark,
+      provinceCode,
+      cityCode,
+    }
     if (editId.value === null) await manyibaoApi.create(body)
     else await manyibaoApi.update(editId.value, body)
     editing.value = false
@@ -134,8 +147,10 @@ async function save() {
 }
 
 function clearSecret() {
-  ++secretRequest
+  secretRequest?.abort()
+  secretRequest = undefined
   clearTimeout(secretTimer)
+  secretTimer = undefined
   secret.value = ''
   secretName.value = ''
   secretError.value = ''
@@ -147,19 +162,24 @@ async function showPassword(account: ManyibaoAccount) {
   secretName.value = account.username
   secretDialog.value = true
   secretLoading.value = true
-  const request = secretRequest
+  const request = new AbortController()
+  secretRequest = request
+  const { signal } = request
   try {
-    const { data } = await manyibaoApi.password(account.id)
-    if (request !== secretRequest || !secretDialog.value) return
+    const { data } = await manyibaoApi.password(account.id, signal)
+    if (signal.aborted || !secretDialog.value) return
     secret.value = data.password
     secretTimer = setTimeout(() => {
       secretDialog.value = false
       clearSecret()
-    }, 30000)
+    }, passwordVisibleMs)
   } catch (cause) {
-    if (request === secretRequest) secretError.value = errorMessage(cause)
+    if (!signal.aborted) secretError.value = errorMessage(cause)
   } finally {
-    if (request === secretRequest) secretLoading.value = false
+    if (secretRequest === request) {
+      secretRequest = undefined
+      secretLoading.value = false
+    }
   }
 }
 
@@ -198,7 +218,7 @@ onMounted(() => {
   void load()
 })
 onBeforeUnmount(() => {
-  ++listRequest
+  listRequest?.abort()
   clearSecret()
   clearForm()
 })

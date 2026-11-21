@@ -785,6 +785,11 @@ class WallaceWhocoolApplicationTests {
             }
             String encrypted = jdbc.queryForObject("SELECT password_ciphertext FROM manyibao_accounts WHERE id = ?", String.class, id);
             assertThat(encrypted).startsWith("v1:").doesNotContain("legacy-secret");
+            var metadata = Map.of("username", "shop_1", "remark", "更新备注", "provinceCode", "11", "cityCode", "");
+            assertThat(browser.request("PUT", path + "/" + id, metadata, true).status()).isEqualTo(200);
+            String preserved = jdbc.queryForObject(
+                    "SELECT password_ciphertext FROM manyibao_accounts WHERE id = ?", String.class, id);
+            assertThat(preserved).isEqualTo(encrypted);
             assertThat(jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id = ?", Long.class, id)).isEqualTo(owner);
             assertThat(browser.request("POST", path, Map.of("username", "shop-2", "password", "secret2", "ownerId", adminId), true).status()).isEqualTo(201);
             var list = browser.request("GET", path, null, false);

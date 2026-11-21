@@ -79,7 +79,9 @@ async function setup(
     const entry = entries.find((value) => value.id === id)
     if (match[2]) {
       if (options.delaySecret) await secretGate
-      return route.fulfill({ json: { password: entry?.password } })
+      return route.fulfill({ json: { password: entry?.password } }).catch(error => {
+        if (!options.delaySecret) throw error
+      })
     }
     if (method === 'DELETE') {
       entries = entries.filter((value) => value.id !== id)
@@ -227,14 +229,21 @@ test('支持备注搜索、分页及加载失败重试', async ({ page }) => {
   ).toBeVisible()
 })
 
-test('关闭密码弹窗后迟到的响应不会重新显示密码', async ({ page }) => {
+test('关闭密码弹窗会取消请求并清除显示状态', async ({ page }) => {
   const fixture = await setup(page, { count: 1, delaySecret: true })
   await page.goto('/manyibao-accounts')
+  const pending = page.waitForRequest('**/api/manyibao-accounts/1/password')
   await page.getByRole('button', { name: '查看密码' }).click()
+  const request = await pending
+  const cancelled = page.waitForEvent('requestfailed', { predicate: failed => failed === request })
   const secret = page.getByRole('dialog', { name: '查看满意堡密码' })
-  await expect(secret.getByRole('status')).toContainText('正在读取密码')
-  await secret.getByRole('button', { name: '关闭', exact: true }).click()
-  fixture.releaseSecret()
+  try {
+    await expect(secret.getByRole('status')).toContainText('正在读取密码')
+    await secret.getByRole('button', { name: '关闭', exact: true }).click()
+    await cancelled
+  } finally {
+    fixture.releaseSecret()
+  }
   await expect(secret).not.toBeVisible()
   await expect(page.getByLabel('保存的密码')).toHaveValue('')
 })

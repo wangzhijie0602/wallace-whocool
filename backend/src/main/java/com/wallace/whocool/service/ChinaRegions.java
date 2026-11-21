@@ -1,6 +1,7 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -12,29 +13,40 @@ import tools.jackson.databind.json.JsonMapper;
 /** 前后端共用同一份离线省市数据，避免任意编码或跨省城市写入账号。 */
 @Component
 public final class ChinaRegions {
-    private final Map<String, Set<String>> provinces = new HashMap<>();
-    private final Map<String, String> names = new HashMap<>();
+    private final Map<String, Set<String>> provinces;
+    private final Map<String, String> names;
 
     public ChinaRegions(JsonMapper json) {
+        Map<String, Set<String>> provinceCities = new HashMap<>();
+        Map<String, String> regionNames = new HashMap<>();
         try (var input = ChinaRegions.class.getResourceAsStream("/china-regions.json")) {
-            if (input == null) throw new IllegalStateException("Missing china-regions.json");
+            if (input == null) {
+                throw new IllegalStateException("Missing china-regions.json");
+            }
             for (var province : json.readTree(input)) {
-                names.put(province.path("code").asString(), province.path("name").asString());
+                String provinceCode = province.path("code").asString();
+                regionNames.put(provinceCode, province.path("name").asString());
                 var cities = new HashSet<String>();
                 for (var city : province.path("children")) {
-                    cities.add(city.path("code").asString());
-                    names.put(city.path("code").asString(), city.path("name").asString());
+                    String cityCode = city.path("code").asString();
+                    cities.add(cityCode);
+                    regionNames.put(cityCode, city.path("name").asString());
                 }
-                provinces.put(province.path("code").asString(), Set.copyOf(cities));
+                provinceCities.put(provinceCode, Set.copyOf(cities));
             }
-        } catch (java.io.IOException error) {
+        } catch (IOException error) {
             throw new IllegalStateException("Cannot load china-regions.json", error);
         }
+        provinces = Map.copyOf(provinceCities);
+        names = Map.copyOf(regionNames);
     }
 
+    /** 仅接受已知省份及其下属城市。城市为 null 时校验省级选项。 */
     public void validate(String province, String city) {
-        if (province != null && provinces.containsKey(province)
-                && (city == null || provinces.get(province).contains(city))) return;
+        Set<String> cities = province == null ? null : provinces.get(province);
+        if (cities != null && (city == null || cities.contains(city))) {
+            return;
+        }
         throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ACCOUNT_REGION", "请选择有效的省份及其下属城市");
     }
 

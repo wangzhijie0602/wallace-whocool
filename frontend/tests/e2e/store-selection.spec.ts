@@ -135,7 +135,7 @@ test('禁用本地存储仍可跨页面共享门店', async ({ page }) => {
   await expect(selector(page)).toHaveAttribute('data-store-id', '22')
 })
 
-test('换账号后忽略旧账号迟到的门店列表', async ({ page }) => {
+test('换账号时取消旧账号的门店列表请求', async ({ page }) => {
   await setup(page)
   let release = () => {}, requested = false
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -146,14 +146,14 @@ test('换账号后忽略旧账号迟到的门店列表', async ({ page }) => {
     await route.fulfill({ json: { items: [{ id: 11, username: 'old-store', remark: '旧账号门店', createdAt: '', updatedAt: '' }], total: 1 } }).catch(() => {})
   })
   try {
+    const firstRequest = page.waitForRequest(/\/api\/manyibao-accounts\?/)
     await page.goto('/')
-    await expect.poll(() => requested).toBe(true)
+    const request = await firstRequest
+    const cancelled = page.waitForEvent('requestfailed', { predicate: failed => failed === request })
     await login(page, 4)
     await expect(selector(page)).toHaveAttribute('data-store-id', '33')
-    const lateResponse = page.waitForResponse(/\/api\/manyibao-accounts\?/)
+    await cancelled
     release()
-    await (await lateResponse).finished()
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await selector(page).click()
     await expect(storeMenu(page).getByRole('menuitem', { name: /旧账号门店/ })).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -161,6 +161,23 @@ test('换账号后忽略旧账号迟到的门店列表', async ({ page }) => {
     expect(await page.evaluate(() => localStorage.getItem('wallace-whocool:store:3'))).toBeNull()
     expect(await page.evaluate(() => localStorage.getItem('wallace-whocool:store:4'))).toBe('44')
   } finally { release() }
+})
+
+test('刷新不存在的显式门店链接时不发送其他门店的业务查询', async ({ page }) => {
+  const fixture = await setup(page)
+  const unavailable = page.getByText('该满意堡账号不存在或无权访问，请重新选择。', { exact: true }).first()
+  await page.goto('/demand?accountId=99')
+  await expect(unavailable).toBeVisible()
+  await expect(selector(page)).toHaveAttribute('data-store-id', '')
+  expect(fixture.calls).toHaveLength(0)
+
+  await page.getByRole('button', { name: '重新加载门店', exact: true }).click()
+  await expect(unavailable).toBeVisible()
+  await expect(selector(page)).toHaveAttribute('data-store-id', '')
+  expect(fixture.calls).toHaveLength(0)
+
+  await selectStore(page, '22')
+  await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'demand/records', account: 22 })
 })
 
 test('门店列表加载失败可重试，不误提示需要添加账号', async ({ page }) => {

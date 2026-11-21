@@ -2,10 +2,16 @@ package com.wallace.whocool;
 
 import com.wallace.whocool.service.ManyibaoPasswordCipher;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ManyibaoPasswordCipherTests {
     @TempDir Path directory;
@@ -27,6 +33,28 @@ class ManyibaoPasswordCipherTests {
         changed[changed.length - 1] ^= 1;
         assertThatThrownBy(() -> first.decrypt(12, "门店账号", "v1:" + Base64.getEncoder().encodeToString(changed)))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void concurrentFirstStartupReusesThePublishedKey() throws Exception {
+        Path key = directory.resolve("parallel.key");
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var pending = new ArrayList<Future<ManyibaoPasswordCipher>>();
+            for (int index = 0; index < 12; index++) {
+                pending.add(executor.submit(() -> {
+                    start.await();
+                    return new ManyibaoPasswordCipher("", key.toString());
+                }));
+            }
+            start.countDown();
+            var primary = pending.getFirst().get(10, TimeUnit.SECONDS);
+            String encrypted = primary.encrypt(12, "门店账号", "sample-password");
+            for (var task : pending) {
+                assertThat(task.get(10, TimeUnit.SECONDS).decrypt(12, "门店账号", encrypted))
+                        .isEqualTo("sample-password");
+            }
+        }
     }
 
     @Test
