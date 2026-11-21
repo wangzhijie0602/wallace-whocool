@@ -2,7 +2,13 @@ package com.wallace.whocool.service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /** 仅用明确的整数包装关系，在上游小数的半个末位误差内还原包装数。 */
@@ -24,8 +30,13 @@ final class DeliveryPackagingQuantity {
             if(count.compareTo(BigDecimal.ONE)<=0 || count.precision()>9)continue;
             String key=matches.group(3)+":"+matches.group(2);
             BigDecimal previous=definitions.putIfAbsent(key,count);
-            if(previous!=null && previous.compareTo(count)!=0)return new Result(original,"");
-            graph.computeIfAbsent(matches.group(3),ignored->new ArrayList<>()).add(new Edge(matches.group(2),count));
+            if (previous == null) {
+                // 同一规格可能重复列出相同关系，每条换算边只需遍历一次。
+                graph.computeIfAbsent(matches.group(3), ignored -> new ArrayList<>())
+                        .add(new Edge(matches.group(2), count));
+            } else if (previous.compareTo(count) != 0) {
+                return new Result(original, "");
+            }
         }
         BigDecimal tolerance=BigDecimal.ONE.scaleByPowerOfTen(-scale).divide(BigDecimal.valueOf(2));
         Map<BigDecimal,String> candidates=new TreeMap<>();

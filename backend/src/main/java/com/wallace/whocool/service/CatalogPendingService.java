@@ -1,11 +1,19 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
-import java.util.*;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -16,11 +24,14 @@ public class CatalogPendingService {
     public CatalogPendingService(JdbcTemplate jdbc,CatalogAdministrationService catalog,JsonMapper json) {
         this.jdbc=jdbc;this.catalog=catalog;this.json=json;
     }
-    public CatalogAdministrationService.Page list(long actor,int page,int size,String query,String targetTable) {
+    /** 以同一数据库快照读取待完善资料的总数与当前页，避免并发完成时分页结果不一致。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public CatalogAdministrationService.Page list(long actor, int page, int size, String query, String targetTable) {
         var tables=catalog.tables(actor);
         if(page<1 || page>1000000 || size<1 || size>100 || query==null || query.length()>200)
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","分页或搜索条件不符合要求");
-        if(!targetTable.isEmpty() && tables.stream().noneMatch(table -> table.editable() && table.name().equals(targetTable)))
+        if (targetTable == null || (!targetTable.isEmpty()
+                && tables.stream().noneMatch(table -> table.editable() && table.name().equals(targetTable))))
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","待完善资料类型不符合要求");
         String pattern="%"+query.strip().replace("!","!!").replace("%","!%").replace("_","!_")+"%";
         String where=" WHERE (data::text ILIKE ? ESCAPE '!' OR target_table ILIKE ? ESCAPE '!')";
@@ -30,9 +41,17 @@ public class CatalogPendingService {
             args.add(targetTable);
         }
         long total=jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items"+where,Long.class,args.toArray());
+        if (total == 0) {
+            return new CatalogAdministrationService.Page(List.of(), total, page, size);
+        }
         args.add(size);
         args.add((long)(page-1)*size);
-        var rows=jdbc.query("SELECT *,xmin::text AS version FROM catalog_pending_items"+where+" ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+        String sql = """
+                SELECT id, target_table, record_key, data, missing_fields, action, source_json, created_at,
+                       xmin::text AS version
+                FROM catalog_pending_items
+                """ + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
+        var rows = jdbc.query(sql,
             (rs,index)->{
                 var table=CatalogTables.require(rs.getString("target_table"));
                 Map<String,String> data=stringMap(rs.getString("data")),key=stringMap(rs.getString("record_key"));
@@ -41,8 +60,12 @@ public class CatalogPendingService {
                 row.put("target_table",table.name());row.put("target_label",table.label());
                 row.put("record_code",String.join(" / ",key.values()));
                 row.put("record_name",List.of("name","delivery_name","material_name","product_code").stream().map(data::get).filter(Objects::nonNull).findFirst().orElse(""));
-                var missing=json.readValue(rs.getString("missing_fields"),List.class);
-                String missingLabels=table.fields().stream().filter(field->missing.contains(field.name())).map(CatalogTables.Field::label).collect(java.util.stream.Collectors.joining("、"));
+                List<String> missing = json.readTree(rs.getString("missing_fields")).valueStream()
+                        .map(JsonNode::asString).toList();
+                String missingLabels = table.fields().stream()
+                        .filter(field -> missing.contains(field.name()))
+                        .map(CatalogTables.Field::label)
+                        .collect(Collectors.joining("、"));
                 row.put("missing_labels",missingLabels.isEmpty()?"待管理员确认":missingLabels);
                 if(rs.getString("source_json")!=null) {
                     var source=json.readTree(rs.getString("source_json"));
@@ -52,14 +75,16 @@ public class CatalogPendingService {
                     row.put("source_label",(demandSource?"要货：":"盘点：")+source.path("storeName").asString("")+" · "+source.path("date").asString("")+" · "+source.path("billNo").asString(""));
                 }
                 row.put("data_json",json.writeValueAsString(data));row.put("keys_json",json.writeValueAsString(key));
-                row.put("created_at",rs.getObject("created_at",java.time.OffsetDateTime.class).toString());
+                row.put("created_at", rs.getObject("created_at", OffsetDateTime.class).toString());
                 return row;
             },args.toArray());
         return new CatalogAdministrationService.Page(rows,total,page,size);
     }
+    /** 校验草稿版本并处理正式资料，成功后在同一事务中移除草稿。 */
     @Transactional
     public void complete(long actor,long id,CatalogAdministrationService.Mutation request) {
         catalog.tables(actor);
+        // 与要货上报取得相同的锁，防止完成过程中又生成同一条待完善资料。
         jdbc.execute("LOCK TABLE catalog_pending_items IN SHARE ROW EXCLUSIVE MODE");
         var rows=jdbc.queryForList("SELECT target_table,record_key::text AS record_key,action,base_version,xmin::text AS version FROM catalog_pending_items WHERE id=? FOR UPDATE",id);
         if(rows.isEmpty() || request==null || !Objects.equals(rows.getFirst().get("version"),request.version()))
@@ -90,6 +115,7 @@ public class CatalogPendingService {
             return;
         }
         var existing=current.getFirst();
+        // 上报后正式资料可能已有更新，只允许填充当前仍为空的字段。
         var missing=required.stream().filter(field -> !hasText((String)existing.get(field))).toList();
         if (missing.isEmpty()) return;
         requireSupplierFields(submitted,missing);

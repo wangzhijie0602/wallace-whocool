@@ -2,7 +2,15 @@ package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,9 +29,14 @@ public class CatalogRecipeService {
         authorization.requireAuthority(actor, "catalog:manage");
     }
     static ApiException error(HttpStatus status,String code,String message) {return new ApiException(status,code,message);}
-    static void lockProducts(JdbcTemplate jdbc,Collection<String> codes) {
-        var ordered=codes.stream().filter(Objects::nonNull).distinct().sorted().toList();
-        if (!ordered.isEmpty()) jdbc.queryForList("SELECT code FROM catalog_products WHERE code IN ("+String.join(",",Collections.nCopies(ordered.size(),"?"))+") ORDER BY code FOR UPDATE",String.class,ordered.toArray());
+    /** 跨商品移动配方行时按数据库编码顺序加锁，与整份保存使用同一个锁。 */
+    static void lockProducts(JdbcTemplate jdbc, Collection<String> codes) {
+        var uniqueCodes = codes.stream().filter(Objects::nonNull).distinct().toList();
+        if (!uniqueCodes.isEmpty()) {
+            String placeholders = String.join(",", Collections.nCopies(uniqueCodes.size(), "?"));
+            jdbc.queryForList("SELECT code FROM catalog_products WHERE code IN (" + placeholders
+                    + ") ORDER BY code FOR UPDATE", String.class, uniqueCodes.toArray());
+        }
     }
     @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public CatalogAdministrationService.Page list(long actor,int page,int size,String query) {
@@ -32,6 +45,9 @@ public class CatalogRecipeService {
         String pattern=pattern(query);
         String where=" WHERE recipe_line_count>0 AND (code ILIKE ? ESCAPE '!' OR name ILIKE ? ESCAPE '!' OR recipe_summary ILIKE ? ESCAPE '!')";
         long total=jdbc.queryForObject("SELECT count(*) FROM catalog_product_recipes"+where,Long.class,pattern,pattern,pattern);
+        if (total == 0) {
+            return new CatalogAdministrationService.Page(List.of(), total, page, size);
+        }
         var rows=jdbc.query("SELECT code AS product_code,name AS product_name,recipe_summary,recipe_line_count::text,recipe_version FROM catalog_product_recipes"+where+" ORDER BY code LIMIT ? OFFSET ?",(rs,n)-> {
             Map<String,String> row=new LinkedHashMap<>();
             for(String key:List.of("product_code","product_name","recipe_summary","recipe_line_count","recipe_version")) row.put(key,rs.getString(key));
@@ -59,6 +75,7 @@ public class CatalogRecipeService {
         },code);
         return new Snapshot(code,(String)products.getFirst().get("name"),(String)products.getFirst().get("recipe_version"),rows);
     }
+    /** 以锁内配方快照校验版本和条目标识，整份保存失败时回滚所有条目。 */
     @Transactional
     public void replace(long actor,String code,Save request) {
         admin(actor);
@@ -72,8 +89,7 @@ public class CatalogRecipeService {
         for(var line:request.lines()) {
             if(line==null || line.materialCode()==null || line.materialCode().isBlank() || line.materialCode().length()>4000) throw error(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","请选择物料");
             if(line.id()!=null && (!known.contains(line.id()) || !retained.add(line.id()))) throw error(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","配方记录无效");
-            try {var qty=new BigDecimal(line.quantity());if(qty.signum()<0 || qty.precision()>28 || Math.abs(qty.scale())>8) throw new NumberFormatException();quantities.add(qty);}
-            catch(NumberFormatException | NullPointerException ex) {throw error(HttpStatus.BAD_REQUEST,"INVALID_REQUEST","用量须为非负数，最多8位小数");}
+            quantities.add(CatalogAdministrationService.parseDecimal(line.quantity(), "用量", false));
         }
         try {
             for(String id:known) if(!retained.contains(id)) jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code=? AND id::text=?",code,id);

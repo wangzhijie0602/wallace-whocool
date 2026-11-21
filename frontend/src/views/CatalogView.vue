@@ -5,7 +5,7 @@ import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, El
 import { useMediaQuery } from '../composables/useMediaQuery'
 import CatalogRecipeEditor from '../components/CatalogRecipeEditor.vue'
 import AppShell from '../layouts/AppShell.vue'
-import { catalogApi, type CatalogChoice, type CatalogRow, type CatalogTable } from '../api/catalog'
+import { CATALOG_PAGE_SIZE, catalogApi, type CatalogChoice, type CatalogRow, type CatalogTable } from '../api/catalog'
 import { errorMessage } from '../api/errors'
 import { formatUnitPrice } from '../utils/demand-price'
 import { useAuthStore } from '../stores/auth'
@@ -184,8 +184,9 @@ async function load() {
     if (id !== requestId || !canManageCatalog.value) return
     rows.value = result.data.items
     total.value = result.data.total
-    if (page.value > 1 && rows.value.length === 0) {
-      page.value = Math.max(1, Math.ceil(total.value / 20))
+    const lastPage = Math.max(1, Math.ceil(total.value / CATALOG_PAGE_SIZE))
+    if (rows.value.length === 0 && page.value > lastPage) {
+      page.value = lastPage
       await load()
     }
   } catch (cause) {
@@ -233,7 +234,11 @@ function open(row: CatalogRow | null) {
   supplierSearchError.value = ''
   supplierSearchLoading.value = false
   form.value = Object.fromEntries((editor.value?.fields || []).filter(field => field.editable).map(field => [field.name, initial[field.name] ?? '']))
-  if (editor.value?.name === 'catalog_products') form.value.status = initial.status_override || initial.status || 'AUTO'
+  if (editor.value?.name === 'catalog_products') {
+    // 正式列表的 status 是计算后的展示值。草稿中的 status 可以是手工覆盖值。
+    const override = isPending.value ? initial.status : initial.status_override
+    form.value.status = override && statuses.value.includes(override) ? override : 'AUTO'
+  }
   dialog.value = true
   materialSearchId++
   deliveryMaterials.value = []
@@ -379,7 +384,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
             </template>
           </ElTableColumn>
         </ElTable>
-        <div class="catalog-pagination"><ElPagination v-model:current-page="page" :page-size="20" :total="total" layout="prev, pager, next" :pager-count="5" :disabled="loading || busy" @current-change="load" /></div>
+        <div class="catalog-pagination"><ElPagination v-model:current-page="page" :page-size="CATALOG_PAGE_SIZE" :total="total" layout="prev, pager, next" :pager-count="5" :disabled="loading || busy" @current-change="load" /></div>
       </section>
       <ElDialog v-model="dialog" :title="isPending ? `补充${editor?.label || ''}资料` : `${active?.editable ? (selected ? '编辑' : '新增') : '查看'}${active?.label || ''}`" width="640px" class="catalog-dialog responsive-dialog management-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
         <template v-if="editor?.editable">

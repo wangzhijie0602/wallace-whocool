@@ -3,6 +3,7 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.common.ApiException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CatalogAdministrationService {
+    private static final int MAX_FIELD_LENGTH = 4_000;
+    private static final int MAX_DECIMAL_PRECISION = 28;
+    private static final int MAX_DECIMAL_SCALE = 8;
     static final List<String> DELIVERY_SUPPLIER_FIELDS=List.of("supplier_name","contact_phone","storage_condition");
     public record Page(List<Map<String,String>> items, long total, int page, int size) {}
     public record Mutation(Map<String,String> keys, Map<String,String> values, String version) {}
@@ -56,6 +60,9 @@ public class CatalogAdministrationService {
         }
         String relation=products ? "catalog_product_recipes" : name;
         long count=jdbc.queryForObject("SELECT count(*) FROM "+relation+where,Long.class,args.toArray());
+        if (count == 0) {
+            return new Page(List.of(), count, page, size);
+        }
         args.add(size); args.add((long)(page-1)*size);
         var items=jdbc.query("SELECT "+columns(table)+(products ? ",version,status_override,recipe_line_count::text,recipe_summary" : ",xmin::text AS version")+" FROM "+relation+where+" ORDER BY "+String.join(",",table.keys())+" LIMIT ? OFFSET ?",
             (rs,index) -> {
@@ -137,7 +144,9 @@ public class CatalogAdministrationService {
         for (var field:allowed) {
             String value=request.values().get(field.name());
             if (value!=null) value=value.strip();
-            if (value!=null && value.length()>4000) invalid(field.label()+"不能超过4000个字符");
+            if (value != null && value.length() > MAX_FIELD_LENGTH) {
+                invalid(field.label() + "不能超过" + MAX_FIELD_LENGTH + "个字符");
+            }
             if (field.required() && (value==null || value.isEmpty())) invalid("请填写"+field.label());
             Object parsed=value==null || value.isEmpty() ? null : value;
             if(field.name().equals("status") && parsed!=null && !CatalogTables.SPECIAL_STATUSES.contains(parsed)) invalid("请选择自动记录状态或已有特殊状态，记录状态由配方决定");
@@ -147,24 +156,44 @@ public class CatalogAdministrationService {
                 } else if (parsed==null || !List.of("常温","冷冻").contains(parsed)) invalid("保存条件只能选择常温或冷冻");
             }
             if ("decimal".equals(field.type())) {
-                try {
-                    var number=new BigDecimal(value);
-                    if (number.precision()>28 || Math.abs(number.scale())>8 || number.signum()<0 ||
-                        (field.name().equals("conversion_factor") && number.signum()==0)) throw new NumberFormatException();
-                    parsed=number;
-                } catch (NumberFormatException ex) { invalid(field.label()+"须为有效非负数，换算系数须大于零，最多8位小数"); }
+                parsed = parseDecimal(value, field.label(), field.name().equals("conversion_factor"));
             }
             result.put(field.name(),parsed);
         }
         return result;
     }
 
+    /** 逐行编辑和整份配方保存使用相同的精度及范围校验。 */
+    static BigDecimal parseDecimal(String value, String label, boolean requirePositive) {
+        if (value != null && value.length() <= MAX_FIELD_LENGTH) {
+            try {
+                BigDecimal number = new BigDecimal(value);
+                int minimumSign = requirePositive ? 1 : 0;
+                if (number.precision() <= MAX_DECIMAL_PRECISION
+                        && number.scale() >= -MAX_DECIMAL_SCALE && number.scale() <= MAX_DECIMAL_SCALE
+                        && number.signum() >= minimumSign) {
+                    return number;
+                }
+            } catch (NumberFormatException ignored) {
+                // 文本无法解析时与超出范围使用同一个表单错误。
+            }
+        }
+        String range = requirePositive ? "大于零的数" : "非负数";
+        throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                label + "须为有效" + range + "，最多" + MAX_DECIMAL_SCALE + "位小数");
+    }
+
     private String keys(CatalogTables.Table table, Mutation request, List<Object> parameters) {
-        if (request==null || request.keys()==null || !request.keys().keySet().equals(new java.util.HashSet<>(table.keys())) ||
+        if (request==null || request.keys()==null || !request.keys().keySet().equals(new HashSet<>(table.keys())) ||
             request.version()==null || !request.version().matches("[0-9]{1,10}")) invalid("记录凭证已失效，请刷新后重试");
         for (String key:table.keys()) {
             String value=request.keys().get(key);
-            if (!(table.name().equals("catalog_delivery_options") && key.equals("delivery_unit")) && (value==null || value.isBlank()) || (value!=null && value.length()>4000)) invalid("记录编码无效");
+            // V20 前存在空配送单位的历史行，需要用空键精确定位。
+            boolean legacyUnit = table.name().equals("catalog_delivery_options") && key.equals("delivery_unit");
+            if ((!legacyUnit && (value == null || value.isBlank()))
+                    || (value != null && value.length() > MAX_FIELD_LENGTH)) {
+                invalid("记录编码无效");
+            }
             parameters.add(value);
         }
         parameters.add(request.version());

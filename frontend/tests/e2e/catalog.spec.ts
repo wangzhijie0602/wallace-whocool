@@ -137,7 +137,11 @@ test('admin 可以搜索、翻页和增删改，编辑不会改变编码', async
   await expect(page.getByRole('dialog').locator('.el-form-item').filter({has:page.getByRole('textbox',{name:'商品编码',exact:true})})).toHaveClass(/is-required/)
   await page.screenshot({path:path.resolve(process.cwd(),'../tmp/catalog-readonly-code.png'),fullPage:true,animations:'disabled'})
   await page.getByRole('textbox',{name:'商品名称',exact:true}).fill('香辣鸡腿堡修订')
+  const saved = page.waitForRequest(request =>
+    request.method() === 'PUT' && request.url().endsWith('/admin/catalog/catalog_products'),
+  )
   await page.getByRole('button',{name:'保存',exact:true}).click()
+  expect((await saved).postDataJSON().values.status).toBeNull()
   await expect(page.getByRole('cell',{name:'香辣鸡腿堡修订',exact:true})).toBeVisible()
   await page.getByRole('textbox',{name:'搜索资料'}).fill('')
   await page.getByRole('button',{name:'搜索',exact:true}).click()
@@ -304,6 +308,34 @@ test('新增配方的商品可按名称和编码搜索，候选仅展示本次�
   await page.getByRole('option', { name: '测试商品 21（010100021）', exact: true }).click()
   await expect(dialog.locator('.el-select').first()).toContainText('测试商品 21（010100021）')
   await expect(dialog.getByRole('button', { name: '添加物料', exact: true })).toBeEnabled()
+})
+
+test('等待配方详情时关闭编辑器，重新打开后仍能选择商品', async ({ page }) => {
+  await setup(page)
+  let release = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/admin/catalog/recipes/010100021', async route => {
+    await gate
+    await route.fallback()
+  })
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: '配方', exact: true }).click()
+  const addRecipe = page.getByRole('button', { name: '新增配方', exact: true })
+  await addRecipe.click()
+  const dialog = page.getByRole('dialog', { name: '编辑商品配方' })
+  const product = dialog.getByRole('combobox', { name: '商品', exact: true })
+
+  try {
+    await product.fill('010100021')
+    const requested = page.waitForRequest('**/api/admin/catalog/recipes/010100021')
+    await page.getByRole('option', { name: '测试商品 21（010100021）', exact: true }).click()
+    await requested
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await addRecipe.click()
+    await expect(product).toBeEnabled()
+  } finally {
+    release()
+  }
 })
 
 test('商品搜索迟到响应不覆盖新关键词结果，关闭后不污染重新打开的候选', async ({ page }) => {

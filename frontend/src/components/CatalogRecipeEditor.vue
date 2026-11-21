@@ -92,6 +92,8 @@ watch(() => props.modelValue, opened => {
   generation++
   productQuery++; materialQuery++; materialSearch.value.clear()
   productResults.value = []; productsLoading.value = false
+  // 旧配方的请求失效后不会清理 loading，关闭时重置以便下次重新选商品。
+  loading.value = false
   if (!opened) return
   error.value = ''; code.value = ''; version.value = ''; lines.value = []; products.value = []; materials.value = []
   void choices('materials')

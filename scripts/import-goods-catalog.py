@@ -5,6 +5,7 @@ Existing output files are never overwritten with changed contents.
 """
 import argparse
 from collections import Counter
+from contextlib import closing
 from decimal import Decimal
 import hashlib
 import json
@@ -48,23 +49,29 @@ def identifier(value):
 
 
 def write_once(path, content):
-    path = Path(path)
-    if path.exists():
+    """Create the output exclusively, or accept an identical existing file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as output:
+            output.write(content)
+    except FileExistsError:
         if path.read_text(encoding="utf-8") != content:
             raise ValueError(f"Refusing to modify an existing migration/report: {path}")
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8", newline="\n")
 
 
 def generate(source, output, report_path):
     source = Path(source)
+    output = Path(output).resolve()
+    report_path = Path(report_path).resolve()
+    if len({source.resolve(), output, report_path}) != 3:
+        raise ValueError("The source workbook, SQL output, and report must use different paths")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        values_book = openpyxl.load_workbook(source, read_only=True, data_only=True)
-        formulas_book = openpyxl.load_workbook(source, read_only=True, data_only=False)
-        try:
+        with (
+            closing(openpyxl.load_workbook(source, read_only=True, data_only=True)) as values_book,
+            closing(openpyxl.load_workbook(source, read_only=True, data_only=False)) as formulas_book,
+        ):
             if set(values_book.sheetnames) != set(HEADERS):
                 raise ValueError("Unexpected worksheet set")
             data, formulas = {}, {}
@@ -78,9 +85,6 @@ def generate(source, output, report_path):
                                      if isinstance(v, str) and v.startswith("=")}
                                   for i, row in enumerate(formulas_book[name].iter_rows(min_row=5, values_only=True), 5)
                                   if i in data[name]}
-        finally:
-            values_book.close()
-            formulas_book.close()
 
     def unique_rows(sheet):
         result = {}
@@ -153,8 +157,8 @@ def generate(source, output, report_path):
         "issues": [dict(zip(["sheet", "row", "code", "message"], row)) for row in issues],
     }
     # Preflight both files before creating either of them.
-    outputs = [(Path(output), "\n\n".join(statements) + "\n"),
-               (Path(report_path), json.dumps(report, ensure_ascii=False, indent=2) + "\n")]
+    outputs = [(output, "\n\n".join(statements) + "\n"),
+               (report_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")]
     for path, content in outputs:
         if path.exists() and path.read_text(encoding="utf-8") != content:
             raise ValueError(f"Refusing to overwrite existing output: {path}")

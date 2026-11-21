@@ -27,7 +27,7 @@ V18新增一张通用表 `catalog_pending_items`，不同资料类型共用同�
 
 货物资料新增“待完善”页，显示类型、编码、名称、待补内容及时间，支持搜索和分页。只有内置admin可查看与处理。点击“补充资料”会按目标资料类型打开表单，保留已知值，编码不可修改；点击“补齐并转入正式资料”后，正式新增和移除待完善项在同一事务内完成。校验、外键、已有编码或版本冲突时不删除待完善项，不覆盖既有正式资料。商品、物料、配送、供应商及组合业务主键的配方共用该流程。
 
-管理接口：`GET /admin/catalog/pending`（分页搜索）和 `POST /admin/catalog/pending/{id}/complete`（version与完整values）。完成后再次提交返回冲突，前端要求刷新。
+管理接口：`GET /admin/catalog/pending`（分页搜索）和 `POST /admin/catalog/pending/{id}/complete`（version与完整values）。分页总数与记录来自同一个数据库快照。完成后再次提交返回冲突，前端要求刷新。
 
 ## 验证
 

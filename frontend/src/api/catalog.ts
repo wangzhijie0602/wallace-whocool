@@ -18,11 +18,15 @@ export interface CatalogTable {
   fields: CatalogField[]
 }
 export type CatalogRow = Record<string, string | null>
+/** 编辑和删除使用原行的业务键与版本，版本冲突时保留表单供用户处理。 */
 export interface CatalogMutation {
   keys?: CatalogRow
   values?: CatalogRow
   version?: string | null
 }
+export const CATALOG_PAGE_SIZE = 20
+
+/** 货物资料管理请求。用量、价格和版本以字符串传输，避免数值精度丢失。 */
 export const catalogApi = {
   completePending: (id: string, data: CatalogMutation) => http.post(`/admin/catalog/pending/${id}/complete`, data),
   statuses: () => http.get<string[]>('/admin/catalog/statuses'),
@@ -31,7 +35,9 @@ export const catalogApi = {
   saveRecipe: (code: string, version: string, lines: RecipeInput[]) => http.put(`/admin/catalog/recipes/${encodeURIComponent(code)}`, { version, lines }),
   tables: () => http.get<CatalogTable[]>('/admin/catalog/tables'),
   list: (table: string, page: number, query: string, filters: { status?: string; targetTable?: string } = {}) =>
-    http.get<Page<CatalogRow>>(table === 'catalog_pending_items' ? '/admin/catalog/pending' : `/admin/catalog/${table}`, { params: { page, size: 20, query, ...filters } }),
+    http.get<Page<CatalogRow>>(table === 'catalog_pending_items' ? '/admin/catalog/pending' : `/admin/catalog/${table}`, {
+      params: { page, size: CATALOG_PAGE_SIZE, query, ...filters },
+    }),
   create: (table: string, data: CatalogMutation) => http.post(`/admin/catalog/${table}`, data),
   update: (table: string, data: CatalogMutation) => http.put(`/admin/catalog/${table}`, data),
   remove: (table: string, data: CatalogMutation) => http.delete(`/admin/catalog/${table}`, { data }),
