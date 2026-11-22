@@ -206,6 +206,37 @@ test('a queued demand summary is visible in the bell and can be opened after rel
   expect(submitted).toBe(1)
 })
 
+test('a failed task refreshes system messages even without a live event stream', async ({ page }) => {
+  await setup(page)
+  const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
+  const timestamp = '2026-10-25T04:00:00Z'
+  let failed = false
+  let failedListReads = 0
+  await page.route('**/api/background-tasks/events', route => route.fulfill({ status: 204 }))
+  await page.route('**/api/background-tasks', route => {
+    if (failed) failedListReads++
+    return route.fulfill({ json: failed ? [{
+      id: taskId, kind: 'DEMAND_SUMMARY', accountId: 11, createdAt: timestamp, finishedAt: timestamp,
+      status: 'FAILED', unread: false, error: '上游暂时不可用',
+    }] : [] })
+  })
+  await page.route('**/api/manyibao-accounts/11/demand/summary', route => route.fulfill({ status: 202, json: { taskId } }))
+  await page.route('**/api/background-tasks/' + taskId + '/result', route => {
+    failed = true
+    return route.fulfill({
+      status: 502, headers: { 'x-background-task': taskId },
+      json: { message: '上游暂时不可用' },
+    })
+  })
+  await page.route('**/api/background-tasks/' + taskId + '/read', route => route.fulfill({ status: 204 }))
+
+  await page.goto('/demand?accountId=11&view=fetch')
+  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true }))
+    .toContainText('上游暂时不可用')
+  await expect.poll(() => failedListReads).toBeGreaterThan(0)
+})
+
 test('only an opened demand result is acknowledged in the original view or history', async ({ page }) => {
   const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
   const historyId = '62ff2636-98a2-4aaf-8e85-b014af04458d'

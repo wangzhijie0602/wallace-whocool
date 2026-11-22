@@ -44,6 +44,7 @@ const documents = computed(() => task.kind === 'INVENTORY_PAGE'
   : (result.value as InventoryDocument[] | undefined) ?? [])
 
 async function load() {
+  if (loading.value || controller.signal.aborted) return
   loading.value = true
   error.value = ''
   try {

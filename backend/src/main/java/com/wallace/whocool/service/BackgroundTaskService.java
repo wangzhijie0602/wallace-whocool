@@ -51,6 +51,8 @@ public class BackgroundTaskService {
         Output(Object value) { this(value, null); }
     }
 
+    private static final int MAX_ACTIVE_TASKS_PER_ACCOUNT = 8;
+    private static final int NOTICE_LIMIT = 50;
     private static final Logger log = LoggerFactory.getLogger(BackgroundTaskService.class);
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
@@ -83,6 +85,7 @@ public class BackgroundTaskService {
         this.events = events;
     }
 
+    /** 在门店行锁保护下去重并限制排队任务，保证并发提交共用同一个回执。 */
     @Transactional
     public Accepted submit(long owner, long account, Kind kind, Object request) {
         if (accounts.lock(owner, account) == null) throw missing();
@@ -98,7 +101,7 @@ public class BackgroundTaskService {
         Integer active = jdbc.queryForObject("""
             SELECT count(*) FROM background_tasks WHERE account_id=? AND status IN ('QUEUED', 'RUNNING')
             """, Integer.class, account);
-        if (active != null && active >= 8)
+        if (active != null && active >= MAX_ACTIVE_TASKS_PER_ACCOUNT)
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_QUEUE_FULL", "该门店还有任务正在处理，请稍后再试");
         UUID id = UUID.randomUUID();
         jdbc.update("""
@@ -109,19 +112,19 @@ public class BackgroundTaskService {
     }
 
     public List<Notice> notices(long owner) {
-        var permissions = access.findUserPermissions(owner);
-        var kinds = Arrays.stream(Kind.values()).filter(kind -> permissions.contains(kind.permission)).map(Kind::name).toList();
+        var kinds = visibleKinds(owner);
         if (kinds.isEmpty()) return List.of();
         String placeholders = String.join(", ", Collections.nCopies(kinds.size(), "?"));
         var arguments = new ArrayList<Object>();
         arguments.add(owner);
         arguments.addAll(kinds);
+        arguments.add(NOTICE_LIMIT);
         return jdbc.query("""
             SELECT id, account_id, kind, status, created_at, finished_at, read_at, error_message,
                 CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id
             FROM background_tasks WHERE owner_id=? AND kind IN (%s)
             ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') OR read_at IS NULL THEN 0 ELSE 1 END,
-                COALESCE(finished_at, created_at) DESC LIMIT 50
+                COALESCE(finished_at, created_at) DESC, id DESC LIMIT ?
             """.formatted(placeholders), (rs, row) -> new Notice(rs.getObject("id", UUID.class), rs.getLong("account_id"),
                 Kind.valueOf(rs.getString("kind")), rs.getString("status"),
                 rs.getObject("created_at", OffsetDateTime.class), rs.getObject("finished_at", OffsetDateTime.class),
@@ -129,12 +132,32 @@ public class BackgroundTaskService {
                 rs.getString("error_message"), rs.getObject("document_id", Long.class)), arguments.toArray());
     }
 
+    /** 只确认当前用户有权查看的已完成任务。已读、不可见和未知任务均按成功空操作处理。 */
     public void markRead(long owner, UUID id) {
+        var kinds = visibleKinds(owner);
+        if (kinds.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(", ", Collections.nCopies(kinds.size(), "?"));
+        var arguments = new ArrayList<Object>();
+        arguments.add(id);
+        arguments.add(owner);
+        arguments.addAll(kinds);
         int changed = jdbc.update("""
             UPDATE background_tasks SET read_at=CURRENT_TIMESTAMP
-            WHERE id=? AND owner_id=? AND finished_at IS NOT NULL AND read_at IS NULL
-            """, id, owner);
-        if (changed > 0) events.changed(owner);
+            WHERE id=? AND owner_id=? AND finished_at IS NOT NULL AND read_at IS NULL AND kind IN (%s)
+            """.formatted(placeholders), arguments.toArray());
+        if (changed > 0) {
+            events.changed(owner);
+        }
+    }
+
+    private List<String> visibleKinds(long owner) {
+        var permissions = access.findUserPermissions(owner);
+        return Arrays.stream(Kind.values())
+                .filter(kind -> permissions.contains(kind.permission))
+                .map(Kind::name)
+                .toList();
     }
 
     public String recordReceipt(long owner, long account, Kind kind, String reference) {

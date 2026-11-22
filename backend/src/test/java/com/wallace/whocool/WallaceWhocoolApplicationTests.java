@@ -199,7 +199,21 @@ class WallaceWhocoolApplicationTests {
             var notice = owner.request("GET", "/background-tasks", null, false).body().get(0);
             assertThat(notice.path("status").asString()).isEqualTo("SUCCEEDED");
             assertThat(notice.path("unread").asBoolean()).isTrue();
-            assertThat(owner.request("POST", "/background-tasks/" + taskId + "/read", null, true).status()).isEqualTo(204);
+
+            long permissionId = jdbc.queryForObject(
+                    "SELECT id FROM app_permissions WHERE code='inventory:access'", Long.class);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id=?",
+                    userRoleId, permissionId);
+            assertThat(owner.request("GET", "/background-tasks", null, false).body().size()).isZero();
+            assertThat(owner.request("GET", resultPath, null, false).status()).isEqualTo(403);
+            String readPath = "/background-tasks/" + taskId + "/read";
+            assertThat(owner.request("POST", readPath, null, true).status()).isEqualTo(204);
+            jdbc.update("INSERT INTO app_role_permissions (role_id, permission_id) VALUES (?, ?)",
+                    userRoleId, permissionId);
+            assertThat(owner.request("GET", "/background-tasks", null, false).body().get(0).path("unread").asBoolean())
+                    .isTrue();
+
+            assertThat(owner.request("POST", readPath, null, true).status()).isEqualTo(204);
             assertThat(owner.request("GET", "/background-tasks", null, false).body().get(0).path("unread").asBoolean()).isFalse();
         }
     }

@@ -36,6 +36,7 @@ public class BackgroundTaskController {
             .body(events.subscribe(user.id()));
     }
 
+    /** 未完成任务返回 202，失败任务携带回执，便于客户端关联已展示的错误。 */
     @GetMapping("/{id}/result")
     public ResponseEntity<?> result(@AuthenticationPrincipal SessionPrincipal user, @PathVariable UUID id) {
         var result = tasks.result(user.id(), id);

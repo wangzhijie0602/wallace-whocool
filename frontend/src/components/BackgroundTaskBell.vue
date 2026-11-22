@@ -35,6 +35,8 @@ async function refresh() {
   loading.value = true
   try {
     const { data } = await backgroundTasks.list(controller.signal)
+    if (controller.signal.aborted) return
+    // 响应可能比已读确认更早生成，防止旧列表把徽标恢复为未读。
     notices.value = data.map(item => readDuringRefresh.has(item.id) ? { ...item, unread: false } : item)
     error.value = ''
   } catch (cause) {
@@ -69,8 +71,7 @@ function syncSubscription() {
 function applyRead(event: Event) {
   const id = (event as CustomEvent<string>).detail
   if (loading.value) readDuringRefresh.add(id)
-  const item = notices.value.find(notice => notice.id === id)
-  if (item) item.unread = false
+  notices.value = notices.value.map(item => item.id === id ? { ...item, unread: false } : item)
 }
 
 function showFailure(item: TaskNotice) {
