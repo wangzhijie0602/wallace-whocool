@@ -45,24 +45,33 @@ async function login(page: Page, userId: number) {
 }
 
 test('顶部选择在各页面共用，刷新和新标签页恢复同一门店', async ({ page }, testInfo) => {
+  // 此用例包含四次模块切换、刷新、新标签页和两种视口截图，需要独立的总时限。
+  test.setTimeout(60_000)
   const fixture = await setup(page)
   await page.goto('/inventory')
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
   await selectStore(page, '22')
-  for (const [name, module] of [['要货', 'demand/records'], ['报废', 'scrap/query'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
-    await navigateFromHeader(page, '店铺运营', name)
+  await test.step('各模块沿用当前门店', async () => {
+    for (const [name, module] of [['要货', 'demand/records'], ['报废', 'scrap/query'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
+      await navigateFromHeader(page, '店铺运营', name)
+      await expect(selector(page)).toHaveAttribute('data-store-id', '22')
+      await expect.poll(() => fixture.calls.at(-1)).toEqual({ module, account: 22 })
+      await expect(page.locator('main select')).toHaveCount(0)
+    }
+    expect(fixture.listings()).toBe(1)
+    await expect(page.getByRole('menuitem', { name: '请选择门店', exact: true })).toHaveCount(0)
+  })
+  await test.step('刷新和新标签页恢复已选门店', async () => {
+    await page.reload()
     await expect(selector(page)).toHaveAttribute('data-store-id', '22')
-    await expect.poll(() => fixture.calls.at(-1)).toEqual({ module, account: 22 })
-    await expect(page.locator('main select')).toHaveCount(0)
-  }
-  expect(fixture.listings()).toBe(1)
-  await expect(page.getByRole('menuitem', { name: '请选择门店', exact: true })).toHaveCount(0)
-  await page.reload()
-  await expect(selector(page)).toHaveAttribute('data-store-id', '22')
-  const other = await page.context().newPage()
-  await other.goto('/demand')
-  await expect(selector(other)).toHaveAttribute('data-store-id', '22')
-  await other.close()
+    const other = await page.context().newPage()
+    try {
+      await other.goto('/demand')
+      await expect(selector(other)).toHaveAttribute('data-store-id', '22')
+    } finally {
+      await other.close()
+    }
+  })
   await page.screenshot({ path: testInfo.outputPath('shared-store-desktop.png'), fullPage: true })
   await selector(page).click()
   await expect(storeMenu(page).locator('[aria-current="true"]')).toHaveAttribute('data-store-id', '22')
