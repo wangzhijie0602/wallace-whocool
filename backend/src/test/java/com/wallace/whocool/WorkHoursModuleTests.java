@@ -88,6 +88,47 @@ class WorkHoursModuleTests {
         assertThat(result.getFirst().punchTime()).isEqualTo(LocalDateTime.parse("2026-08-02T07:57:01"));
     }
 
+    @Test
+    void phoneticAnnotationsDoNotChangeHeadersOrEmployeeIdentity() throws Exception {
+        String header = WorkHoursFixtures.HEADER.replace("<t>姓名</t>",
+                "<t>姓名</t><rPh sb='0' eb='2'><t>せいめい</t></rPh>");
+        String row = "<row r='4'><c r='A4' t='s'><v>0</v></c>"
+                + WorkHoursFixtures.inline("B4", "001")
+                + WorkHoursFixtures.inline("D4", "2026-08-01")
+                + WorkHoursFixtures.inline("E4", "2026-08-01T08:00:01") + "</row>";
+        String strings = "<si><r><t>员工</t></r><r><t>甲</t></r>"
+                + "<rPh sb='2' eb='3'><t>こう</t></rPh></si>";
+
+        var punches = reader.read(WorkHoursFixtures.workbook(header + row, false, "原始记录", strings));
+
+        assertThat(punches).hasSize(1);
+        assertThat(punches.getFirst().employee()).isEqualTo(new Person("员工甲", "001", ""));
+        assertThat(punches.getFirst().punchTime()).isEqualTo(LocalDateTime.parse("2026-08-01T08:00:01"));
+    }
+
+    @Test
+    void missingSharedStringReportsTheOriginalRow() throws Exception {
+        String row = "<row r='8'><c r='A8' t='s'><v>1</v></c></row>";
+        String strings = "<si><t>甲</t></si>";
+        byte[] workbook = WorkHoursFixtures.workbook(WorkHoursFixtures.HEADER + row, false, "原始记录", strings);
+
+        assertThatThrownBy(() -> reader.read(workbook))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("第 8 行：单元格文本引用无效");
+    }
+
+    @Test
+    void invalidDateUsesSourceRowWithoutEchoingTheCellContents() throws Exception {
+        String invalidDate = "invalid-date-".repeat(10);
+        String row = WorkHoursFixtures.row(8, "甲", "001", invalidDate, "2026-08-01 08:00");
+        byte[] workbook = WorkHoursFixtures.workbook(WorkHoursFixtures.HEADER + row, false, "原始记录", null);
+
+        assertThatThrownBy(() -> reader.read(workbook))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("第 8 行：日期格式无效")
+                .hasMessageNotContaining("invalid-date");
+    }
+
     @Test void formulasBadDatesAndMissingFieldsStopTheWholeCalculationWithOriginalRowNumbers() throws Exception {
         String row = WorkHoursFixtures.row(8, "甲", "01", "2026-02-30", "2026-08-01 08:00");
         byte[] badDate = WorkHoursFixtures.workbook(WorkHoursFixtures.HEADER + row, false, "原始记录", null);

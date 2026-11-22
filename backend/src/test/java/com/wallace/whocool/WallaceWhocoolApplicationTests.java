@@ -2566,10 +2566,14 @@ class WallaceWhocoolApplicationTests {
             assertThat(guest.request("GET", "/work-hours", null, false).status()).isEqualTo(401);
             assertThat(owner.uploadHours(workbook, "考勤.xlsx", "", false).status()).isEqualTo(403);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records", Integer.class)).isZero();
-            var created = owner.uploadHours(workbook, "考勤.xlsx", "2026-08-24,2026-08-25,2026-08-24", true);
+            String namePrefix = "店".repeat(69) + Character.toString(0x1F3EA);
+            String filename = namePrefix + "门店考勤.xlsx";
+            var created = owner.uploadHours(workbook, filename, "2026-08-24,2026-08-25,2026-08-24", true);
             assertThat(created.status()).isEqualTo(201);
             var record = created.body().path("record");
             String id = record.path("id").asString();
+            assertThat(record.path("sourceFilename").asString()).isEqualTo(filename);
+            assertThat(record.path("name").asString()).isEqualTo(namePrefix + " 工时 · " + id.substring(0, 8));
             assertThat(record.path("totalHours").asDouble()).isEqualTo(4.5);
             assertThat(record.path("nightHours").asDouble()).isEqualTo(2.5);
             assertThat(record.path("tripleHours").asDouble()).isEqualTo(2.5);

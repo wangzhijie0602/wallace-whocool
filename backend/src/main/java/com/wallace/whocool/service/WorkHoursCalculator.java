@@ -13,10 +13,20 @@ import org.springframework.stereotype.Component;
 /** 与工作时长计算目录中的配对、逐对舍入、夜宵和三薪规则保持一致。 */
 @Component
 public class WorkHoursCalculator {
+    private static final String RULE_VERSION = "attendance-v1";
+    private static final int SECONDS_PER_HOUR = 3_600;
+    private static final int NIGHT_END_HOUR = 6;
+    private static final int SUBSIDY_THRESHOLD_HOURS = 4;
+    private static final int DEFAULT_SUBSIDY_PER_DAY = 3;
+
     private record Group(Person employee, LocalDate date) { }
     private static final Comparator<Person> PEOPLE = Comparator.comparing(Person::name)
             .thenComparing(Person::userId).thenComparing(Person::department);
 
+    /**
+     * 按考勤日期配对打卡。夜宵归原考勤日期，三薪按指定自然日截取跨夜时段。
+     * 补贴金额保存默认标准的快照，用户设置的补贴标准在查看时单独使用。
+     */
     public Calculation calculate(List<Punch> punches, List<LocalDate> tripleDates) {
         var dates = punches.stream().map(Punch::attendanceDate).distinct().sorted().toList();
         var people = punches.stream().map(Punch::employee).distinct().sorted(PEOPLE).toList();
@@ -34,17 +44,17 @@ public class WorkHoursCalculator {
             for (int i = 0; i + 1 < times.size(); i += 2) {
                 var start = times.get(i);
                 var end = times.get(i + 1);
-                double hours = rounded(seconds(start, end) / 3600.0);
+                double hours = rounded(seconds(start, end) / (double) SECONDS_PER_HOUR);
                 rawHours += hours;
                 pairs.add(new Pair(key.employee(), key.date(), i / 2 + 1, start, end, hours));
                 for (var day = start.toLocalDate(); !day.isAfter(end.toLocalDate()); day = day.plusDays(1)) {
-                    var segment = overlap(start, end, day.atStartOfDay(), day.atTime(6, 0));
+                    var segment = overlap(start, end, day.atStartOfDay(), day.atTime(NIGHT_END_HOUR, 0));
                     if (segment != null) nightSegments.computeIfAbsent(key, ignored -> new ArrayList<>()).add(segment);
                 }
             }
             rawHours = rounded(rawHours);
             daily.add(new Daily(key.employee(), key.date(), times.size(), times.size() / 2, rawHours,
-                    floorHalf(rawHours), rawHours >= 4 ? 1 : 0, List.copyOf(times)));
+                    floorHalf(rawHours), rawHours >= SUBSIDY_THRESHOLD_HOURS ? 1 : 0, List.copyOf(times)));
             if (times.size() % 2 == 1) anomalies.add(new Anomaly(key.employee(), key.date(), times.getLast(), List.copyOf(times)));
         }
         var night = new ArrayList<Window>();
@@ -75,15 +85,21 @@ public class WorkHoursCalculator {
             var employeeDays = employeeDaily.get(person);
             var subsidyDates = employeeDays.stream().filter(day -> day.subsidyDays() == 1).map(Daily::date).toList();
             totals.add(new EmployeeTotal(person, employeeDays.stream().mapToDouble(Daily::hours).sum(),
-                    nightHours, tripleHours, subsidyDates.size(), subsidyDates.size() * 3, subsidyDates));
+                    nightHours, tripleHours, subsidyDates.size(), subsidyDates.size() * DEFAULT_SUBSIDY_PER_DAY,
+                    subsidyDates));
         }
-        return new Calculation("attendance-v1", dates, List.copyOf(tripleDates), totals, daily, night, triple, pairs, anomalies, List.copyOf(punches));
+        return new Calculation(RULE_VERSION, dates, List.copyOf(tripleDates), totals, daily, night, triple,
+                pairs, anomalies, List.copyOf(punches));
     }
 
     private Window window(Person person, LocalDate date, List<Segment> segments, boolean perSegmentHours) {
         double value = 0;
-        for (var segment : segments) value += perSegmentHours ? seconds(segment.start(), segment.end()) / 3600.0 : seconds(segment.start(), segment.end());
-        double raw = rounded(perSegmentHours ? value : value / 3600.0);
+        // 夜宵逐段累加浮点小时，三薪先累加秒。保留两种路径各自的历史舍入边界。
+        for (var segment : segments) {
+            long durationSeconds = seconds(segment.start(), segment.end());
+            value += perSegmentHours ? durationSeconds / (double) SECONDS_PER_HOUR : durationSeconds;
+        }
+        double raw = rounded(perSegmentHours ? value : value / SECONDS_PER_HOUR);
         return new Window(person, date, raw, floorHalf(raw), List.copyOf(segments));
     }
     private Segment overlap(LocalDateTime start, LocalDateTime end, LocalDateTime left, LocalDateTime right) {

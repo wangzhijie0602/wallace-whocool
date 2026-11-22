@@ -462,6 +462,23 @@ test('删除需确认，末页删空返回上一页，版本冲突不会删除',
   expect(state.reports.size).toBe(10)
 })
 
+test('页码有效但结果为空时保留该页，不重复请求同一页', async ({ page }) => {
+  await setup(page, 11)
+  let requests = 0
+  await page.route(url => url.pathname === '/api/work-hours' && url.searchParams.get('page') === '2', async route => {
+    requests++
+    if (requests > 1) return route.fallback()
+    return route.fulfill({ json: { items: [], page: 2, total: 11, size: 10 } })
+  })
+  await page.goto('/work-hours')
+  await page.getByRole('button', { name: '下一页' }).click()
+
+  await expect(page.getByText('当前页没有工时记录。')).toBeVisible()
+  expect(requests).toBe(1)
+  await page.getByRole('button', { name: '上一页' }).click()
+  await expect(page.getByRole('table', { name: '我的工时', exact: true }).getByRole('row')).toHaveCount(11)
+})
+
 test('工时独立页铺满宽度，手机记录和工时结果改用卡片', async ({ page }) => {
   await setup(page, 1)
   await page.setViewportSize({ width: 1920, height: 1000 })

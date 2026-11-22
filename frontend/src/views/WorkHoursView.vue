@@ -9,6 +9,8 @@ import { workHoursApi, type WorkHoursRecord } from '../api/work-hours'
 import { errorMessage } from '../api/errors'
 import { listenWorkHoursChanged, notifyWorkHoursChanged } from '../utils/work-hours-events'
 
+const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024
+const pageSize = ref(10)
 const router = useRouter()
 const tab = ref<'records' | 'calculate'>('records'), records = ref<WorkHoursRecord[]>([])
 const total = ref(0), page = ref(1), loading = ref(false), listError = ref('')
@@ -24,8 +26,16 @@ async function loadRecords(target = page.value) {
   try {
     const { data } = await workHoursApi.list(target, controller.signal)
     if (!alive || token !== generation) return
-    if (target > 1 && !data.items.length) { await loadRecords(Math.max(1, Math.ceil(data.total / 10))); return }
-    records.value = data.items; total.value = data.total; page.value = data.page
+    const lastPage = Math.max(1, Math.ceil(data.total / data.size))
+    // 删除可使当前页越界。页码仍有效时保留该页，避免重复请求同一个空页。
+    if (target > lastPage && !data.items.length) {
+      await loadRecords(lastPage)
+      return
+    }
+    records.value = data.items
+    total.value = data.total
+    page.value = data.page
+    pageSize.value = data.size
   } catch (cause) { if (alive && token === generation) listError.value = errorMessage(cause) }
   finally { if (alive && token === generation) loading.value = false }
 }
@@ -34,7 +44,7 @@ function chooseFile(event: Event) {
   uploadError.value = ''; file.value = null
   if (!chosen) return
   if (!/\.xlsx$/i.test(chosen.name)) uploadError.value = '请上传普通 .xlsx 文件，旧 .xls、宏工作簿请先另存为 .xlsx。'
-  else if (!chosen.size || chosen.size > 10 * 1024 * 1024) uploadError.value = '请选择不超过 10 MB 的非空 Excel 文件。'
+  else if (!chosen.size || chosen.size > MAX_WORKBOOK_BYTES) uploadError.value = '请选择不超过 10 MB 的非空 Excel 文件。'
   else file.value = chosen
   if (!file.value && fileInput.value) fileInput.value.value = ''
 }
@@ -90,6 +100,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
       <div class="section-toolbar"><h2>我的工时 <span class="count-label">共 {{ total }} 条</span></h2></div>
       <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon class="page-alert" />
       <p v-if="loading && !records.length" class="description" role="status">正在读取工时记录…</p>
+      <p v-else-if="!records.length && total > 0 && !listError" class="description" role="status">当前页没有工时记录。</p>
       <div v-else-if="!records.length && !listError" class="hours-empty"><h3>还没有工时记录</h3><p>上传考勤 Excel，计算结果会自动保存到这里。</p><ElButton type="primary" @click="tab = 'calculate'">开始计算</ElButton></div>
       <div v-if="records.length" class="hours-table-wrap mobile-record-scroll">
         <table class="data-table hours-records-table mobile-record-list" role="table" aria-label="我的工时">
@@ -108,7 +119,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
           </tbody>
         </table>
       </div>
-      <ElPagination v-if="total > 10" layout="prev, pager, next" :total="total" :page-size="10" :current-page="page" :disabled="loading" @current-change="value => loadRecords(value)" />
+      <ElPagination v-if="total > pageSize" layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" :disabled="loading" @current-change="value => loadRecords(value)" />
     </section>
     <section v-show="tab === 'calculate'" id="hours-calculate" class="surface hours-panel" role="tabpanel" aria-labelledby="hours-calculate-tab" :aria-busy="calculating">
       <h2>工时计算</h2>

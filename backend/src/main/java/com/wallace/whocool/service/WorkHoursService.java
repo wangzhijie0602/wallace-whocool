@@ -17,6 +17,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class WorkHoursService {
+    private static final int MAX_NAME_PREFIX_LENGTH = 70;
+    private static final int MAX_TRIPLE_MATRIX = 100_000;
+    private static final int HISTORY_PAGE_SIZE = 10;
+    private static final int MAX_HISTORY_PAGE = 1_000_000;
     private static final String COLUMNS = "id,name,version,source_filename,start_date,end_date,record_count,employee_count,total_hours,night_hours,triple_hours,subsidy_days,anomaly_count,created_at,updated_at";
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
@@ -27,6 +31,7 @@ public class WorkHoursService {
         this.jdbc = jdbc; this.json = json; this.workbook = workbook; this.calculator = calculator;
     }
 
+    /** 校验并计算整份考勤后，一次性保存上传原件和计算快照。 */
     @Transactional
     public Detail create(long owner, String filename, byte[] bytes, String selectedDates) {
         String source = filename == null ? "" : filename.replace('\\', '/');
@@ -35,12 +40,15 @@ public class WorkHoursService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WORK_HOURS_FILE", "请上传名称不超过 180 个字符的普通 .xlsx 文件");
         var tripleDates = parseDates(selectedDates);
         var punches = workbook.read(bytes);
-        if ((long) punches.stream().map(Punch::employee).distinct().count() * tripleDates.size() > 100000)
+        if ((long) punches.stream().map(Punch::employee).distinct().count() * tripleDates.size() > MAX_TRIPLE_MATRIX)
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TRIPLE_DATES", "三薪日期过多，请缩小日期范围");
         var result = calculator.calculate(punches, tripleDates);
         String id = UUID.randomUUID().toString();
         String prefix = source.substring(0, source.length() - 5);
-        if (prefix.length() > 70) prefix = prefix.substring(0, 70);
+        if (prefix.codePointCount(0, prefix.length()) > MAX_NAME_PREFIX_LENGTH) {
+            // 跟数据库字符长度一致，文件名中的补充字符需要完整保存。
+            prefix = prefix.substring(0, prefix.offsetByCodePoints(0, MAX_NAME_PREFIX_LENGTH));
+        }
         var now = OffsetDateTime.now(ZoneOffset.UTC);
         var record = new WorkHoursModels.Record(id, prefix + " 工时 · " + id.substring(0, 8), 0, source,
                 result.dates().getFirst(), result.dates().getLast(), punches.size(), result.employees().size(),
@@ -56,11 +64,18 @@ public class WorkHoursService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageView<WorkHoursModels.Record> list(long owner, int page) {
-        if (page < 1 || page > 1000000) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "工时记录页码无效");
+        if (page < 1 || page > MAX_HISTORY_PAGE) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "工时记录页码无效");
+        }
         long total = jdbc.queryForObject("SELECT count(*) FROM work_hours_records WHERE owner_id=?", Long.class, owner);
-        var rows = jdbc.query("SELECT " + COLUMNS + " FROM work_hours_records WHERE owner_id=? ORDER BY updated_at DESC,id DESC LIMIT 10 OFFSET ?",
-                (rs, n) -> record(rs), owner, (long) (page - 1) * 10);
-        return new PageView<>(rows, total, page, 10);
+        long offset = (long) (page - 1) * HISTORY_PAGE_SIZE;
+        if (offset >= total) {
+            return new PageView<>(List.of(), total, page, HISTORY_PAGE_SIZE);
+        }
+        var rows = jdbc.query("SELECT " + COLUMNS + " " + """
+                FROM work_hours_records WHERE owner_id=? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
+                """, (rs, index) -> record(rs), owner, HISTORY_PAGE_SIZE, offset);
+        return new PageView<>(rows, total, page, HISTORY_PAGE_SIZE);
     }
 
     @Transactional(readOnly = true)
@@ -72,6 +87,7 @@ public class WorkHoursService {
         return rows.getFirst();
     }
 
+    /** 使用独立计薪版本整批保存。旧客户端省略补贴标准时沿用已保存值。 */
     @Transactional
     public HourlyRates saveHourlyRates(long owner, String id, long version, List<HourlyRate> values, String subsidyStandard) {
         if (version < 0 || values == null || values.size() > 10000) throw invalidRates();
