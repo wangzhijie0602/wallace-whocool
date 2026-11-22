@@ -393,9 +393,9 @@ onBeforeUnmount(() => {
         >
         <label><span><span class="account-required-mark" aria-hidden="true">*</span>地区</span>
           <ElTooltip :visible="regionInvalid" content="请选择地区" placement="bottom" popper-class="account-validation-bubble">
-          <ElSelect ref="regionSelect" v-model="form.region" filterable clearable :disabled="busy" placeholder="搜索省份或城市" aria-label="地区" aria-required="true" :aria-invalid="regionInvalid" style="width:100%">
-            <ElOption v-for="option in regionOptions" :key="option.value" :value="option.value" :label="option.label" />
-          </ElSelect>
+            <ElSelect ref="regionSelect" v-model="form.region" filterable clearable :disabled="busy" placeholder="搜索省份或城市" aria-label="地区" aria-required="true" :aria-invalid="regionInvalid" style="width:100%">
+              <ElOption v-for="option in regionOptions" :key="option.value" :value="option.value" :label="option.label" />
+            </ElSelect>
           </ElTooltip>
         </label>
         <label

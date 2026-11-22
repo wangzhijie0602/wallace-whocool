@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
         <template v-else-if="needsRefresh">报废单列表发生变化，请重新获取后继续。</template>
         <template v-else-if="error">加载已暂停，请重试。</template>
         <template v-else-if="loadedPage && !hasMore">已加载全部报废单。</template>
-          <template v-else-if="loadedPage && !hasFilters">向下滚动加载下一页</template>
+        <template v-else-if="loadedPage && !hasFilters">向下滚动加载下一页</template>
         <ElButton v-if="hasFilters && loadedPage && hasMore && !error && !needsRefresh" :disabled="loading || summaryVisible" @click="fetchPage()">加载下一页</ElButton>
         <ElButton v-if="!loading && (error || needsRefresh) && (!loadedPage || needsRefresh)" @click="fetchPage(true)">重新获取报废单</ElButton>
         <ElButton v-if="error && loadedPage && hasMore && !needsRefresh" :loading="loading" @click="fetchPage()">重试加载</ElButton>

@@ -407,10 +407,10 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
             </ElFormItem>
             <ElFormItem v-for="field in formFields" :key="field.name" :label="field.label" :required="field.required || (pendingDeliverySupplier && supplierFields.includes(field.name))" :for="`catalog-${field.name}`">
               <template v-if="editor?.name === 'catalog_delivery_options' && field.name === 'material_code'">
-              <ElSelect :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="物料编码" filterable remote :remote-method="query => searchDeliveryMaterials(query)" :loading="deliveryMaterialsLoading" :disabled="busy" placeholder="输入物料名称或编码搜索" style="width:100%" @change="selectDeliveryMaterial">
-                <ElOption v-for="material in deliveryMaterialOptions" :key="material.code" :label="`${material.name}（${material.code}）`" :value="material.code" />
-              </ElSelect>
-              <div class="material-help">找不到对应物料？<ElButton link type="primary" :disabled="busy" @click="openNewMaterial">新增物料</ElButton></div>
+                <ElSelect :id="`catalog-${field.name}`" v-model="form[field.name]" aria-label="物料编码" filterable remote :remote-method="query => searchDeliveryMaterials(query)" :loading="deliveryMaterialsLoading" :disabled="busy" placeholder="输入物料名称或编码搜索" style="width:100%" @change="selectDeliveryMaterial">
+                  <ElOption v-for="material in deliveryMaterialOptions" :key="material.code" :label="`${material.name}（${material.code}）`" :value="material.code" />
+                </ElSelect>
+                <div class="material-help">找不到对应物料？<ElButton link type="primary" :disabled="busy" @click="openNewMaterial">新增物料</ElButton></div>
               </template>
               <ElSelect v-else-if="unitFields.includes(field.name)" :id="`catalog-${field.name}`" v-model="form[field.name]" :aria-label="field.label" filterable allow-create default-first-option clearable :reserve-keyword="false" :disabled="busy" placeholder="选择或输入单位" style="width:100%">
                 <ElOption v-for="unit in unitOptions(field.name)" :key="unit" :label="unit" :value="unit" />
