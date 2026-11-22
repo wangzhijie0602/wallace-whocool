@@ -3,6 +3,7 @@ import { backgroundPost } from './background-tasks'
 import type { SalesRecord, SalesReport } from '../types/sales'
 export type { SalesRecord, SalesReport } from '../types/sales'
 
+/** 销售查询按门店和日期提交，原始数量与耗用数量均保留为十进制字符串。 */
 export const salesApi = {
   list: (accountId: number, page: number, signal: AbortSignal) =>
     http.get<{ items: SalesRecord[]; total: number; page: number; size: number }>(`/manyibao-accounts/${accountId}/sales`, { params: { page }, signal }),

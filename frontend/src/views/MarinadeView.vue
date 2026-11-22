@@ -57,8 +57,9 @@ async function loadHistory(page = historyPage.value) {
   try {
     const { data } = await listMarinadeRecords(id, page, request.signal)
     if (!request.signal.aborted) {
-      if (page > 1 && !data.items.length) {
-        await loadHistory(Math.max(1, Math.ceil(data.total / data.size)))
+      const lastPage = Math.max(1, Math.ceil(data.total / data.size))
+      if (page > lastPage && !data.items.length) {
+        await loadHistory(lastPage)
         return
       }
       history.value = data.items

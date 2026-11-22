@@ -3,11 +3,12 @@ import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interface
 
 type Cell = string | number
 type Report = { title: string; headers: string[]; widths: number[]; numeric: number[]; rows: Cell[][] }
-// Excel最多可靠保留15位有效数字；超出范围或显示精度的数量按文本保留。
-function excelQuantity(value: string): Cell {
+/** 超过 Excel 有效数字或显示精度的数量保留原始文本。 */
+export function excelQuantity(value: string): Cell {
   const digits = value.replace(/^[+-]/, '').replace('.', '').replace(/^0+/, '').length
   const scale = value.split('.')[1]?.length || 0
-  return digits <= 15 && scale <= 30 && Number.isFinite(Number(value)) ? Number(value) : value
+  const number = Number(value)
+  return digits <= 15 && scale <= 30 && Number.isFinite(number) ? number : value
 }
 function reports(data: SalesReport, excel: boolean): Report[] {
   const number = excel ? excelQuantity : (value: string) => value

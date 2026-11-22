@@ -1,7 +1,16 @@
 package com.wallace.whocool.service;
 
-import java.time.*;
-import java.util.*;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
 import java.util.stream.Stream;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoAccount;
@@ -11,11 +20,14 @@ import com.wallace.whocool.vo.SalesModels;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.*;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class SalesRecordService {
+    private static final int MAX_STORE_NAME_LENGTH = 60;
+    private static final int HISTORY_PAGE_SIZE = 10;
     private final JdbcTemplate jdbc;
     private final ManyibaoAccountMapper accounts;
     private final JsonMapper json;
@@ -40,20 +52,39 @@ public class SalesRecordService {
             record.id(),account.ownerId(),account.id(),record.startDate(),record.endDate(),record.fetchedAt(),record.lineCount(),report.rawResponseJson(),record.name());
         return detail(record,parsed.rows(),report.rawResponseJson());
     }
-    static String defaultName(ManyibaoAccount account,LocalDate start,LocalDate end,String label,String id) {
-        String store=account.remark()==null || account.remark().isBlank()?account.username():account.remark().strip();
-        store=store.replaceAll("[\\p{Cntrl}]", " ");
-        if(store.length()>60) store=store.substring(0,60);
-        return store+" "+start+" 至 "+end+" "+label+" · "+id.substring(0,8);
+    /** 销售和腌制记录共用名称规则，截断门店备注时保留完整的 Unicode 字符。 */
+    static String defaultName(ManyibaoAccount account, LocalDate start, LocalDate end, String label, String id) {
+        String store = account.remark() == null ? "" : account.remark().replaceAll("\\p{Cntrl}", " ").strip();
+        if (store.isEmpty()) {
+            store = account.username().replaceAll("\\p{Cntrl}", " ").strip();
+        }
+        if (store.length() > MAX_STORE_NAME_LENGTH) {
+            int endIndex = MAX_STORE_NAME_LENGTH;
+            if (Character.isHighSurrogate(store.charAt(endIndex - 1))) {
+                endIndex--;
+            }
+            store = store.substring(0, endIndex);
+        }
+        return store + " " + start + " 至 " + end + " " + label + " · " + id.substring(0, 8);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public PageView<SalesModels.Record> list(long owner,long account,int page) {
         requireAccount(owner,account);
         if(page<1 || page>1000000) throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_PAGE","销售记录页码无效");
         long total=jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE owner_id=? AND account_id=?",Long.class,owner,account);
-        var rows=jdbc.query("SELECT id,name,version,start_date,end_date,fetched_at,line_count FROM sales_records WHERE owner_id=? AND account_id=? ORDER BY fetched_at DESC,id DESC LIMIT 10 OFFSET ?",
-            (rs,n)->new SalesModels.Record(rs.getString("id"),rs.getObject("start_date",LocalDate.class),rs.getObject("end_date",LocalDate.class),rs.getObject("fetched_at",OffsetDateTime.class),rs.getInt("line_count"),rs.getString("name"),rs.getLong("version")),owner,account,(long)(page-1)*10);
-        return new PageView<>(rows,total,page,10);
+        if (total == 0) {
+            return new PageView<>(List.of(), total, page, HISTORY_PAGE_SIZE);
+        }
+        var rows = jdbc.query("""
+                SELECT id, name, version, start_date, end_date, fetched_at, line_count
+                FROM sales_records WHERE owner_id=? AND account_id=?
+                ORDER BY fetched_at DESC, id DESC LIMIT ? OFFSET ?
+                """, (rs, index) -> new SalesModels.Record(rs.getString("id"),
+                        rs.getObject("start_date", LocalDate.class), rs.getObject("end_date", LocalDate.class),
+                        rs.getObject("fetched_at", OffsetDateTime.class), rs.getInt("line_count"),
+                        rs.getString("name"), rs.getLong("version")),
+                owner, account, HISTORY_PAGE_SIZE, (long) (page - 1) * HISTORY_PAGE_SIZE);
+        return new PageView<>(rows, total, page, HISTORY_PAGE_SIZE);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public SalesModels.Detail get(long owner,long account,String id) {

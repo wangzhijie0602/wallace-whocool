@@ -23,7 +23,10 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
     issues: [{ date: '2026-10-24', sale: { code: '0007', name: '测试菜品', quantity: '-2', reason: '未填写原料配方' } }],
     details: [{ date: '2026-10-24', ingredient: { productCode: '0008', productName: '香辣堡', salesQuantity: '30',
       materialCode: '011003', materialName: '腿肉', recipeQuantity: '1', unit: '片', quantity: '30' },
-      preparation: '辣肉', quantity: '1.2', unit: '包' }],
+      preparation: '辣肉', quantity: '1.2', unit: '包' },
+    { date: '2026-10-24', ingredient: { productCode: '0009', productName: '原味鸡排堡', salesQuantity: '4',
+      materialCode: '011004', materialName: '原味鸡排', recipeQuantity: '0.123456', unit: '片', quantity: '0.493824' },
+      preparation: '原味鸡排', quantity: '0.0411520000000000001', unit: '包' }],
   }
   const record = { id: 'd11fec2a-3b30-4345-a281-6ceff3374f2d', startDate: '2026-10-24', endDate: '2026-10-27',
     savedAt: '2026-10-27T12:00:00+08:00', lineCount: 2, name: '十月腌制消耗', version: 0 }
@@ -205,6 +208,10 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   expect(details.getCell('E2').value).toBe('011003')
   expect(details.getCell('I2').value).toBe(30)
   expect(details.getCell('K2').value).toBe(1.2)
+  expect(details.getCell('K3').value).toBe('0.0411520000000000001')
+  expect(details.getCell('K3').numFmt).toBe('@')
+  expect(details.getCell('G3').value).toBe(0.123456)
+  expect(details.getCell('G3').numFmt).toBe('0.##############################')
   expect(workbook.getWorksheet('换算说明')!.getCell('C2').value).toBe('25 片 / 包')
   expect(workbook.getWorksheet('换算说明')!.getCell('C16').value).toBe('20 个 / 包')
   const chartData = workbook.getWorksheet('图表数据')!

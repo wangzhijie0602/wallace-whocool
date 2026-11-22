@@ -31,6 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class MarinadeService {
     private static final ZoneId STORE_TIME_ZONE = ZoneId.of("Asia/Shanghai");
     private static final int HISTORY_PAGE_SIZE = 10;
+    private static final int MAX_QUERY_DAYS = 366;
     private static final String RECORD_COLUMNS = "id, start_date, end_date, saved_at, line_count, name, version";
     private static final TypeReference<List<SalesModels.Row>> SALES_ROWS = new TypeReference<>() { };
     private static final TypeReference<List<MarinadeCalculator.DailySales>> DAILY_SALES = new TypeReference<>() { };
@@ -58,13 +59,14 @@ public class MarinadeService {
         this.json = json;
     }
 
+    /** 以门店时区区分当天与历史，并按含首尾日期的范围逐日读取销售。 */
     public MarinadeModels.SavedReport query(long owner, long accountId, LocalDate start, LocalDate end) {
         return query(owner, accountId, start, end, LocalDate.now(STORE_TIME_ZONE));
     }
 
     MarinadeModels.SavedReport query(long owner, long accountId, LocalDate start, LocalDate end, LocalDate today) {
         if (start == null || end == null || start.getYear() < 2000 || end.getYear() > 2099
-                || start.isAfter(end) || ChronoUnit.DAYS.between(start, end) >= 366)
+                || start.isAfter(end) || ChronoUnit.DAYS.between(start, end) >= MAX_QUERY_DAYS)
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_MARINADE_RANGE", "请选择有效的日期范围，一次最多查询 366 天");
 
         var account = requireAccount(owner, accountId);
@@ -95,6 +97,9 @@ public class MarinadeService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "腌制消耗记录页码无效");
         long total = jdbc.queryForObject("SELECT count(*) FROM marinade_sales_records WHERE owner_id=? AND account_id=?",
             Long.class, owner, accountId);
+        if (total == 0) {
+            return new PageView<>(List.of(), total, page, HISTORY_PAGE_SIZE);
+        }
         var items = jdbc.query("SELECT " + RECORD_COLUMNS + """
              FROM marinade_sales_records WHERE owner_id=? AND account_id=? ORDER BY saved_at DESC,id DESC LIMIT ? OFFSET ?
             """, (row, index) -> readRecord(row), owner, accountId, HISTORY_PAGE_SIZE, (long) (page - 1) * HISTORY_PAGE_SIZE);
@@ -220,7 +225,10 @@ public class MarinadeService {
     }
 
     private static List<SalesModels.Row> checkedRows(SalesModels.Report report, LocalDate date) {
-        if (!date.equals(report.startDate()) || !date.equals(report.endDate())) throw SalesReportProtocol.invalid();
+        if (report == null || report.rows() == null
+                || !date.equals(report.startDate()) || !date.equals(report.endDate())) {
+            throw SalesReportProtocol.invalid();
+        }
         return report.rows();
     }
 

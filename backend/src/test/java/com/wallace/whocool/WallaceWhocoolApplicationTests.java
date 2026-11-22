@@ -2526,6 +2526,11 @@ class WallaceWhocoolApplicationTests {
             assertThat(new BigDecimal(reopened.body().path("usage").path("materials").get(0).path("quantity").asString())).isEqualByComparingTo("4");
             assertThat(reopened.body().path("rawResponseJson").asString()).isEqualTo(raw);
             verify(salesClient,times(1)).sales(any(),anyString(),any(),any());
+            var otherDates = Map.of("startDate", "2026-10-02", "endDate", "2026-10-29");
+            var mismatched = owner.request("POST", base + "/query", otherDates, true);
+            assertThat(mismatched.status()).isEqualTo(502);
+            assertThat(mismatched.body().path("code").asString()).isEqualTo("SALES_INVALID_DATA");
+            assertThat(owner.request("GET", base, null, false).body().path("total").asInt()).isEqualTo(1);
             var again=owner.request("POST",base+"/query",body,true);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_products WHERE code=?",Integer.class,added)).isEqualTo(1);
             assertThat(again.body().path("record").path("name").asString()).isNotEqualTo(initialName);

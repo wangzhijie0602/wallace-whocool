@@ -29,8 +29,10 @@ async function loadRecords(page = recordPage.value) {
   listController = new AbortController(); recordsLoading.value = true; recordsError.value = ''
   try {
     const { data } = await salesApi.list(id, page, listController.signal)
-    if (alive && token === listGeneration && page > 1 && !data.items.length) {
-      await loadRecords(Math.max(1, Math.ceil(data.total / 10))); return
+    const lastPage = Math.max(1, Math.ceil(data.total / 10))
+    if (alive && token === listGeneration && page > lastPage && !data.items.length) {
+      await loadRecords(lastPage)
+      return
     }
     if (alive && token === listGeneration) { records.value = data.items; recordTotal.value = data.total; recordPage.value = page }
   } catch (cause) { if (alive && token === listGeneration) recordsError.value = errorMessage(cause) }

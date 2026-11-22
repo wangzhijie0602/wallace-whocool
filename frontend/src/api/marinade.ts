@@ -29,6 +29,7 @@ export interface SavedMarinadeReport { record: MarinadeRecord; report: MarinadeR
 
 const endpoint = (accountId: number) => `/manyibao-accounts/${accountId}/sales/marinade`
 
+/** 按门店提交包含首尾日期的腌制查询，服务端逐日获取销售并保存记录。 */
 export function queryMarinade(accountId: number, startDate: string, endDate: string, signal: AbortSignal) {
   return backgroundPost<SavedMarinadeReport>(`${endpoint(accountId)}/query`, { startDate, endDate }, { signal })
 }

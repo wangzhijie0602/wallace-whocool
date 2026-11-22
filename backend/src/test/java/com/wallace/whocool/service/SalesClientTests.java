@@ -240,14 +240,28 @@ class SalesClientTests {
         assertThatThrownBy(()->service.query(4,11,start,end)).isInstanceOf(ApiException.class);
         verify(accounts).find(4,11); verifyNoInteractions(cipher,client);
     }
-    @Test void credentialChangesDiscardResultsAndSuccessOnlyReadsAccounts() {
-        var accounts=mock(ManyibaoAccountMapper.class); var cipher=mock(ManyibaoPasswordCipher.class); var client=mock(ManyibaoClient.class);
-        var before=account("enc"); when(accounts.find(3,11)).thenReturn(before,before,before,account("changed"));
-        when(cipher.decrypt(3,"fixture","enc")).thenReturn("private");
-        var service=new SalesService(accounts,cipher,client,mock(SalesRecordService.class));
-        service.query(3,11,start,end);
-        assertThatThrownBy(()->service.query(3,11,start,end)).isInstanceOf(ApiException.class);
-        verify(accounts,times(4)).find(3,11); verifyNoMoreInteractions(accounts);
+    @Test
+    void credentialChangesDiscardResultsAndSuccessOnlyReadsAccounts() {
+        var accounts = mock(ManyibaoAccountMapper.class);
+        var cipher = mock(ManyibaoPasswordCipher.class);
+        var client = mock(ManyibaoClient.class);
+        var records = mock(SalesRecordService.class);
+        var before = account("enc");
+        var report = SalesReportProtocol.parse(json.readTree(report("1")), start, end);
+        when(accounts.find(3, 11)).thenReturn(before, before, before, account("changed"));
+        when(cipher.decrypt(3, "fixture", "enc")).thenReturn("private");
+        when(client.sales(before, "private", start, end)).thenReturn(report);
+        var service = new SalesService(accounts, cipher, client, records);
+
+        service.query(3, 11, start, end);
+
+        assertThatThrownBy(() -> service.query(3, 11, start, end))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("MANYIBAO_ACCOUNT_CHANGED"));
+        verify(accounts, times(4)).find(3, 11);
+        verifyNoMoreInteractions(accounts);
+        verify(records).save(before, report);
+        verifyNoMoreInteractions(records);
     }
     static String report(String count) { return "{\"status\":0,\"data\":{\"columns\":[{\"id\":\"item_num\"},{\"id\":\"item_name\"},{\"id\":\"item_count\"}],\"rows\":[{\"item_num\":\"001\",\"item_name\":\"鸡腿堡\",\"item_count\":\""+count+"\"}]}}"; }
     class Upstream implements AutoCloseable {

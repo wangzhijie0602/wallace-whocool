@@ -1,6 +1,7 @@
 import type { Row, Worksheet } from 'exceljs'
 import type { MarinadeReport } from '../api/marinade'
-import { download, excelQuantity } from './demand-export'
+import { download } from './demand-export'
+import { excelQuantity } from './sales-export'
 import { marinadeWeeks, weekdayLabel } from './marinade-weeks'
 
 const dateFormat = 'yyyy-mm-dd'
@@ -44,10 +45,13 @@ function weeklySheet(sheet: Worksheet, report: MarinadeReport) {
     report.items.forEach((item, index) => {
       const row = sheet.addRow([`${item.name}（${item.unit}）`, ...week.columns.map(column => {
         const quantity = column.sales?.quantities?.[index]
-        return quantity == null ? null : Number(quantity)
+        return quantity == null ? null : excelQuantity(quantity)
       })])
       styleRow(row, columns, index)
-      for (let column = 2; column <= columns; column++) row.getCell(column).numFmt = '0.0'
+      for (let column = 2; column <= columns; column++) {
+        const cell = row.getCell(column)
+        cell.numFmt = typeof cell.value === 'string' ? '@' : '0.0'
+      }
     })
     if (top > 1) sheet.getRow(top - 1).addPageBreak()
     sheet.addRow([]).height = 12
@@ -62,7 +66,8 @@ function detailSheet(sheet: Worksheet, headers: string[], widths: number[],
     const row = sheet.addRow(cells)
     styleRow(row, headers.length, index, true)
     row.eachCell((cell) => {
-      cell.numFmt = cell.value instanceof Date ? dateFormat : typeof cell.value === 'number' ? '0.####' : '@'
+      cell.numFmt = cell.value instanceof Date ? dateFormat
+        : typeof cell.value === 'number' ? '0.##############################' : '@'
     })
   })
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: sheet.rowCount, column: headers.length } }
@@ -152,6 +157,7 @@ async function addNativeCharts(buffer: ArrayBuffer, sheetId: number, report: Mar
   return zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' })
 }
 
+/** 周表和明细保留准确数量，内嵌趋势图使用供绘图的数值。 */
 export async function buildMarinadeWorkbook(report: MarinadeReport) {
   const { default: ExcelJS } = await import('exceljs')
   const workbook = new ExcelJS.Workbook()
@@ -182,7 +188,7 @@ export async function buildMarinadeWorkbook(report: MarinadeReport) {
   report.details.map(({ date, ingredient, preparation, quantity, unit }) => [
     new Date(date), ingredient.productCode, ingredient.productName, excelQuantity(ingredient.salesQuantity),
     ingredient.materialCode, ingredient.materialName, excelQuantity(ingredient.recipeQuantity), ingredient.unit,
-    excelQuantity(ingredient.quantity), preparation, Number(quantity), unit,
+    excelQuantity(ingredient.quantity), preparation, excelQuantity(quantity), unit,
   ]))
   detailSheet(tabular('待核对'), ['日期', '商品编码', '商品名称', '销量', '原因'], [14, 23, 38, 17, 68],
     report.issues.map(({ date, sale }) => [new Date(date), sale.code, sale.name, excelQuantity(sale.quantity), sale.reason]))
