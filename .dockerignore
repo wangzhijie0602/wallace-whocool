@@ -17,6 +17,7 @@
 !frontend/
 !frontend/Dockerfile
 !frontend/package.json
+!frontend/.npmrc
 !frontend/pnpm-lock.yaml
 !frontend/index.html
 !frontend/vite.config.ts

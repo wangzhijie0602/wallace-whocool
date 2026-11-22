@@ -2,7 +2,8 @@
 FROM node:24-alpine AS build
 WORKDIR /workspace/frontend
 
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+# 使用与本地和 CI 相同的 Node 版本校验和依赖解析配置。
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/.npmrc ./
 RUN npm install --global "$(node -p 'require("./package.json").packageManager')" \
     && pnpm install --frozen-lockfile
 

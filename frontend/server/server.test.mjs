@@ -26,7 +26,7 @@ async function start(t, env = {}) {
   await new Promise(resolve => reservation.close(resolve))
   const child = spawn(process.execPath, [script], {
     env: { ...process.env, FRONTEND_HOST: '127.0.0.1', FRONTEND_PORT: String(port), FRONTEND_DIST_DIR: dist, FRONTEND_LOG_DIR: logs, FRONTEND_LOG_LEVEL: 'info', BACKEND_URL: 'http://127.0.0.1:1', ...env },
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   })
   let stderr = ''
   child.stderr.on('data', chunk => { stderr += chunk })
@@ -34,15 +34,31 @@ async function start(t, env = {}) {
   let closing
   function stop() {
     closing ||= (async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+      if (child.exitCode === null && child.signalCode === null) {
+        // Windows 的 child.kill 会直接结束进程，无法验证日志刷写。
+        if (process.platform === 'win32') {
+          if (child.connected) child.disconnect()
+        } else {
+          child.kill('SIGTERM')
+        }
+      }
       const force = setTimeout(() => child.kill('SIGKILL'), 5000)
-      const [code] = await stopped
-      clearTimeout(force)
-      assert.equal(code, 0, stderr)
+      try {
+        const [code] = await stopped
+        assert.equal(code, 0, stderr)
+      } finally {
+        clearTimeout(force)
+      }
     })()
     return closing
   }
-  t.after(async () => { await stop(); await rm(directory, { recursive: true, force: true }) })
+  t.after(async () => {
+    try {
+      await stop()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
   const url = `http://127.0.0.1:${port}`
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {
@@ -98,6 +114,7 @@ test('serves the production SPA, caches hashed assets, handles HEAD/ETag and rej
   await app.stop()
   const logs = await entries(app.logs)
   assert(logs.some(entry => entry.level === 'info' && entry.path === '/login'))
+  assert(logs.some(entry => entry.event === 'server_stopped'))
   assert(logs.some(entry => entry.level === 'warn' && entry.status === 404))
   assert(!logs.some(entry => entry.path === '/healthz'))
   assert(!JSON.stringify(logs).includes('never-log-this'))

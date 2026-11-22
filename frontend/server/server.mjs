@@ -102,17 +102,19 @@ server.listen(port, host, () => {
 })
 
 let stopping = false
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.on(signal, () => {
-    if (stopping) return
-    stopping = true
-    const timeout = setTimeout(() => process.exit(1), 25000)
-    timeout.unref()
-    server.close(async () => {
-      logger.log('info', 'server_stopped')
-      await logger.close()
-      clearTimeout(timeout)
-      process.exit(0)
-    })
+function shutdown() {
+  if (stopping) return
+  stopping = true
+  const timeout = setTimeout(() => process.exit(1), 25000)
+  timeout.unref()
+  server.close(async () => {
+    logger.log('info', 'server_stopped')
+    await logger.close()
+    clearTimeout(timeout)
+    process.exit(0)
   })
 }
+
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, shutdown)
+// 由父进程通过 IPC 托管时，通道关闭也需要完整关闭服务并刷写日志。
+if (process.connected) process.once('disconnect', shutdown)

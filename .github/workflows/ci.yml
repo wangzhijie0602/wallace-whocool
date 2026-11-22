@@ -102,22 +102,42 @@ jobs:
           DATABASE_USERNAME: wallace_test
           DATABASE_PASSWORD: integration-only-password
           SESSION_COOKIE_SECURE: 'false'
+        shell: bash
         run: |
-          trap 'docker compose --env-file .env.example logs --tail=100 | sed -E "s/Password: [A-Za-z0-9_-]+/Password: [redacted]/"; docker compose --env-file .env.example down' EXIT
+          smoke_dir=$(mktemp -d "$RUNNER_TEMP/whocool-smoke.XXXXXX")
+          cleanup() {
+            local status=$? down_status
+            if (( status != 0 )); then
+              docker compose --env-file .env.example logs --tail=100 \
+                | sed -E 's/Password: [A-Za-z0-9_-]+/Password: [redacted]/' || true
+            fi
+            docker compose --env-file .env.example down || {
+              down_status=$?
+              if (( status == 0 )); then status=$down_status; fi
+            }
+            rm -r -- "$smoke_dir"
+            exit "$status"
+          }
+          trap cleanup EXIT
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.example up -d --build --wait --wait-timeout 180
-          curl --fail --silent http://127.0.0.1:3000/healthz
-          curl --fail --silent http://127.0.0.1:3000/login | grep -q 'id="app"'
-          curl --fail --silent http://127.0.0.1:3000/api/actuator/health | python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "UP"'
-          curl --fail --silent --cookie-jar /tmp/compose-cookies.txt http://127.0.0.1:3000/api/auth/csrf > /tmp/compose-csrf.json
-          csrf_token=$(python3 -c 'import json; print(json.load(open("/tmp/compose-csrf.json"))["token"])')
-          admin_password=$(docker compose --env-file .env.example logs --no-color backend | sed -nE 's/^.*Password: ([A-Za-z0-9_-]{32})\r?$/\1/p')
+          curl --fail --silent --show-error http://127.0.0.1:3000/healthz
+          curl --fail --silent --show-error http://127.0.0.1:3000/login | grep -F 'id="app"' >/dev/null
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/actuator/health \
+            | python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "UP"'
+          cookie_jar="$smoke_dir/cookies.txt"
+          csrf_token=$(curl --fail --silent --show-error --cookie-jar "$cookie_jar" http://127.0.0.1:3000/api/auth/csrf \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')
+          admin_password=$(docker compose --env-file .env.example logs --no-color backend \
+            | sed -nE 's/^.*Password: ([A-Za-z0-9_-]{32})\r?$/\1/p')
           test -n "$admin_password"
-          curl --fail --silent --cookie /tmp/compose-cookies.txt --cookie-jar /tmp/compose-cookies.txt \
-            -H "X-CSRF-TOKEN: $csrf_token" -H 'Content-Type: application/json' \
-            --data "{\"account\":\"admin\",\"password\":\"$admin_password\"}" \
-            http://127.0.0.1:3000/api/auth/login > /tmp/compose-login.json
-          curl --fail --silent --cookie /tmp/compose-cookies.txt http://127.0.0.1:3000/api/auth/me \
+          # 只保留临时 Cookie 文件，登录数据通过标准输入传递，失败日志继续脱敏。
+          printf '::add-mask::%s\n' "$admin_password" "$csrf_token"
+          printf '{"account":"admin","password":"%s"}' "$admin_password" \
+            | curl --fail --silent --show-error --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
+                -H "X-CSRF-TOKEN: $csrf_token" -H 'Content-Type: application/json' \
+                --data-binary @- --output /dev/null http://127.0.0.1:3000/api/auth/login
+          curl --fail --silent --show-error --cookie "$cookie_jar" http://127.0.0.1:3000/api/auth/me \
             | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'
           docker compose --env-file .env.example exec -T backend test -s /app/log/application.log
           docker compose --env-file .env.example exec -T backend test -s /app/data/manyibao-accounts.key

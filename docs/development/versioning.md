@@ -8,7 +8,7 @@
 - 前端 `vite.config.ts` 直接读取同一文件，注入页面显示的版本。
 - 两个前端 `package.json` 仅管理依赖、命令与工具链，不再重复声明应用版本。
 - Docker Compose 从仓库根目录构建两个镜像，构建时包含 `VERSION`。
-- GitHub Actions 读取 `VERSION`，同时为两个发布镜像使用相同版本标签。
+- GitHub Actions 读取 `VERSION`，同时为两个发布镜像使用相同版本标签。可包含预发行后缀，整个版本最长 128 个字符，且不使用 `+build` 构建元数据。
 
 已移除重复的 `release.json`、`backend/gradle.properties`，以及被根目录 `.dockerignore` 替代的组件级 Docker 忽略文件。依赖锁文件继续保留，它们用于可重复安装，不是应用版本文件。历史 `CHANGELOG.md` 中的组件组合保留，记录当时发布情况。
 
