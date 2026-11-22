@@ -6,6 +6,7 @@ import com.wallace.whocool.vo.ScheduleModels.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -16,6 +17,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class ScheduleService {
+    private static final int PAGE_SIZE = 8;
+    private static final int MAX_PAGE = 1_000_000;
     private static final String COLUMNS = "id,name,version,start_date,end_date,status,employee_count,assigned_days,planned_minutes,created_at,updated_at";
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
@@ -24,11 +27,16 @@ public class ScheduleService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageView<Summary> list(long owner, int page) {
-        if (page < 1 || page > 1000000) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "排班页码无效");
+        if (page < 1 || page > MAX_PAGE) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "排班页码无效");
         long total = jdbc.queryForObject("SELECT count(*) FROM staff_schedules WHERE owner_id=?", Long.class, owner);
-        var rows = jdbc.query("SELECT " + COLUMNS + " FROM staff_schedules WHERE owner_id=? ORDER BY updated_at DESC,id DESC LIMIT 8 OFFSET ?",
-                (rs, n) -> summary(rs), owner, (long) (page - 1) * 8);
-        return new PageView<>(rows, total, page, 8);
+        long offset = (long) (page - 1) * PAGE_SIZE;
+        if (offset >= total) {
+            return new PageView<>(List.of(), total, page, PAGE_SIZE);
+        }
+        var rows = jdbc.query("SELECT " + COLUMNS
+                        + " FROM staff_schedules WHERE owner_id=? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+                (rs, index) -> summary(rs), owner, PAGE_SIZE, offset);
+        return new PageView<>(rows, total, page, PAGE_SIZE);
     }
 
     @Transactional(readOnly = true)
@@ -50,6 +58,9 @@ public class ScheduleService {
         return get(owner, id);
     }
 
+    /**
+     * 校验并保存完整快照。已发布表仅允许用原内容撤回，最终写入仍以传入版本为条件。
+     */
     @Transactional
     public Detail save(long owner, String id, Save body) {
         var previous = get(owner, id);

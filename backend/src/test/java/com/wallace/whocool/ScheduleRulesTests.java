@@ -106,6 +106,19 @@ class ScheduleRulesTests {
         var duplicate = new Cell(employee.id(), monday, List.of(), false, "", List.of(valid, valid));
         assertThatThrownBy(() -> rules.check(monday, monday, content(List.of(duplicate)))).hasMessageContaining("标识不能重复");
     }
+    @Test
+    void explicitNullSegmentGetsAValidationError() {
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var value = json.readValue("""
+                {"employeeId":"11111111-1111-4111-8111-111111111111","date":"2026-11-02",
+                 "shiftIds":[],"rest":false,"note":"","segments":[null]}
+                """, Cell.class);
+
+        assertThatThrownBy(() -> rules.check(monday, monday, content(List.of(value))))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("工作时段无效");
+    }
+
     @Test void oldSavedCellsWithoutSegmentsStillDeserializeAndValidate() {
         var json = tools.jackson.databind.json.JsonMapper.builder().build();
         var value = json.readValue("""

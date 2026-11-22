@@ -8,11 +8,12 @@ import ScheduleTimeline from '../components/ScheduleTimeline.vue'
 import { scheduleApi } from '../api/schedule'
 import { errorMessage } from '../api/errors'
 import type { ScheduleCell, ScheduleContent, ScheduleCopyTargetSave, ScheduleDetail, ScheduleEmployee, ScheduleRecord, ScheduleSegment } from '../types/schedule'
-import { addDays, assignmentError, cellMinutes, cloneContent, datesInRange, dateText, daysBetween, hours, weekStart } from '../utils/schedule'
+import { addDays, assignmentError, cellMinutes, cloneContent, datesInRange, dateText, daysBetween, hours, isScheduleDate, isScheduleRange, scheduleWeekday, weekStart } from '../utils/schedule'
 import { minuteLabel } from '../utils/schedule-timeline'
 
 const route = useRoute(), router = useRouter()
 const records = ref<ScheduleRecord[]>([]), total = ref(0), listPage = ref(1), listBusy = ref(false), listError = ref('')
+const listSize = ref(8)
 const detail = ref<ScheduleDetail | null>(null), selectedId = ref(''), detailBusy = ref(false), pageError = ref('')
 const saving = ref(false), creating = ref(false), dialogError = ref(''), search = ref(''), week = ref('')
 const viewMode = ref<'timeline' | 'week'>('timeline'), activeDate = ref(''), timelineDragging = ref(false)
@@ -61,7 +62,7 @@ const lastWeek = computed(() => detail.value ? weekStart(detail.value.record.end
 const canClear = computed(() => singleCell.value && existingSelection.value > 0)
 const weekDays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 function shortDate(date: string) { return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}` }
-function weekday(date: string) { return weekDays[new Date(`${date}T12:00:00`).getDay()] }
+function weekday(date: string) { return weekDays[scheduleWeekday(date)] }
 function inRange(date: string) { return !!detail.value && date >= detail.value.record.startDate && date <= detail.value.record.endDate }
 function cellFor(employeeId: string, date: string) { return cellsByKey.value.get(`${employeeId}/${date}`) }
 function weekFor(record: ScheduleRecord) { return weekStart(today >= record.startDate && today <= record.endDate ? today : record.startDate) }
@@ -72,8 +73,12 @@ async function loadList(target = listPage.value, choose = false) {
   try {
     const { data } = await scheduleApi.list(target, listController.signal)
     if (!alive || token !== listGeneration) return
-    if (target > 1 && !data.items.length) { await loadList(Math.max(1, Math.ceil(data.total / 8)), choose); return }
-    records.value = data.items; total.value = data.total; listPage.value = data.page
+    const lastPage = Math.max(1, Math.ceil(data.total / data.size))
+    if (target > lastPage && !data.items.length) {
+      await loadList(lastPage, choose)
+      return
+    }
+    records.value = data.items; total.value = data.total; listPage.value = data.page; listSize.value = data.size
     if (choose) {
       const requested = typeof route.query.plan === 'string' ? route.query.plan : ''
       const id = requested || data.items[0]?.id
@@ -123,7 +128,7 @@ function openCopiedSchedule(data: ScheduleDetail, date: string) {
 }
 function selectTimelineDate(event: Event) {
   const input = event.target as HTMLInputElement
-  if (detail.value && /^\d{4}-\d{2}-\d{2}$/.test(input.value) && input.value >= detail.value.record.startDate && input.value <= detail.value.record.endDate)
+  if (detail.value && isScheduleDate(input.value) && input.value >= detail.value.record.startDate && input.value <= detail.value.record.endDate)
     activeDate.value = input.value
   else input.value = activeDate.value
 }
@@ -156,9 +161,9 @@ function openCreate(copy = false) {
 async function createSchedule() {
   if (busy.value) return
   dialogError.value = ''
-  const name = createForm.name.trim(), days = daysBetween(createForm.startDate, createForm.endDate)
+  const name = createForm.name.trim()
   if (!name || name.length > 120) { dialogError.value = '请输入 1–120 个字符的排班名称。'; return }
-  if (!createForm.startDate || !createForm.endDate || !Number.isFinite(days) || days < 0 || days >= 93) { dialogError.value = '请选择有效的起止日期，最多包含 93 天。'; return }
+  if (!isScheduleRange(createForm.startDate, createForm.endDate)) { dialogError.value = '请选择有效的起止日期，最多包含 93 天。'; return }
   let content: ScheduleContent | undefined
   if (copySource.value) {
     content = cloneContent(copySource.value.content)
@@ -225,12 +230,14 @@ async function saveAssignments(clear = false) {
 }
 async function changeStatus() {
   if (!detail.value || busy.value) return
-  const status = locked.value ? 'DRAFT' : 'PUBLISHED'
+  const selected = detail.value.record
+  const status = selected.status === 'PUBLISHED' ? 'DRAFT' : 'PUBLISHED'
   try {
     await ElMessageBox.confirm(status === 'PUBLISHED'
       ? `确认发布“${detail.value.record.name}”吗？${unassigned.value ? `当前还有 ${unassigned.value} 个人日未安排。` : ''}发布后锁定编辑，可撤回为草稿继续修改。`
       : '撤回后可以继续修改员工、班次和工作安排。', status === 'PUBLISHED' ? '发布排班' : '撤回排班', { confirmButtonText: status === 'PUBLISHED' ? '确认发布' : '撤回为草稿', cancelButtonText: '取消', type: 'warning' })
-    if (!alive || !detail.value) return
+    // 确认框只授权当前这张表及其版本，异步等待期间可能已切换或保存。
+    if (!alive || busy.value || detail.value?.record.id !== selected.id || detail.value.record.version !== selected.version) return
     if (await commit(cloneContent(detail.value.content), { status })) ElMessage.success(status === 'PUBLISHED' ? '排班已发布' : '已撤回为草稿')
   } catch (cause) { if (cause !== 'cancel' && cause !== 'close' && alive) pageError.value = errorMessage(cause) }
 }
@@ -239,7 +246,7 @@ async function removePlan() {
   const record = detail.value.record
   try {
     await ElMessageBox.confirm(`确定删除“${record.name}”吗？当前排班表的员工名单、班次和安排将一并删除，无法恢复。`, '删除排班表', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' })
-    if (!alive) return
+    if (!alive || busy.value || detail.value?.record.id !== record.id || detail.value.record.version !== record.version) return
     saving.value = true; pageError.value = ''
     await scheduleApi.remove(record.id, record.version)
     if (!alive) return
@@ -277,7 +284,7 @@ onBeforeUnmount(() => { alive = false; listGeneration++; detailGeneration++; lis
               <strong>{{ record.name }}</strong><span class="plan-card-bottom">{{ record.employeeCount }} 位员工<span>{{ record.status === 'PUBLISHED' ? '已发布' : '草稿' }}</span></span>
             </button>
           </div>
-          <ElPagination v-if="total > 8" :current-page="listPage" :page-size="8" :total="total" :disabled="busy || listBusy" layout="prev, pager, next" :pager-count="5" size="small" @current-change="loadList($event)" />
+          <ElPagination v-if="total > listSize" :current-page="listPage" :page-size="listSize" :total="total" :disabled="busy || listBusy" layout="prev, pager, next" :pager-count="5" size="small" @current-change="loadList($event)" />
           <div class="sidebar-tip"><span class="tip-mark">i</span><p>每张排班表独立保存。<br />复制排班，可快速沿用员工与班次。</p></div>
         </aside>
         <div class="schedule-content" :aria-busy="detailBusy || saving">

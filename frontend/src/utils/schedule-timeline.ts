@@ -57,10 +57,12 @@ export function replaceTimelineSegment(content: ScheduleContent, source: Segment
   return result
 }
 
+/** 校验分钟边界与相邻日期重叠。移动时忽略正在替换的原时段。 */
 export function timelineConflict(content: ScheduleContent, employeeId: string, date: string, segment: ScheduleSegment, source: SegmentSource | null) {
-  if (segment.startMinute < 0 || segment.startMinute >= 1440 || segment.endMinute <= segment.startMinute || segment.endMinute - segment.startMinute >= 1440)
+  if (!Number.isInteger(segment.startMinute) || !Number.isInteger(segment.endMinute) || segment.startMinute < 0 || segment.startMinute >= 1440 || segment.endMinute <= segment.startMinute || segment.endMinute - segment.startMinute >= 1440)
     return '时段须从当日开始，且短于 24 小时'
-  if (segment.breakMinutes >= segment.endMinute - segment.startMinute) return '时段长度须大于休息时长'
+  if (!Number.isInteger(segment.breakMinutes) || segment.breakMinutes < 0 || segment.breakMinutes >= segment.endMinute - segment.startMinute)
+    return '时段长度须大于休息时长'
   const start = Date.parse(`${date}T00:00:00Z`) / 60000 + segment.startMinute
   const end = start + segment.endMinute - segment.startMinute
   const sourceId = source ? sourceKey(source) : ''

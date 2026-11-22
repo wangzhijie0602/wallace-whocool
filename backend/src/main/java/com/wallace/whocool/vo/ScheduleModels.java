@@ -2,6 +2,8 @@ package com.wallace.whocool.vo;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public final class ScheduleModels {
@@ -13,7 +15,12 @@ public final class ScheduleModels {
     public record Segment(String id, int startMinute, int endMinute, int breakMinutes, String label, String color, String note) { }
     /** 日期为上班归属日；rest 区分明确休息与尚未安排。 */
     public record Cell(String employeeId, LocalDate date, List<String> shiftIds, boolean rest, String note, List<Segment> segments) {
-        public Cell { segments = segments == null ? List.of() : List.copyOf(segments); }
+        /**
+         * 旧快照省略时段时按空列表处理。保留显式的空元素，由排班校验返回业务错误。
+         */
+        public Cell {
+            segments = segments == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(segments));
+        }
         public Cell(String employeeId, LocalDate date, List<String> shiftIds, boolean rest, String note) {
             this(employeeId, date, shiftIds, rest, note, List.of());
         }

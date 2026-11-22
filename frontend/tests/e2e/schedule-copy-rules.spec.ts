@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { ScheduleCell, ScheduleContent, ScheduleSegment } from '../../src/types/schedule'
 import { copyScheduleDay, type DayCopyRequest } from '../../src/utils/schedule-copy'
+import { addDays, datesInRange, isScheduleRange, weekStart } from '../../src/utils/schedule'
 import { plan, employeeId, otherId, dayId } from './helpers/schedule-fixture'
 
 function segment(startMinute = 1080, endMinute = 1200): ScheduleSegment {
@@ -17,6 +18,24 @@ function request(extra: Partial<DayCopyRequest> = {}): DayCopyRequest {
 }
 function target(content: ScheduleContent, employee = otherId, date = '2026-11-02') { return content.cells.find(cell => cell.employeeId === employee && cell.date === date)! }
 function existing(period: ScheduleSegment, note = ''): ScheduleCell { return { employeeId: otherId, date: '2026-11-02', shiftIds: [], segments: [period], rest: false, note } }
+
+test('排班日期保留四位年份，并检查真实日期与 93 天的含首尾边界', () => {
+  expect(weekStart('0001-01-02')).toBe('0001-01-01')
+  expect(datesInRange('0001-12-31', '0002-01-02')).toEqual(['0001-12-31', '0002-01-01', '0002-01-02'])
+  expect(addDays('2024-02-28', 1)).toBe('2024-02-29')
+  expect(isScheduleRange('2024-01-01', '2024-04-02')).toBe(true)
+  expect(isScheduleRange('2024-01-01', '2024-04-03')).toBe(false)
+  expect(isScheduleRange('2025-02-29', '2025-03-01')).toBe(false)
+  expect(isScheduleRange('0000-12-31', '0001-01-01')).toBe(false)
+  expect(isScheduleRange('9998-12-31', '9999-01-01')).toBe(false)
+
+  const content = fixture()
+  const source = { ...content.cells[0]!, date: '0001-01-01' }
+  const result = copyScheduleDay({ ...content, cells: [source] }, request({
+    sourceDate: '0001-01-01', dates: ['0001-01-02'], startDate: '0001-01-01', endDate: '0001-01-02',
+  }))
+  expect(result.content.cells).toContainEqual(expect.objectContaining({ employeeId: otherId, date: '0001-01-02' }))
+})
 
 test('整天复制生成独立时段 ID，保留时间、跨夜、休息、颜色与备注，不改动来源', () => {
   const content = fixture(), original = structuredClone(content)

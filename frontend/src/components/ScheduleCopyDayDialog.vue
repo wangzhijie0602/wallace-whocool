@@ -4,7 +4,7 @@ import { ElAlert, ElButton, ElDialog, ElMessage } from 'element-plus'
 import { scheduleApi } from '../api/schedule'
 import { errorMessage } from '../api/errors'
 import type { ScheduleContent, ScheduleCopyTargetSave, ScheduleDetail, ScheduleRecord } from '../types/schedule'
-import { addDays, cellMinutes, datesInRange, daysBetween, hours } from '../utils/schedule'
+import { addDays, cellMinutes, datesInRange, daysBetween, hours, isScheduleRange, scheduleWeekday } from '../utils/schedule'
 import { minuteLabel, timelineItems } from '../utils/schedule-timeline'
 import { copyScheduleDay, dayCopyTargets, type DayCopyMode } from '../utils/schedule-copy'
 
@@ -21,7 +21,7 @@ const NEW_TARGET = '__new__'
 const employeeIds = ref<string[]>([]), dates = ref<string[]>([]), mode = ref<DayCopyMode>('append')
 const error = ref(''), submitting = ref(false), targetId = ref(''), targetDetail = ref<ScheduleDetail | null>(null)
 const targetLoading = ref(false), targetError = ref(''), listLoading = ref(false), listError = ref('')
-const schedules = ref<ScheduleRecord[]>([]), listPage = ref(0), listTotal = ref(0), addSource = ref(false), addedEmployeeId = ref('')
+const schedules = ref<ScheduleRecord[]>([]), listPage = ref(0), listTotal = ref(0), listSize = ref(8), addSource = ref(false), addedEmployeeId = ref('')
 const newPlan = reactive({ name: '', startDate: '', endDate: '' })
 const saving = computed(() => props.busy || submitting.value)
 const employee = computed(() => props.content.employees.find(employee => employee.id === props.sourceEmployeeId))
@@ -34,8 +34,7 @@ const targetRecord = computed(() => isCurrent.value ? props.record : targetDetai
 const targetName = computed(() => isNew.value ? newPlan.name : targetRecord.value?.name || '')
 const startDate = computed(() => isNew.value ? newPlan.startDate : targetRecord.value?.startDate || '')
 const endDate = computed(() => isNew.value ? newPlan.endDate : targetRecord.value?.endDate || '')
-const rangeValid = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(startDate.value) && /^\d{4}-\d{2}-\d{2}$/.test(endDate.value)
-  && Number.isFinite(daysBetween(startDate.value, endDate.value)) && endDate.value >= startDate.value && daysBetween(startDate.value, endDate.value) < 93)
+const rangeValid = computed(() => isScheduleRange(startDate.value, endDate.value))
 const baseContent = computed<ScheduleContent | null>(() => {
   if (isCurrent.value) return props.content
   if (isNew.value) return { employees: props.content.employees.map(employee => ({ ...employee })), shifts: props.content.shifts.map(shift => ({ ...shift })), cells: [], note: '' }
@@ -63,12 +62,12 @@ const targetKeys = computed(() => new Set(targets.value.map(target => `${target.
 const existing = computed(() => (targetContent.value?.cells || []).filter(cell => targetKeys.value.has(`${cell.employeeId}/${cell.date}`)))
 const restCount = computed(() => existing.value.filter(cell => cell.rest).length)
 const skipsSource = computed(() => isCurrent.value && employeeIds.value.includes(props.sourceEmployeeId) && dates.value.includes(props.sourceDate))
-const hasMore = computed(() => listPage.value * 8 < listTotal.value)
+const hasMore = computed(() => listPage.value * listSize.value < listTotal.value)
 const weekDays = ['日', '一', '二', '三', '四', '五', '六']
 let listGeneration = 0, targetGeneration = 0
 let listController: AbortController | undefined, targetController: AbortController | undefined
 function dateLabel(date: string) { return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}` }
-function weekday(date: string) { return `周${weekDays[new Date(`${date}T12:00:00`).getDay()]}` }
+function weekday(date: string) { return '周' + weekDays[scheduleWeekday(date)] }
 function chooseDefaultTargets() {
   employeeIds.value = isCurrent.value ? [] : selfTargetId.value ? [selfTargetId.value] : []
   dates.value = rangeValid.value ? [props.sourceDate >= startDate.value && props.sourceDate <= endDate.value ? props.sourceDate : startDate.value] : []
@@ -82,7 +81,7 @@ async function loadSchedules(reset = false) {
     const { data } = await scheduleApi.list(page, listController.signal)
     if (!props.modelValue || token !== listGeneration) return
     const combined = new Map([...schedules.value, ...data.items].map(record => [record.id, record]))
-    schedules.value = [...combined.values()]; listPage.value = data.page; listTotal.value = data.total
+    schedules.value = [...combined.values()]; listPage.value = data.page; listTotal.value = data.total; listSize.value = data.size
   } catch (cause) { if (props.modelValue && token === listGeneration) listError.value = errorMessage(cause) }
   finally { if (token === listGeneration) listLoading.value = false }
 }

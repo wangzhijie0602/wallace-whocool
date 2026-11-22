@@ -218,15 +218,18 @@ async function deleteSegment() {
 }
 async function toggleRest(employee: ScheduleEmployee) {
   if (props.busy || props.locked) return
-  const cell = props.content.cells.find(cell => cell.employeeId === employee.id && cell.date === props.date)
+  const { date, content: snapshot } = props
+  const cell = snapshot.cells.find(cell => cell.employeeId === employee.id && cell.date === date)
   if (cell && !cell.rest) {
     try {
       await ElMessageBox.confirm(`将“${employee.name}”在 ${props.date} 设为休息，会移除当天的 ${cell.shiftIds.length + (cell.segments || []).length} 个工作时段。`, '设为休息', { confirmButtonText: '设为休息', cancelButtonText: '取消', type: 'warning' })
     } catch { return }
   }
-  const content = cloneContent(props.content)
-  content.cells = content.cells.filter(cell => cell.employeeId !== employee.id || cell.date !== props.date)
-  if (!cell?.rest) content.cells.push({ employeeId: employee.id, date: props.date, rest: true, shiftIds: [], segments: [], note: '' })
+  // 若确认期间切换日期或刷新排班，只读旧确认结果，不能清除新快照的工作时段。
+  if (props.date !== date || props.content !== snapshot || props.busy || props.locked) return
+  const content = cloneContent(snapshot)
+  content.cells = content.cells.filter(cell => cell.employeeId !== employee.id || cell.date !== date)
+  if (!cell?.rest) content.cells.push({ employeeId: employee.id, date, rest: true, shiftIds: [], segments: [], note: '' })
   const result = await requestSave(content)
   if (result) interactionError.value = result
 }

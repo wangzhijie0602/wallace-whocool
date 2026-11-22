@@ -14,21 +14,31 @@ import org.springframework.stereotype.Component;
 public class ScheduleRules {
     public record Checked(Content content, int assignedDays, int plannedMinutes) { }
     private record Interval(long start, long end, String label) { }
+    private static final int MAX_SCHEDULE_DAYS = 93;
+    private static final int MAX_EMPLOYEES = 200;
+    private static final int MAX_SHIFT_TEMPLATES = 24;
+    private static final int MAX_CELL_COUNT = MAX_EMPLOYEES * MAX_SCHEDULE_DAYS;
+    private static final int MAX_PERIODS_PER_DAY = 48;
+    private static final int MINUTES_PER_DAY = 1_440;
+    private static final int MAX_END_MINUTE = 2 * (MINUTES_PER_DAY - 1);
     private static final Set<String> COLORS = Set.of("green", "blue", "amber", "purple", "rose", "slate");
 
     public String name(String value) { return text(value, 120, true, "排班名称"); }
 
+    /** 周期包含开始与结束日期，限制为 0001 至 9998 年内最多 93 个自然日。 */
     public void dates(LocalDate start, LocalDate end) {
         if (start == null || end == null || start.getYear() < 1 || end.getYear() > 9998
-                || end.isBefore(start) || ChronoUnit.DAYS.between(start, end) >= 93)
+                || end.isBefore(start) || ChronoUnit.DAYS.between(start, end) >= MAX_SCHEDULE_DAYS)
             throw invalid("请选择起止日期，每张排班表最多包含 93 天");
     }
 
+    /** 校验整个排班并计算摘要。时间重叠按跨日的完整工作区间检查。 */
     public Checked check(LocalDate start, LocalDate end, Content value) {
         dates(start, end);
         if (value == null || value.employees() == null || value.shifts() == null || value.cells() == null)
             throw invalid("员工、班次和排班内容不能为空");
-        if (value.employees().size() > 200 || value.shifts().size() > 24 || value.cells().size() > 18600)
+        if (value.employees().size() > MAX_EMPLOYEES || value.shifts().size() > MAX_SHIFT_TEMPLATES
+                || value.cells().size() > MAX_CELL_COUNT)
             throw invalid("每张排班表最多包含 200 位员工、24 种班次和 18600 个排班日期");
         var employees = new LinkedHashMap<String, Employee>();
         var numbers = new HashSet<String>();
@@ -66,13 +76,16 @@ public class ScheduleRules {
             if ((cell.rest() && (!cell.shiftIds().isEmpty() || !cell.segments().isEmpty()))
                     || (!cell.rest() && cell.shiftIds().isEmpty() && cell.segments().isEmpty()))
                 throw invalid("请选择班次或设为休息");
-            if (cell.shiftIds().size() > 24 || new HashSet<>(cell.shiftIds()).size() != cell.shiftIds().size())
+            if (cell.shiftIds().size() > MAX_SHIFT_TEMPLATES
+                    || new HashSet<>(cell.shiftIds()).size() != cell.shiftIds().size())
                 throw invalid("同一天的班次不能重复");
-            if (cell.shiftIds().size() + cell.segments().size() > 48) throw invalid("每位员工每天最多安排 48 个时段");
+            if (cell.shiftIds().size() + cell.segments().size() > MAX_PERIODS_PER_DAY) {
+                throw invalid("每位员工每天最多安排 48 个时段");
+            }
             for (String shiftId : cell.shiftIds()) {
                 var shift = shifts.get(shiftId);
                 if (shift == null) throw invalid("排班使用的班次不存在，请先移除该班次的安排");
-                long from = cell.date().toEpochDay() * 1440 + minutes(shift.startTime());
+                long from = cell.date().toEpochDay() * MINUTES_PER_DAY + minutes(shift.startTime());
                 int duration = duration(shift);
                 intervals.computeIfAbsent(cell.employeeId(), ignored -> new ArrayList<>())
                         .add(new Interval(from, from + duration, cell.date() + " " + shift.name()));
@@ -84,12 +97,15 @@ public class ScheduleRules {
                 id(segment.id());
                 if (!segmentIds.add(segment.id())) throw invalid("工作时段标识不能重复");
                 int duration = segment.endMinute() - segment.startMinute();
-                if (segment.startMinute() < 0 || segment.startMinute() >= 1440 || segment.endMinute() <= segment.startMinute()
-                        || segment.endMinute() > 2878 || duration >= 1440 || segment.breakMinutes() < 0 || segment.breakMinutes() >= duration)
+                if (segment.startMinute() < 0 || segment.startMinute() >= MINUTES_PER_DAY
+                        || segment.endMinute() <= segment.startMinute() || segment.endMinute() > MAX_END_MINUTE
+                        || duration >= MINUTES_PER_DAY
+                        || segment.breakMinutes() < 0 || segment.breakMinutes() >= duration) {
                     throw invalid("工作时段须从当日开始、短于 24 小时，休息时长须小于时段长度");
+                }
                 if (!COLORS.contains(Objects.toString(segment.color(), ""))) throw invalid("请选择有效的时段颜色");
                 String label = text(segment.label(), 24, true, "时段名称");
-                long from = cell.date().toEpochDay() * 1440 + segment.startMinute();
+                long from = cell.date().toEpochDay() * MINUTES_PER_DAY + segment.startMinute();
                 intervals.computeIfAbsent(cell.employeeId(), ignored -> new ArrayList<>())
                         .add(new Interval(from, from + duration, cell.date() + " " + label));
                 planned += duration - segment.breakMinutes();
@@ -117,10 +133,11 @@ public class ScheduleRules {
                 new Shift(UUID.randomUUID().toString(), "晚班", "16:00", "00:00", 60, "purple")), List.of(), "");
     }
 
+    /** 将早于上班时间的下班时间视为次日，返回扣休息前的完整分钟数。 */
     public static int duration(Shift shift) {
         int from = minutes(shift.startTime()), to = minutes(shift.endTime());
         if (from == to) throw invalid("班次的上下班时间不能相同");
-        return to > from ? to - from : 1440 - from + to;
+        return to > from ? to - from : MINUTES_PER_DAY - from + to;
     }
     private static int minutes(String value) {
         if (value == null || !value.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) throw invalid("班次时间请使用 HH:mm 格式");

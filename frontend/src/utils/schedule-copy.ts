@@ -1,5 +1,5 @@
 import type { ScheduleContent } from '../types/schedule'
-import { assignmentError, cloneContent, daysBetween } from './schedule'
+import { assignmentError, cloneContent, isScheduleDate, isScheduleRange } from './schedule'
 import { timelineItems } from './schedule-timeline'
 
 export type DayCopyMode = 'append' | 'replace'
@@ -13,16 +13,12 @@ export interface DayCopyRequest {
   endDate: string
 }
 
+/** 去重并展开目标。仅在同表复制时跳过来源员工当天。 */
 export function dayCopyTargets(sourceEmployeeId: string, sourceDate: string, employeeIds: string[], dates: string[], skipSource = true) {
-  return [...new Set(employeeIds)].flatMap(employeeId => [...new Set(dates)].sort()
+  const uniqueDates = [...new Set(dates)].sort()
+  return [...new Set(employeeIds)].flatMap(employeeId => uniqueDates
     .filter(date => !skipSource || employeeId !== sourceEmployeeId || date !== sourceDate)
     .map(date => ({ employeeId, date })))
-}
-
-function validDate(value: string) {
-  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false
-  const date = new Date(`${value}T12:00:00Z`)
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 /** 先构建并检查整批结果，成功后再通过现有版本接口一次保存。 */
@@ -30,9 +26,9 @@ export function copyScheduleDay(content: ScheduleContent, request: DayCopyReques
   const { sourceEmployeeId, sourceDate, mode, startDate, endDate } = request
   const sourceData = sourceContent ?? content
   const sameSchedule = sourceContent === undefined
-  if (!validDate(startDate) || !validDate(endDate) || endDate < startDate || daysBetween(startDate, endDate) >= 93)
+  if (!isScheduleRange(startDate, endDate))
     throw new Error('排班周期无效，请重新打开排班表。')
-  if (!validDate(sourceDate) || !request.dates.every(date => validDate(date) && date >= startDate && date <= endDate)
+  if (!isScheduleDate(sourceDate) || !request.dates.every(date => isScheduleDate(date) && date >= startDate && date <= endDate)
     || (sameSchedule && (sourceDate < startDate || sourceDate > endDate)))
     throw new Error('请选择目标排班周期内的有效日期。')
   const employees = new Map(content.employees.map(employee => [employee.id, employee]))
