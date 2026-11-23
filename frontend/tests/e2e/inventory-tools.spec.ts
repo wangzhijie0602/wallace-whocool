@@ -169,13 +169,66 @@ async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap') {
   return drawer
 }
 
+async function openAdvancedPurchase(page: Page) {
+  const drawer = await openImport(page, 'purchase')
+  await drawer.getByRole('button', { name: '高级', exact: true }).click()
+  return drawer
+}
+
+test('简洁要货导入按台账月份自动获取全部分页并汇总', async ({ page }) => {
+  const state = await setup(page, { orderCount: 33, deliveryDates: [
+    '2026-09-30', ...Array<string>(31).fill('2026-10-02'), '2026-11-01',
+  ] })
+  const drawer = await openImport(page, 'purchase')
+  await expect(drawer.getByRole('button', { name: /^选择配送日期/ })).toHaveText('2026年10月')
+  await expect(drawer.getByRole('table', { name: '导入要货单', exact: true })).toHaveCount(0)
+  expect(state.queries).toEqual([])
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('button', { name: '返回选择日期', exact: true })).toBeVisible()
+  expect(state.queries).toEqual([1, 2])
+  expect(state.summaries).toEqual([Array.from({ length: 31 }, (_, index) => `D${index + 1}`)])
+  await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
+  await drawer.getByRole('button', { name: '导入进货列', exact: true }).click()
+  await expect(cell(page, 0, 'C')).toHaveValue('2')
+})
+
+test('简洁要货导入只能选择包含起止日的 90 天范围', async ({ page }) => {
+  const state = await setup(page, { orderCount: 3, deliveryDates: ['2026-10-01', '2026-12-29', '2026-12-30'] })
+  const drawer = await openImport(page, 'purchase')
+  const trigger = drawer.getByRole('button', { name: /^选择配送日期/ })
+  await trigger.click()
+  const picker = page.getByRole('dialog', { name: '配送日期选择器', exact: true })
+  await picker.getByRole('button', { name: '按日', exact: true }).click()
+  const calendars = picker.getByRole('grid')
+  await calendars.nth(0).locator('td.available').filter({ hasText: /^1$/ }).click()
+  await picker.getByRole('button', { name: '下个月', exact: true }).click()
+  const lastWeek = calendars.nth(1).getByRole('row', { name: /27 28 29 30 31/ })
+  await expect(lastWeek.getByRole('gridcell', { name: '30', exact: true })).toHaveClass(/disabled/)
+  await lastWeek.getByRole('gridcell', { name: '29', exact: true }).click()
+  await expect(trigger).toHaveText('2026-10-01 至 2026-12-29')
+  expect(state.queries).toEqual([])
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByRole('button', { name: '返回选择日期', exact: true })).toBeVisible()
+  expect(state.summaries).toEqual([['D0', 'D1']])
+})
+
+test('简洁要货导入发现分页有重复时停止汇总', async ({ page }) => {
+  const state = await setup(page, { orderCount: 31, badPage: 2 })
+  const drawer = await openImport(page, 'purchase')
+  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await expect(drawer.getByText('货单列表发生变化或分页不完整，请重新计算。', { exact: true })).toBeVisible()
+  expect(state.queries).toEqual([1, 2])
+  expect(state.summaries).toEqual([])
+  await expect(drawer.getByRole('button', { name: '计算要货', exact: true })).toBeEnabled()
+})
+
 test('其他标签切换门店后，台账导入及刷新仍使用台账所属门店', async ({ page, context }) => {
   const state = await setup(page)
   await expect(storeSelector(page)).toHaveCount(0)
   await expect(page.getByRole('link', { name: '首页', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '账号菜单', exact: true })).toBeVisible()
 
-  const purchase = await openImport(page, 'purchase')
+  const purchase = await openAdvancedPurchase(page)
   const order = purchase.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
   await order.check()
 
@@ -277,7 +330,7 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   await page.setViewportSize({ width: 1440, height: 1000 })
   const state = await setup(page)
   await page.getByRole('textbox', { name: '搜索物料', exact: true }).fill('鸡肉')
-  let drawer = await openImport(page, 'purchase')
+  let drawer = await openAdvancedPurchase(page)
   const bounds = await drawer.boundingBox()
   expect(bounds!.width).toBeCloseTo(1440 * 0.8, 0)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
@@ -311,7 +364,7 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   await expect(cell(page, 3, 'C')).toHaveValue('9')
   await expect(cell(page, 0, 'E')).toHaveValue('8')
   await expect(cell(page, 0, 'G')).toHaveValue('6')
-  drawer = await openImport(page, 'purchase')
+  drawer = await openAdvancedPurchase(page)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
   await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
@@ -431,7 +484,7 @@ for (const date of ['2026-10-10T04:00:00Z', '2026-10-20T04:00:00Z', '2026-10-21T
   test(`进货导入在${date}首次只加载一页`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(date))
     const state = await setup(page, { orderCount: 121 })
-    const drawer = await openImport(page, 'purchase')
+    const drawer = await openAdvancedPurchase(page)
     await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
     await expect(drawer.getByRole('button', { name: '刷新货单', exact: true })).toHaveCount(0)
     expect(state.queries).toEqual([1])
@@ -441,7 +494,7 @@ for (const date of ['2026-10-10T04:00:00Z', '2026-10-20T04:00:00Z', '2026-10-21T
 test('进货导入到达底部及同次滚动惯性不加载，重新下滑只加载一页', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-01T04:00:00Z'))
   const state = await setup(page, { orderCount: 121 })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   await expect(drawer.getByRole('searchbox')).toHaveCount(0)
   await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
   await expect(drawer.getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
@@ -462,7 +515,7 @@ test('进货导入到达底部及同次滚动惯性不加载，重新下滑只�
 test('进货导入默认按月，可在选择器中切换到跨月日期范围', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-15T04:00:00Z'))
   await setup(page, { orderCount: 5, deliveryDates: ['2026-10-02', '2026-10-02', '2026-10-31', '2026-11-02', '2026-11-03'] })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   const trigger = drawer.getByRole('button', { name: /^选择配送日期/ })
   const picker = page.getByRole('dialog', { name: '配送日期选择器', exact: true })
   const orders = drawer.getByRole('table', { name: '导入要货单', exact: true })
@@ -503,7 +556,7 @@ test('进货导入默认按月，可在选择器中切换到跨月日期范围',
 
 test('进货导入支持 Shift 连续勾选和取消勾选', async ({ page }) => {
   await setup(page, { orderCount: 30 })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   const checkboxes = drawer.getByRole('table', { name: '导入要货单', exact: true }).getByRole('checkbox')
   const checked = checkboxes.and(drawer.locator(':checked'))
 
@@ -529,7 +582,7 @@ test('进货导入支持 Shift 连续勾选和取消勾选', async ({ page }) =>
 
 test('计算要货时加载状态替换选择列表，完成后预览替换原内容，返回保留勾选', async ({ page }) => {
   const state = await setup(page, { delaySummary: true })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
   await expect.poll(() => state.summaries.length).toBe(1)
@@ -553,7 +606,7 @@ test('计算要货时加载状态替换选择列表，完成后预览替换原�
 
 test('要货跨页合并，列表不完整时阻止计算', async ({ page }) => {
   const state = await setup(page, { orderCount: 95, badPage: 4 })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
   for (const count of [58, 88]) {
     await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
@@ -577,7 +630,7 @@ test('要货跨页合并，列表不完整时阻止计算', async ({ page }) => 
 
 test('汇总失败可重试，变更选择立即使预览失效，取消保留原值', async ({ page }) => {
   await setup(page, { failSummaryOnce: true })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   const selection = drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
   await selection.check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
@@ -596,7 +649,7 @@ test('汇总失败可重试，变更选择立即使预览失效，取消保留�
 
 test('关闭面板后的迟到汇总不会修改台账或污染新销售面板', async ({ page }) => {
   const state = await setup(page, { delaySummary: true })
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
   await expect.poll(() => state.summaries.length).toBe(1)
@@ -621,7 +674,7 @@ test('手机卡片、计算器和全宽导入面板保持屏幕内', async ({ pa
   expect(calculator!.x + calculator!.width).toBeLessThanOrEqual(390)
   await page.screenshot({ path: testInfo.outputPath('calculator-mobile.png'), fullPage: true })
   await page.getByRole('button', { name: '收起计算器' }).click()
-  const drawer = await openImport(page, 'purchase')
+  const drawer = await openAdvancedPurchase(page)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
   await drawer.getByRole('button', { name: '导入预览', exact: true }).click()
@@ -812,7 +865,7 @@ test('同一台账连续切换销售、报废和进货入口，面板及请求�
   const state = await setup(page)
   await cell(page, 0, 'C').fill('12.34')
   for (const kind of ['sales', 'scrap', 'sales', 'purchase', 'scrap'] as const) {
-    const drawer = await openImport(page, kind)
+    const drawer = kind === 'purchase' ? await openAdvancedPurchase(page) : await openImport(page, kind)
     if (kind === 'sales') {
       await expect(drawer.getByRole('region', { name: '选择销售日期' })).toBeVisible()
       await expect(drawer.getByRole('button', { name: '计算销售', exact: true })).toBeVisible()

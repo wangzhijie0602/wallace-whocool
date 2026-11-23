@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import { ElAlert, ElButton, ElDatePicker, ElDatePickerPanel, ElDrawer, ElPagination, ElPopover } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
@@ -25,7 +25,9 @@ const purchase = computed(() => props.kind === 'purchase')
 const scrap = computed(() => props.kind === 'scrap')
 const sales = computed(() => props.kind === 'sales')
 const reviewResults = computed(() => purchase.value || sales.value)
-const listing = computed(() => purchase.value || scrap.value)
+const advancedPurchase = ref(false)
+const simplePurchase = computed(() => purchase.value && !advancedPurchase.value)
+const listing = computed(() => (purchase.value && advancedPurchase.value) || scrap.value)
 const targetLabel = computed(() => ({ purchase: '进货', sales: '销售', scrap: '报废' })[props.kind])
 const column = computed(() => ({ purchase: 'C', sales: 'E', scrap: 'I' } as const)[props.kind])
 const title = computed(() => `导入${targetLabel.value}信息`)
@@ -33,12 +35,21 @@ const changedMessage = computed(() => `${purchase.value ? '货单' : '报废单'
 const rows = ref<(DemandDelivery | ScrapBill)[]>([]), total = ref(0), loadedPage = ref(0), pendingPage = ref(0)
 const loading = ref(false), listError = ref(''), needsRefresh = ref(false)
 const month = ref<string | null>(null), search = ref(''), selected = ref(new Set<string>())
-const byDay = ref(false), deliveryPickerOpen = ref(false)
-const deliveryRange = ref<[string, string] | null>(null)
-const deliveryFilter = computed(() => byDay.value ? deliveryRange.value : month.value)
+type DateRange = [string, string]
+const MAX_DELIVERY_DAYS = 90
+const DAY_MS = 86_400_000
+const DEMAND_PAGE_SIZE = 30
+const MAX_DEMAND_PAGES = 500
+const simpleDates = reactive({ byDay: false, month: defaultDates(props.ledger.period) ? props.ledger.period : null, range: null as DateRange | null })
+const advancedDates = reactive({ byDay: false, month: null as string | null, range: null as DateRange | null })
+const pickerDates = computed(() => advancedPurchase.value ? advancedDates : simpleDates)
+const deliveryPickerOpen = ref(false), rangeAnchor = ref<Date | null>(null)
+const deliveryFilter = computed(() => advancedDates.byDay ? advancedDates.range : advancedDates.month)
+const automaticRange = computed(() => simpleDates.byDay ? simpleDates.range : defaultDates(simpleDates.month ?? ''))
 const deliveryPickerText = computed(() => {
-  if (byDay.value) return deliveryRange.value?.join(' 至 ') || '选择日期范围'
-  return month.value ? month.value.replace('-', '年') + '月' : '全部月份'
+  const { byDay, month, range } = pickerDates.value
+  if (byDay) return range?.join(' 至 ') || '选择日期范围'
+  return month ? month.replace('-', '年') + '月' : advancedPurchase.value ? '全部月份' : '选择月份'
 })
 let selectionAnchor: string | null = null
 const retained = ref<DemandGroup[]>([])
@@ -91,12 +102,32 @@ const importIssues = computed(() => {
   return [...unique.values()]
 })
 
-function defaultDates(period: string): [string, string] | null {
+function defaultDates(period: string): DateRange | null {
   const match = /^(\d{4})-(\d{2})$/.exec(period)
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return null
   const last = new Date(Number(match[1]), Number(match[2]), 0).getDate()
   return [period + '-01', period + '-' + String(last).padStart(2, '0')]
 }
+function dayTimestamp(date: Date) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+}
+function disabledDeliveryDate(date: Date) {
+  // 含起止日共 90 天，两个日历日期最多相差 89 天，避免本地夏令时影响天数。
+  return rangeAnchor.value !== null
+    && Math.abs(dayTimestamp(date) - dayTimestamp(rangeAnchor.value)) >= MAX_DELIVERY_DAYS * DAY_MS
+}
+function setDeliveryRange(range: DateRange | null) {
+  if (!range) return
+  const days = (Date.parse(range[1] + 'T00:00:00Z') - Date.parse(range[0] + 'T00:00:00Z')) / DAY_MS
+  if (!(days >= 0 && days < MAX_DELIVERY_DAYS)) return
+  pickerDates.value.range = range
+  deliveryPickerOpen.value = false
+}
+function updateRangeAnchor([start, end]: [Date, Date | null]) {
+  rangeAnchor.value = end ? null : start
+}
+watch([deliveryPickerOpen, () => pickerDates.value.byDay], () => { rangeAnchor.value = null }, { flush: 'sync' })
+
 function invalidateCalculation() {
   calculationController.abort(); calculationGeneration++
   calculating.value = false; calculationError.value = ''; sources.value = null
@@ -105,6 +136,9 @@ function invalidateCalculation() {
 }
 watch(() => selectedIds.value.join('\n'), invalidateCalculation, { flush: 'sync' })
 watch(dates, invalidateCalculation, { deep: true, flush: 'sync' })
+watch(automaticRange, () => {
+  if (simplePurchase.value) invalidateCalculation()
+}, { flush: 'sync' })
 watch(() => [props.account.id, props.ledger.id, props.kind], () => {
   if (!current()) { stop(); emit('close') }
 })
@@ -133,9 +167,23 @@ function clearSelection() {
 }
 function resetFilters() {
   month.value = null
-  deliveryRange.value = null
+  advancedDates.month = null
+  advancedDates.range = null
   deliveryPickerOpen.value = false
   search.value = ''
+}
+function matchesImportPage(
+  data: { page: number; size: number; total: number; items: { id: string }[] },
+  page: number, pageSize: number, previousTotal: number | undefined, known: Set<string>,
+) {
+  return data.page === page && data.size === pageSize && Number.isSafeInteger(data.total) && data.total >= 0
+    && data.items.length === Math.min(pageSize, Math.max(0, data.total - (page - 1) * pageSize))
+    && (previousTotal === undefined || previousTotal === data.total)
+    && data.items.every(({ id }) => {
+      if (known.has(id)) return false
+      known.add(id)
+      return true
+    })
 }
 async function fetchPage(refresh = false, keepSelection = false) {
   if (!current() || (!refresh && (loading.value || calculating.value || needsRefresh.value || !hasMore.value))) return
@@ -160,16 +208,13 @@ async function fetchPage(refresh = false, keepSelection = false) {
   }
   loading.value = true; listError.value = ''
   try {
-    const pageSize = purchase.value ? 30 : 10
+    const pageSize = purchase.value ? DEMAND_PAGE_SIZE : 10
     const page = loadedPage.value + 1
     pendingPage.value = page
     const { data } = await (purchase.value ? demandApi.query(context[0], page, signal, requestMonth, requestRange) : scrapApi.query(context[0], page, signal))
     if (!current() || token !== listGeneration || signal.aborted) return
     const known = new Set(rows.value.map(row => row.id))
-    if (data.page !== page || data.size !== pageSize || !Number.isSafeInteger(data.total) || data.total < 0
-      || data.items.length !== Math.min(pageSize, Math.max(0, data.total - (page - 1) * pageSize))
-      || (loadedPage.value > 0 && total.value !== data.total)
-      || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
+    if (!matchesImportPage(data, page, pageSize, loadedPage.value ? total.value : undefined, known)) {
       needsRefresh.value = true
       throw new Error(changedMessage.value)
     }
@@ -180,6 +225,20 @@ async function fetchPage(refresh = false, keepSelection = false) {
   } finally {
     if (current() && token === listGeneration) { loading.value = false; pendingPage.value = 0 }
   }
+}
+async function fetchAllDemandIds(range: DateRange, signal: AbortSignal) {
+  const ids = new Set<string>()
+  let expectedTotal: number | undefined
+  for (let page = 1; expectedTotal === undefined || ids.size < expectedTotal; page++) {
+    const { data } = await demandApi.query(context[0], page, signal, null, range)
+    signal.throwIfAborted()
+    // 所有页必须属于同一完整结果集，发现重复、漏页或越界单据时禁止提交部分结果。
+    if (data.total > MAX_DEMAND_PAGES * DEMAND_PAGE_SIZE
+      || !matchesImportPage(data, page, DEMAND_PAGE_SIZE, expectedTotal, ids)
+      || data.items.some(row => row.deliverDate < range[0] || row.deliverDate > range[1])) return null
+    expectedTotal = data.total
+  }
+  return [...ids]
 }
 function loadAtBottom(event: Event) {
   if (purchase.value) return
@@ -219,6 +278,20 @@ function scrollContentToTop() {
 }
 function backToOrders() {
   invalidateCalculation()
+  scrollContentToTop()
+}
+function switchPurchaseMode() {
+  deliveryPickerOpen.value = false
+  invalidateCalculation()
+  advancedPurchase.value = !advancedPurchase.value
+  if (advancedPurchase.value) {
+    if (!loadedPage.value && !listError.value) void fetchPage(true, true)
+  } else {
+    listController.abort()
+    listGeneration++
+    loading.value = false
+    pendingPage.value = 0
+  }
   scrollContentToTop()
 }
 async function loadSalesRecords(page = salesRecordPage.value) {
@@ -266,15 +339,21 @@ function salesFetchedTime(value: string) {
 }
 async function calculate() {
   if (!current() || calculating.value || loading.value) return
-  if (!listing.value && !sales.value) return
-  if (listing.value ? !selectedIds.value.length || needsRefresh.value : !dates.value?.[0] || !dates.value?.[1]) return
+  const range = automaticRange.value
+  if ((simplePurchase.value && !range) || (listing.value && (!selectedIds.value.length || needsRefresh.value))
+    || (sales.value && !dates.value)) return
   invalidateCalculation(); calculationController = new AbortController()
   const token = ++calculationGeneration, signal = calculationController.signal
   calculating.value = true
   if (purchase.value) scrollContentToTop()
   try {
     if (purchase.value) {
-      const ids = [...selectedIds.value]
+      const ids = simplePurchase.value && range ? await fetchAllDemandIds(range, signal) : selectedIds.value
+      if (!current() || token !== calculationGeneration || signal.aborted) return
+      if (!ids?.length) {
+        calculationError.value = ids ? '所选日期内没有要货单。' : '货单列表发生变化或分页不完整，请重新计算。'
+        return
+      }
       const response = await demandApi.summary(context[0], ids, signal)
       if (!current() || token !== calculationGeneration || signal.aborted) return
       const { data } = response
@@ -311,14 +390,16 @@ async function calculate() {
   }
 }
 function apply() {
-  if (!current() || !plan.value?.changes.length || calculating.value || loading.value || needsRefresh.value) return
+  if (!current() || !plan.value?.changes.length || calculating.value || loading.value || (listing.value && needsRefresh.value)) return
   emit('apply', { accountId: context[0], ledgerId: context[1], column: column.value, changes: plan.value.changes.map(change => ({ ...change })) })
 }
 function stop() {
   alive = false; listGeneration++; calculationGeneration++
   listController.abort(); calculationController.abort()
 }
-watch(deliveryFilter, value => { if (purchase.value && value !== requestedDeliveryFilter) void fetchPage(true, true) })
+watch(deliveryFilter, value => {
+  if (purchase.value && advancedPurchase.value && value !== requestedDeliveryFilter) void fetchPage(true, true)
+})
 onMounted(() => {
   if (listing.value) void fetchPage(true)
   else if (sales.value) void loadSalesRecords(1)
@@ -331,15 +412,19 @@ onBeforeUnmount(stop)
     <div ref="content" class="import-content" :aria-busy="reviewResults && calculating">
       <p v-if="scrap" class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
       <ElAlert v-if="scrap" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
+      <div v-if="purchase && !calculating && !plan" class="import-mode">
+        <ElButton text type="primary" @click="switchPurchaseMode">{{ advancedPurchase ? '返回简洁模式' : '高级' }}</ElButton>
+      </div>
       <section v-if="purchase && calculating" class="import-calculating" role="status">
         <span class="import-spinner" aria-hidden="true"></span>
         <p>正在计算要货，请稍候…</p>
         <small>可关闭面板取消。</small>
       </section>
-      <section v-if="listing && (!purchase || (!calculating && !plan))" class="import-source-section" :aria-label="purchase ? '选择要货单' : '选择报废单'">
+      <section v-if="scrap || (purchase && !calculating && !plan)" class="import-source-section"
+        :aria-label="simplePurchase ? '按日期计算要货' : purchase ? '选择要货单' : '选择报废单'">
         <div class="import-filters">
           <div v-if="purchase" class="import-delivery-filter">
-            <span>{{ byDay ? '配送日期范围' : '配送月份' }}</span>
+            <span>{{ pickerDates.byDay ? '配送日期范围' : '配送月份' }}</span>
             <ElPopover v-model:visible="deliveryPickerOpen" placement="bottom-start" trigger="click" role="group" width="auto"
               popper-class="responsive-date-range-popper" :popper-style="{ padding: '0' }" :persistent="false">
               <template #reference>
@@ -347,30 +432,33 @@ onBeforeUnmount(stop)
               </template>
               <div role="dialog" aria-label="配送日期选择器" @keydown.esc.stop="deliveryPickerOpen = false">
                 <div class="import-delivery-modes" role="group" aria-label="配送日期筛选方式">
-                  <ElButton text :type="byDay ? 'default' : 'primary'" :aria-pressed="!byDay" @click="byDay = false">按月</ElButton>
-                  <ElButton text :type="byDay ? 'primary' : 'default'" :aria-pressed="byDay" @click="byDay = true">按日</ElButton>
+                  <ElButton text :type="pickerDates.byDay ? 'default' : 'primary'" :aria-pressed="!pickerDates.byDay" @click="pickerDates.byDay = false">按月</ElButton>
+                  <ElButton text :type="pickerDates.byDay ? 'primary' : 'default'" :aria-pressed="pickerDates.byDay" @click="pickerDates.byDay = true">按日</ElButton>
                 </div>
-                <ElDatePickerPanel v-if="byDay" :model-value="deliveryRange ?? undefined" type="daterange" value-format="YYYY-MM-DD" :border="false"
-                  :default-value="month ? new Date(month + '-01T00:00:00') : undefined" @update:model-value="value => { deliveryRange = value; deliveryPickerOpen = false }" />
-                <ElDatePickerPanel v-else :model-value="month ?? undefined" type="month" value-format="YYYY-MM" :border="false"
-                  @update:model-value="value => { month = value; deliveryPickerOpen = false }" />
+                <p v-if="pickerDates.byDay" class="import-range-limit">最多选择 {{ MAX_DELIVERY_DAYS }} 天（含起止日）</p>
+                <ElDatePickerPanel v-if="pickerDates.byDay" :model-value="pickerDates.range ?? undefined" type="daterange" value-format="YYYY-MM-DD" :border="false"
+                  :default-value="pickerDates.month ? new Date(pickerDates.month + '-01T00:00:00') : undefined"
+                  :disabled-date="disabledDeliveryDate" @calendar-change="updateRangeAnchor" @update:model-value="setDeliveryRange" />
+                <ElDatePickerPanel v-else :model-value="pickerDates.month ?? undefined" type="month" value-format="YYYY-MM" :border="false"
+                  @update:model-value="value => { pickerDates.month = value; deliveryPickerOpen = false }" />
               </div>
             </ElPopover>
           </div>
           <label v-else>报废月份<ElDatePicker v-model="month" type="month" value-format="YYYY-MM" format="YYYY年MM月" placeholder="全部月份" aria-label="导入报废月份" clearable /></label>
           <label v-if="scrap" class="import-search">搜索<input v-model="search" type="search" placeholder="单号、门店、状态或原因" aria-label="搜索导入报废单" /></label>
-          <ElButton @click="resetFilters">{{ purchase ? '重置' : '重置筛选' }}</ElButton>
+          <ElButton v-if="simplePurchase" type="primary" :disabled="!automaticRange" @click="calculate">计算要货</ElButton>
+          <ElButton v-else @click="resetFilters">{{ purchase ? '重置' : '重置筛选' }}</ElButton>
           <ElButton v-if="!purchase" :disabled="loading || calculating" @click="fetchPage(true)">刷新报废单</ElButton>
         </div>
-        <ElAlert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
-        <div class="import-selection" aria-live="polite">
+        <ElAlert v-if="listing && listError" :title="listError" type="error" :closable="false" show-icon />
+        <div v-if="listing" class="import-selection" aria-live="polite">
           <span v-if="purchase">已选 <strong>{{ selectedGroups.length }}</strong> 张货单</span>
           <span v-else>已选 <strong>{{ selectedIds.length }}</strong> 张报废单</span>
           <ElButton text :disabled="!visibleKeys.length || loading || needsRefresh" @click="selectVisible">{{ purchase ? (allSelected ? '取消全选' : '全选') : (allSelected ? '取消选择筛选结果' : '全选筛选结果') }}</ElButton>
           <ElButton text :disabled="!selected.size" @click="clearSelection">{{ purchase ? '清空' : '清空选择' }}</ElButton>
           <ElButton type="primary" :loading="calculating" :disabled="!selectedIds.length || loading || needsRefresh" @click="calculate">{{ purchase ? '计算要货' : '计算报废' }}</ElButton>
         </div>
-        <div class="import-orders-scroll mobile-record-scroll" @scroll.passive="loadAtBottom" @wheel.passive="onOrdersWheel" @touchstart.passive="onOrdersTouchStart" @touchmove.passive="onOrdersTouchMove">
+        <div v-if="listing" class="import-orders-scroll mobile-record-scroll" @scroll.passive="loadAtBottom" @wheel.passive="onOrdersWheel" @touchstart.passive="onOrdersTouchStart" @touchmove.passive="onOrdersTouchMove">
           <table role="table" v-if="purchase" class="import-table import-orders mobile-record-list" aria-label="导入要货单">
             <thead role="rowgroup">
               <tr role="row">
@@ -409,7 +497,7 @@ onBeforeUnmount(stop)
           </table>
           <p v-if="!visibleKeys.length" class="import-empty">{{ loading ? '正在获取单据…' : '暂无符合条件的单据' }}</p>
         </div>
-        <div class="import-pagination" role="status">
+        <div v-if="listing" class="import-pagination" role="status">
           <span v-if="!purchase">{{ loading ? `正在获取第 ${pendingPage} 页…` : `已加载 ${rows.length} / ${total} 张报废单` }}</span>
           <span v-if="purchase && hasMore && !loading && !listError && !needsRefresh && !deliveryFilter">向下滚动加载下一页</span>
           <ElButton v-if="!needsRefresh && (hasMore || (listError && !loadedPage))" :loading="loading" :disabled="calculating" @click="fetchPage(!loadedPage)">{{ listError ? '重试加载' : '加载下一页' }}</ElButton>
@@ -508,8 +596,14 @@ onBeforeUnmount(stop)
         </div>
       </section>
     </div>
-    <template #footer>
-      <div class="import-footer"><span v-if="scrap">{{ plan ? `将覆盖${targetLabel}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span><ElButton v-if="purchase && plan && !calculating" @click="backToOrders">返回选择货单</ElButton><ElButton v-if="sales && plan && !calculating" @click="backToOrders">返回我的销售</ElButton><ElButton @click="emit('close')">取消</ElButton><ElButton type="primary" :disabled="!plan?.changes.length || calculating || loading || needsRefresh" @click="apply">导入{{ targetLabel }}列</ElButton></div>
+    <template v-if="!simplePurchase || plan || calculating" #footer>
+      <div class="import-footer">
+        <span v-if="scrap">{{ plan ? `将覆盖${targetLabel}列的 ${plan.changes.length} 行数量` : '计算后预览，再导入台账' }}</span>
+        <ElButton v-if="purchase && plan && !calculating" @click="backToOrders">{{ simplePurchase ? '返回选择日期' : '返回选择货单' }}</ElButton>
+        <ElButton v-if="sales && plan && !calculating" @click="backToOrders">返回我的销售</ElButton>
+        <ElButton @click="emit('close')">取消</ElButton>
+        <ElButton v-if="!simplePurchase || plan" type="primary" :disabled="!plan?.changes.length || calculating || loading || (listing && needsRefresh)" @click="apply">导入{{ targetLabel }}列</ElButton>
+      </div>
     </template>
   </ElDrawer>
 </template>
@@ -531,11 +625,13 @@ onBeforeUnmount(stop)
 @media(prefers-reduced-motion:reduce) { .import-spinner { animation:none; } }
 .import-context { color:#677e6e; margin:0 0 16px; font-size:13px; overflow-wrap:anywhere; }
 .import-source-section { margin:22px 0; }
+.import-mode { display:flex; justify-content:flex-end; }
 .import-filters { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; }
 .import-filters label,.import-delivery-filter { display:flex; flex-direction:column; gap:7px; font-size:13px; color:#647c6c; }
 .import-delivery-trigger { min-width:190px; justify-content:flex-start; }
 .import-delivery-modes { display:flex; padding:4px 12px; border-bottom:1px solid #e4ece6; }
 .import-delivery-modes .el-button + .el-button { margin-left:0; }
+.import-range-limit { padding:0 12px; color:#647c6c; font-size:13px; }
 .import-filters label :deep(.el-date-editor) { width:190px; }
 .import-search { flex:1; min-width:180px; }
 .import-search input { box-sizing:border-box; width:100%; height:32px; padding:6px 10px; border:1px solid #cbd9cf; border-radius:5px; font:inherit; }
