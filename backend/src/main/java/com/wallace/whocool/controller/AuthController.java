@@ -2,6 +2,7 @@ package com.wallace.whocool.controller;
 
 import com.wallace.whocool.dto.LoginRequest;
 import com.wallace.whocool.security.LoginUserDetails;
+import com.wallace.whocool.security.RememberedSession;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.AccessService;
 import com.wallace.whocool.vo.UserView;
@@ -44,6 +45,11 @@ public class AuthController {
         return new CsrfView(token.getHeaderName(), token.getToken());
     }
 
+    /**
+     * 登录成功后按用户选择签发普通会话或固定有效期为 30 天的会话。
+     *
+     * @throws BadCredentialsException 用户名或密码错误，或校验期间账号状态或凭据版本发生变化
+     */
     @PostMapping("/login")
     public UserView login(@Valid @RequestBody LoginRequest credentials,
                          HttpServletRequest request, HttpServletResponse response) {
@@ -53,13 +59,14 @@ public class AuthController {
         var account = profiles.requireUser(details.userId());
         // 密码校验完成后重新确认凭据版本，以免并发重置或停用时保存过期身份。
         if (!account.enabled() || account.credentialVersion() != details.credentialVersion()) {
-            throw new BadCredentialsException("Account credentials changed during authentication");
+            throw new BadCredentialsException("登录校验期间账号凭据发生变化或账号已停用");
         }
         UserView user = profiles.view(account);
         var principal = new SessionPrincipal(user.id(), user.username(), details.credentialVersion());
         var loggedIn = UsernamePasswordAuthenticationToken.authenticated(principal, null, verified.getAuthorities());
         // 自定义 JSON 登录必须轮换会话标识和 CSRF 令牌，并显式保存认证上下文。
         sessions.onAuthentication(loggedIn, request, response);
+        RememberedSession.configure(request, Boolean.TRUE.equals(credentials.rememberMe()));
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(loggedIn);
         SecurityContextHolder.setContext(context);

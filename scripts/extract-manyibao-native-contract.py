@@ -33,7 +33,7 @@ for session in sorted(root.iterdir(), reverse=True):
     if len(selected) == len(paths):
         break
 if set(selected) != set(paths):
-    raise SystemExit('Missing native captures: ' + str(set(paths) - set(selected)))
+    raise SystemExit('缺少原生请求样本：' + str(set(paths) - set(selected)))
 key = '448be236ea948521ea0c0cfbcd99764c'
 epoch = 1800000000
 code = '0aZ0' * 8
@@ -45,14 +45,14 @@ for path in paths:
     req, resp = flow['request'], flow['response']
     query = dict(parse_qsl(urlsplit(req['url']).query))
     if query.get('method') != 'uu' or query.get('sign') != signature(query['reqtime']):
-        raise SystemExit('Capture signature does not match the verified protocol: ' + path)
+        raise SystemExit('请求样本签名与已验证的协议不符：' + path)
     headers = dict(req['headers'])
     headers = {name.lower(): value for name, value in headers.items()}
     for name in ('x-token', 'x-token-mini'):
         if name in headers:
             headers[name] = 'synthetic-token'
     if any(name in headers for name in ('cookie', 'authorization')):
-        raise SystemExit('Unexpected sensitive header; explicit redaction required')
+        raise SystemExit('检测到意外的敏感请求头，必须显式脱敏')
     if path == paths[0]:
         body = {name: {'passWord': 'TestPwd!', 'userName': 'fixture', 'code': code}[name] for name in body}
     if path == paths[3]:

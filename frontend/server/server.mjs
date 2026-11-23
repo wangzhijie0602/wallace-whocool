@@ -9,13 +9,13 @@ import { createLogger } from './logging.mjs'
 
 const logger = createLogger()
 const port = Number(process.env.FRONTEND_PORT || 3000)
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid FRONTEND_PORT')
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('FRONTEND_PORT 必须为 1 到 65535 之间的整数')
 const host = process.env.FRONTEND_HOST || '0.0.0.0'
 const directory = resolve(process.env.FRONTEND_DIST_DIR || fileURLToPath(new URL('./dist', import.meta.url)))
-if (!existsSync(resolve(directory, 'index.html'))) throw new Error('Frontend dist/index.html is missing; run the production build first')
-const backend = new URL(process.env.BACKEND_URL || 'http://127.0.0.1:8080')
-if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password || backend.search || backend.hash || backend.pathname !== '/') {
-  throw new Error('BACKEND_URL must be an HTTP(S) origin without credentials, path or query')
+if (!existsSync(resolve(directory, 'index.html'))) throw new Error('缺少前端 dist/index.html，请先执行生产构建')
+const backend = URL.parse(process.env.BACKEND_URL || 'http://127.0.0.1:8080')
+if (!backend || !['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password || backend.search || backend.hash || backend.pathname !== '/') {
+  throw new Error('BACKEND_URL 必须为 HTTP 或 HTTPS 源地址，不能包含凭据、路径、查询参数或片段')
 }
 
 function send(res, status, message) {
@@ -32,7 +32,7 @@ const proxy = createProxyMiddleware({
   timeout: 300000,
   on: {
     error(error, _req, res) {
-      logger.log('error', 'backend_proxy_failed', { code: error.code || 'PROXY_ERROR' })
+      logger.log('error', 'backend_proxy_failed', { message: '请求后端服务失败', code: error.code || 'PROXY_ERROR' })
       if (!res.headersSent) send(res, 502, '后端服务暂时不可用')
       else res.destroy()
     },
@@ -62,38 +62,41 @@ const server = createServer({ requestTimeout: 300000 }, (req, res) => {
   if (path === '/healthz' && ['GET', 'HEAD'].includes(req.method)) {
     send(res, 200, 'ok')
   } else if (path === '/api' || path.startsWith('/api/')) {
-    Promise.resolve(proxy(req, res, () => send(res, 404, 'Not found'))).catch(error => {
-      logger.log('error', 'backend_proxy_failed', { code: error.code || 'PROXY_ERROR' })
+    Promise.resolve(proxy(req, res, () => send(res, 404, '未找到请求的资源'))).catch(error => {
+      logger.log('error', 'backend_proxy_failed', { message: '请求后端服务失败', code: error.code || 'PROXY_ERROR' })
       if (!res.headersSent) send(res, 502, '后端服务暂时不可用')
       else res.destroy()
     })
   } else if (!['GET', 'HEAD'].includes(req.method)) {
     res.setHeader('Allow', 'GET, HEAD')
-    send(res, 405, 'Method not allowed')
+    send(res, 405, '此接口不支持该请求方法')
   } else {
     // 拒绝无效字节区间，避免静态库在发送响应头后创建非法文件流。
     if (req.headers.range) {
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range)
       if (!range || (!range[1] && !range[2]) || range.slice(1).some(value => value && !Number.isSafeInteger(Number(value))) || (range[1] && range[2] && Number(range[1]) > Number(range[2]))) {
-        send(res, 416, 'Invalid byte range')
+        send(res, 416, '请求的字节范围无效')
         return
       }
       // 对后缀范围返回完整资源（HTTP 允许忽略 Range）。
       if (!range[1]) delete req.headers.range
     }
     try {
-      assets(req, res, () => send(res, 404, 'Not found'))
+      assets(req, res, () => send(res, 404, '未找到请求的资源'))
     } catch (error) {
       const invalidRequest = error instanceof URIError || error.code === 'ERR_OUT_OF_RANGE'
-      logger.log(invalidRequest ? 'warn' : 'error', 'static_request_failed', { code: error.code || error.name })
-      if (!res.headersSent) send(res, invalidRequest ? 400 : 500, invalidRequest ? 'Invalid request' : 'Static service unavailable')
+      logger.log(invalidRequest ? 'warn' : 'error', 'static_request_failed', {
+        message: '处理静态文件请求失败',
+        code: error.code || error.name,
+      })
+      if (!res.headersSent) send(res, invalidRequest ? 400 : 500, invalidRequest ? '请求格式无效' : '静态文件服务暂时不可用')
       else res.destroy()
     }
   }
 })
 
 server.on('error', error => {
-  logger.log('fatal', 'server_error', { code: error.code })
+  logger.log('fatal', 'server_error', { message: '前端服务运行失败', code: error.code })
   logger.close().finally(() => process.exit(1))
 })
 server.listen(port, host, () => {

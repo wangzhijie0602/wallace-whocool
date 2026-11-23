@@ -31,6 +31,7 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(AuthenticationException.class)
     ResponseEntity<ApiError> authenticationError() {
+        // 返回统一提示，避免向未登录的请求暴露账号是否存在或已停用。
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(new ApiError("INVALID_CREDENTIALS", "用户名或密码错误，或账号不可用"));
     }
@@ -67,7 +68,7 @@ public class ApiExceptionHandler {
                     .body(INVALID_REQUEST);
         }
         // 使用框架匹配的路由模板定位异常，避免在日志字段里记录实际路径和查询参数。
-        log.error("Unhandled API exception: method={}, route={}", request.getMethod(),
+        log.error("API 请求发生未处理的异常，方法={}，路由={}", request.getMethod(),
                 request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE), error);
         return ResponseEntity.internalServerError()
                 .body(new ApiError("INTERNAL_ERROR", "服务暂时不可用，请稍后重试"));

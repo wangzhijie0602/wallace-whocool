@@ -137,7 +137,7 @@ class WallaceWhocoolApplicationTests {
     @AfterAll
     void removeOnlyTheGeneratedSchema() {
         if (!SCHEMA.matches("auth_it_[a-f0-9]{32}")) {
-            throw new IllegalStateException("Unexpected schema name");
+            throw new IllegalStateException("数据库模式名称不符合预期");
         }
         assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
         jdbc.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
@@ -153,7 +153,7 @@ class WallaceWhocoolApplicationTests {
         var release = new CountDownLatch(1);
         when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
             entered.countDown();
-            if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Test did not release task");
+            if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("等待测试放行任务超时");
             return List.of();
         });
         String taskId;
@@ -594,11 +594,11 @@ class WallaceWhocoolApplicationTests {
     private void runBootstrapAfter(CountDownLatch start, AdminBootstrap bootstrap) {
         try {
             if (!start.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Timed out waiting for bootstrap test");
+                throw new IllegalStateException("等待初始化测试超时");
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while waiting for bootstrap test", e);
+            throw new IllegalStateException("等待初始化测试时被中断", e);
         }
         bootstrap.run(new DefaultApplicationArguments());
     }
@@ -1834,7 +1834,7 @@ class WallaceWhocoolApplicationTests {
 
     private String disableAfter(CountDownLatch start, long userId) {
         try {
-            if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Concurrent test did not start");
+            if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("并发测试未能启动");
             administration.updateStatus(adminId, userId, false);
             return "OK";
         } catch (InterruptedException error) {

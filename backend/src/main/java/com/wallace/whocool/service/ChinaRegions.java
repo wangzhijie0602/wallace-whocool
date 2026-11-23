@@ -21,7 +21,7 @@ public final class ChinaRegions {
         Map<String, String> regionNames = new HashMap<>();
         try (var input = ChinaRegions.class.getResourceAsStream("/china-regions.json")) {
             if (input == null) {
-                throw new IllegalStateException("Missing china-regions.json");
+                throw new IllegalStateException("缺少 china-regions.json 文件");
             }
             for (var province : json.readTree(input)) {
                 String provinceCode = province.path("code").asString();
@@ -35,7 +35,7 @@ public final class ChinaRegions {
                 provinceCities.put(provinceCode, Set.copyOf(cities));
             }
         } catch (IOException error) {
-            throw new IllegalStateException("Cannot load china-regions.json", error);
+            throw new IllegalStateException("无法加载 china-regions.json 文件", error);
         }
         provinces = Map.copyOf(provinceCities);
         names = Map.copyOf(regionNames);

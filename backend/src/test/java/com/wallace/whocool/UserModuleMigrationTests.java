@@ -266,6 +266,32 @@ class UserModuleMigrationTests {
         }
     }
 
+    @Test
+    void upgradeLocalizesTriggerErrorsAndKeepsAccountProtections() throws Exception {
+        try (var database = new IsolatedDatabase()) {
+            database.migrate("61");
+            try (Connection connection = database.connection()) {
+                var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                jdbc.update("INSERT INTO app_users (id, username, password_hash) VALUES (901, 'owner', 'hash')");
+                jdbc.update("INSERT INTO app_user_roles SELECT 901, id FROM app_roles WHERE code = 'SUPER_ADMIN'");
+                jdbc.update("INSERT INTO manyibao_accounts (id, owner_id, username, password_ciphertext) "
+                        + "VALUES (801, 901, 'store', 'encrypted')");
+                jdbc.update("INSERT INTO inventory_documents (id, owner_id, account_id, remote_id, store_id, store_name, busi_date) "
+                        + "VALUES (1001, 901, 801, '900', '101', '门店', '2026-09-30')");
+
+                database.migrate("62");
+
+                assertThatThrownBy(() -> jdbc.update("DELETE FROM app_users WHERE id = 901"))
+                        .rootCause().hasMessageContaining("不能删除超级管理员");
+                assertThatThrownBy(() -> jdbc.update("UPDATE app_users SET enabled = FALSE WHERE id = 901"))
+                        .rootCause().hasMessageContaining("不能停用超级管理员");
+                assertThatThrownBy(() -> jdbc.update("UPDATE manyibao_accounts SET username = 'new-store' WHERE id = 801"))
+                        .rootCause().hasMessageContaining("满意堡账号同步业务数据后不能修改用户名");
+                assertThat(jdbc.update("UPDATE app_users SET username = 'new-owner' WHERE id = 901")).isOne();
+            }
+        }
+    }
+
     private static class IsolatedDatabase implements AutoCloseable {
         private final String schema = "user_migration_it_" + UUID.randomUUID().toString().replace("-", "");
         private final String url;
@@ -274,7 +300,7 @@ class UserModuleMigrationTests {
 
         IsolatedDatabase() {
             String base = System.getenv("TEST_DATABASE_URL");
-            if (base.contains("currentSchema")) throw new IllegalArgumentException("Test URL must not contain a preselected schema");
+            if (base.contains("currentSchema")) throw new IllegalArgumentException("测试数据库连接地址不能预先指定模式");
             url = base + (base.contains("?") ? "&" : "?") + "currentSchema=" + schema;
         }
 
@@ -287,14 +313,14 @@ class UserModuleMigrationTests {
             Connection connection = DriverManager.getConnection(url, username, password);
             if (!schema.equals(connection.getSchema())) {
                 connection.close();
-                throw new IllegalStateException("Refusing to access an unexpected schema");
+                throw new IllegalStateException("拒绝访问测试范围之外的数据库模式");
             }
             return connection;
         }
 
         @Override
         public void close() throws SQLException {
-            if (!schema.matches("user_migration_it_[a-f0-9]{32}")) throw new IllegalStateException("Unexpected cleanup target");
+            if (!schema.matches("user_migration_it_[a-f0-9]{32}")) throw new IllegalStateException("清理目标超出测试范围");
             try (Connection connection = connection(); var statement = connection.createStatement()) {
                 statement.execute("DROP SCHEMA " + schema + " CASCADE");
             }

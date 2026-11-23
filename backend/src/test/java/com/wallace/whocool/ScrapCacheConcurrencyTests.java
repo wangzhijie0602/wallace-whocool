@@ -65,7 +65,7 @@ class ScrapCacheConcurrencyTests {
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var refreshStarted=new CountDownLatch(1);
         var original=NativeReplies.scrap(approved,List.of(new ScrapModels.Line("1","110","M1","物料","个",BigDecimal.ONE,BigDecimal.TEN,BigDecimal.TEN)),null);
         when(gateway.detail(any(),anyString(),any())).thenAnswer(call->{
-            entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("Detail request was not released");return original;
+            entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("等待放行详情请求超时");return original;
         });
         var executor=Executors.newFixedThreadPool(2);
         try {
@@ -88,7 +88,7 @@ class ScrapCacheConcurrencyTests {
         stored.set(cached(approved,original.rawResponseJson()));
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
         when(gateway.page(any(),anyString(),anyInt())).thenAnswer(call->{
-            entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("List request was not released");
+            entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("等待放行列表请求超时");
             return new PageView<>(List.of(approved),1,1,10,"{}");
         });
         var executor=Executors.newFixedThreadPool(2);
@@ -128,7 +128,7 @@ class ScrapCacheConcurrencyTests {
         when(gateway.catalog(any(), anyString())).thenAnswer(call -> {
             entered.countDown();
             if (!release.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Catalog request was not released");
+                throw new IllegalStateException("等待放行目录请求超时");
             }
             return catalog;
         });

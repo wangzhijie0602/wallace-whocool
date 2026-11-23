@@ -136,7 +136,7 @@ async function addNativeCharts(buffer: ArrayBuffer, sheetId: number, report: Mar
   const sheetPath = `xl/worksheets/sheet${sheetId}.xml`
   const sheet = await zip.file(sheetPath)?.async('string')
   const contentTypes = await zip.file('[Content_Types].xml')?.async('string')
-  if (!sheet?.includes('</worksheet>') || !contentTypes?.includes('</Types>')) throw new Error('Missing Excel worksheet')
+  if (!sheet?.includes('</worksheet>') || !contentTypes?.includes('</Types>')) throw new Error('Excel 模板缺少工作表或内容类型定义')
 
   const dates = report.days.map(day => Date.parse(day.date) / 86400000 + 25569)
   const relationships: string[] = []

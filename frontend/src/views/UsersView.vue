@@ -138,7 +138,7 @@ async function copyCredential(value: string, event: MouseEvent) {
       try {
         field.focus()
         field.select()
-        if (!document.execCommand('copy')) throw new Error('Copy failed')
+        if (!document.execCommand('copy')) throw new Error('复制到剪贴板失败')
       } finally {
         field.remove()
         button.focus()

@@ -62,14 +62,14 @@ async function start(t, env = {}) {
   const url = `http://127.0.0.1:${port}`
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`Server exited: ${stderr}`)
+    if (child.exitCode !== null) throw new Error(`测试服务已退出：${stderr}`)
     try {
       const response = await fetch(`${url}/healthz`)
       if (response.ok) return { url, logs, stop }
     } catch { /* wait until the listener is ready */ }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
-  throw new Error(`Server did not become healthy: ${stderr}`)
+  throw new Error(`等待测试服务就绪超时：${stderr}`)
 }
 
 async function entries(directory) {
@@ -103,13 +103,15 @@ test('serves the production SPA, caches hashed assets, handles HEAD/ETag and rej
   for (const path of ['/assets/missing.js', '/.env', '/%2e%2e%2fsecret.txt']) {
     const response = await fetch(app.url + path)
     assert.equal(response.status, 404, path)
-    assert.doesNotMatch(await response.text(), /must-never-be-served/)
+    assert.deepEqual(await response.json(), { message: '未找到请求的资源' })
   }
   const post = await fetch(`${app.url}/login`, { method: 'POST' })
   assert.equal(post.status, 405)
   assert.equal(post.headers.get('allow'), 'GET, HEAD')
+  assert.deepEqual(await post.json(), { message: '此接口不支持该请求方法' })
   const invalidRange = await fetch(`${app.url}/assets/app-123.js`, { headers: { Range: 'bytes=5-2' } })
   assert.equal(invalidRange.status, 416)
+  assert.deepEqual(await invalidRange.json(), { message: '请求的字节范围无效' })
   assert.equal((await fetch(`${app.url}/healthz`)).status, 200)
   await app.stop()
   const logs = await entries(app.logs)

@@ -25,9 +25,9 @@ for session in sorted(root.glob('2026*'), reverse=True):
         if url.path == paths[1]:
             body = {key: '1001' if key == 'id' else value for key, value in body.items()}
             if body != {'id': '1001'}:
-                raise SystemExit('Unexpected detail body')
+                raise SystemExit('详情请求体与预期不符')
         if url.path == paths[2] and body != {}:
-            raise SystemExit('Unexpected catalog body')
+            raise SystemExit('目录请求体与预期不符')
         headers = {key.lower(): value for key, value in req['headers'] if key.lower() in safe_headers}
         for name in ('x-token', 'x-token-mini'):
             headers[name] = 'synthetic-token'
@@ -38,7 +38,7 @@ for session in sorted(root.glob('2026*'), reverse=True):
     if len(found) == len(paths):
         break
 if set(found) != set(paths):
-    raise SystemExit('Missing native scrap request captures')
+    raise SystemExit('缺少原生报废请求样本')
 destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_text(json.dumps({'source': 'Original mini-program captures; no Python client executed',
                                    'requests': [found[path] for path in paths]}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

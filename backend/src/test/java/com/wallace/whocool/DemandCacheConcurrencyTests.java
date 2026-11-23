@@ -46,7 +46,7 @@ class DemandCacheConcurrencyTests {
         when(cipher.decrypt(1,"store","encrypted")).thenReturn("password");
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
         when(gateway.demandDetails(any(),anyString(),any())).thenAnswer(call->{
-            entered.countDown();release.await();throw new IllegalStateException("Remote test stopped");
+            entered.countDown();release.await();throw new IllegalStateException("上游请求测试已停止");
         });
         var executor=Executors.newFixedThreadPool(2);
         try {

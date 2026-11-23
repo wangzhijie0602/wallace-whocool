@@ -15,12 +15,12 @@ class InventoryMaterialDraftMigrationTests {
     void backfillsDocumentAndLedgerCachesOnceWithoutChangingFormalMaterials() throws Exception {
         String schema="inventory_draft_it_"+UUID.randomUUID().toString().replace("-","");
         String base=System.getenv("TEST_DATABASE_URL");
-        if(base.contains("currentSchema"))throw new IllegalArgumentException("Unexpected database scope");
+        if(base.contains("currentSchema"))throw new IllegalArgumentException("测试数据库的作用范围不符合预期");
         String url=base+(base.contains("?")?"&":"?")+"currentSchema="+schema;
         String user=System.getenv("TEST_DATABASE_USERNAME"),password=System.getenv("TEST_DATABASE_PASSWORD");
         Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("21").load().migrate();
         try(var connection=DriverManager.getConnection(url,user,password)) {
-            if(!schema.equals(connection.getSchema()))throw new IllegalStateException("Unexpected schema");
+            if(!schema.equals(connection.getSchema()))throw new IllegalStateException("数据库模式不符合预期");
             var jdbc=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
             try {
                 long owner=jdbc.queryForObject("INSERT INTO app_users(username,display_name,password_hash) VALUES('cache-test','测试','unused') RETURNING id",Long.class);
@@ -55,7 +55,7 @@ class InventoryMaterialDraftMigrationTests {
                 assertThat(jdbc.queryForObject("SELECT md5(string_agg(to_jsonb(m)::text,',' ORDER BY code)) FROM catalog_materials m",String.class)).isEqualTo(checksum);
                 assertThat(flyway.migrate().migrationsExecuted).isZero();
             } finally {
-                if(!schema.matches("inventory_draft_it_[a-f0-9]{32}") || !schema.equals(connection.getSchema()))throw new IllegalStateException("Unsafe cleanup scope");
+                if(!schema.matches("inventory_draft_it_[a-f0-9]{32}") || !schema.equals(connection.getSchema()))throw new IllegalStateException("清理范围超出测试数据库模式");
                 jdbc.execute("DROP SCHEMA "+schema+" CASCADE");
             }
         }

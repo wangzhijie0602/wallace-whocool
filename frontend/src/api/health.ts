@@ -9,7 +9,7 @@ import { http } from './http'
 export async function fetchHealth(): Promise<HealthResponse> {
   const { data } = await http.get<unknown>('/actuator/health')
   if (!isHealthResponse(data)) {
-    throw new Error('Invalid health response')
+    throw new Error('健康检查返回的数据格式无效')
   }
   return data
 }

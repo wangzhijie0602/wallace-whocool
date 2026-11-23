@@ -49,4 +49,6 @@ export interface Page<T> {
 export interface LoginCredentials {
   account: string
   password: string
+  /** 登录成功后在当前浏览器保留会话 30 天，默认关闭。 */
+  rememberMe?: boolean
 }

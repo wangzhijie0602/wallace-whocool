@@ -74,7 +74,7 @@ for file in sorted(root.rglob('flow.json')):
         output['response'] = sanitized
     found[key] = output
 if not {'dashboard', 'range', 'same-day'}.issubset(found):
-    raise SystemExit('Missing native sales contracts')
+    raise SystemExit('缺少原生销售请求样本')
 destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_text(json.dumps(dict(source='Native flow.json + request.bin + response.bin; no Python client executed',
     sourceCaptureDirectory=root.name, validatedSalesResponses=validated, requests=found), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

@@ -9,7 +9,7 @@ import { errorMessage } from '../api/errors'
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const form = reactive({ account: '', password: '' })
+const form = reactive({ account: '', password: '', rememberMe: false })
 const pending = ref(false)
 const error = ref('')
 
@@ -76,6 +76,10 @@ async function submit() {
           :disabled="pending"
         />
       </label>
+      <label class="remember-session">
+        <input v-model="form.rememberMe" type="checkbox" :disabled="pending" />
+        30 天免登录
+      </label>
       <ElButton
         class="full-width"
         type="primary"
@@ -88,3 +92,19 @@ async function submit() {
     <p class="form-switch">账号由管理员创建，如需使用请联系管理员。</p>
   </AuthLayout>
 </template>
+
+<style scoped>
+.account-form .remember-session {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  cursor: pointer;
+}
+.account-form .remember-session input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #25675a;
+}
+</style>

@@ -210,7 +210,7 @@ public class BackgroundTaskService {
             try {
                 processNext();
             } catch (RuntimeException cause) {
-                log.error("Could not process the background queue", cause);
+                log.error("处理后台任务队列失败", cause);
             } finally {
                 runningId = null;
                 busy.set(false);
@@ -251,7 +251,7 @@ public class BackgroundTaskService {
         } catch (ApiException cause) {
             fail(task, cause.status(), cause.code(), cause.getMessage());
         } catch (RuntimeException cause) {
-            log.error("Background task {} failed ({})", task.id(), task.kind(), cause);
+            log.error("后台任务 {} 执行失败（{}）", task.id(), task.kind(), cause);
             fail(task, HttpStatus.INTERNAL_SERVER_ERROR, "BACKGROUND_TASK_FAILED", "后台任务失败，请重新发起");
         }
         events.changed(task.owner());

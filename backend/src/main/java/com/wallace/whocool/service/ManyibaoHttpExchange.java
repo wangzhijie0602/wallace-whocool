@@ -22,7 +22,7 @@ final class ManyibaoHttpExchange {
             return pending.get(timeout, TimeUnit.NANOSECONDS);
         } catch (TimeoutException error) {
             pending.cancel(true);
-            throw new HttpTimeoutException("HTTP exchange timed out");
+            throw new HttpTimeoutException("HTTP 请求超时");
         } catch (InterruptedException error) {
             pending.cancel(true);
             throw error;
@@ -38,7 +38,7 @@ final class ManyibaoHttpExchange {
             if (cause instanceof Error fatal) {
                 throw fatal;
             }
-            throw new IOException("HTTP exchange failed", cause);
+            throw new IOException("HTTP 请求失败", cause);
         }
     }
 }

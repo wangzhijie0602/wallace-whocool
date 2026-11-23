@@ -20,7 +20,7 @@ class GoodsCatalogMigrationTests {
     void importsWorkbookAndPreservesExistingBusinessDataAcrossUpgradeAndRerun() throws Exception {
         String schema = "catalog_it_" + UUID.randomUUID().toString().replace("-", "");
         String base = System.getenv("TEST_DATABASE_URL");
-        if (base.contains("currentSchema")) throw new IllegalArgumentException("Test URL must not select a schema");
+        if (base.contains("currentSchema")) throw new IllegalArgumentException("测试数据库连接地址不能预先指定模式");
         String url = base + (base.contains("?") ? "&" : "?") + "currentSchema=" + schema;
         String username = System.getenv("TEST_DATABASE_USERNAME");
         String password = System.getenv("TEST_DATABASE_PASSWORD");
@@ -28,7 +28,7 @@ class GoodsCatalogMigrationTests {
                 .defaultSchema(schema).cleanDisabled(true).target("6").load();
         old.migrate();
         try (Connection connection = DriverManager.getConnection(url, username, password)) {
-            if (!schema.equals(connection.getSchema())) throw new IllegalStateException("Unexpected test schema");
+            if (!schema.equals(connection.getSchema())) throw new IllegalStateException("测试数据库模式不符合预期");
             var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
             try {
                 jdbc.update("INSERT INTO app_users(id,username,display_name,password_hash) VALUES (901,'catalog-test@example.com','原用户','unchanged-hash')");
@@ -224,7 +224,7 @@ class GoodsCatalogMigrationTests {
                 assertThatThrownBy(()->jdbc.update("UPDATE catalog_products SET status='已记录' WHERE code='010100001'")).isInstanceOf(DataIntegrityViolationException.class);
                 assertThat(finalized.migrate().migrationsExecuted).isZero();
             } finally {
-                if (!schema.matches("catalog_it_[a-f0-9]{32}")) throw new IllegalStateException("Unexpected cleanup target");
+                if (!schema.matches("catalog_it_[a-f0-9]{32}")) throw new IllegalStateException("清理目标超出测试范围");
                 jdbc.execute("DROP SCHEMA " + schema + " CASCADE");
             }
         }

@@ -31,7 +31,7 @@ def sql(value):
     if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
         number = Decimal(str(value))
         if not number.is_finite():
-            raise ValueError("Non-finite number")
+            raise ValueError("数值必须为有限值")
         return str(number)
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -42,7 +42,7 @@ def encode(value):
 
 def identifier(value):
     if value is None or str(value).strip() == "":
-        raise ValueError("Missing identifier")
+        raise ValueError("缺少标识")
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
@@ -56,7 +56,7 @@ def write_once(path, content):
             output.write(content)
     except FileExistsError:
         if path.read_text(encoding="utf-8") != content:
-            raise ValueError(f"Refusing to modify an existing migration/report: {path}")
+            raise ValueError(f"拒绝修改已有的迁移或报告：{path}")
 
 
 def generate(source, output, report_path):
@@ -64,7 +64,7 @@ def generate(source, output, report_path):
     output = Path(output).resolve()
     report_path = Path(report_path).resolve()
     if len({source.resolve(), output, report_path}) != 3:
-        raise ValueError("The source workbook, SQL output, and report must use different paths")
+        raise ValueError("源工作簿、SQL 输出和报告必须使用不同的路径")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
@@ -73,12 +73,12 @@ def generate(source, output, report_path):
             closing(openpyxl.load_workbook(source, read_only=True, data_only=False)) as formulas_book,
         ):
             if set(values_book.sheetnames) != set(HEADERS):
-                raise ValueError("Unexpected worksheet set")
+                raise ValueError("工作表与预期不符")
             data, formulas = {}, {}
             for name, expected in HEADERS.items():
                 sheet = values_book[name]
                 if list(next(sheet.iter_rows(min_row=4, max_row=4, values_only=True))) != expected:
-                    raise ValueError(f"Unexpected headers: {name}")
+                    raise ValueError(f"表头与预期不符：{name}")
                 data[name] = {i: list(row) for i, row in enumerate(sheet.iter_rows(min_row=5, values_only=True), 5)
                               if any(v is not None and v != "" for v in row)}
                 formulas[name] = {i: {str(c): v for c, v in enumerate(row)
@@ -91,7 +91,7 @@ def generate(source, output, report_path):
         for i, row in data[sheet].items():
             key = identifier(row[0])
             if key in result:
-                raise ValueError(f"Duplicate key in {sheet} row {i}: {key}")
+                raise ValueError(f"{sheet} 第 {i} 行的键重复：{key}")
             result[key] = row
         return result
 
@@ -121,11 +121,11 @@ def generate(source, output, report_path):
     recipe_counts = Counter()
     for i, r in data["配方明细"].items():
         if identifier(r[0]) not in products or identifier(r[2]) not in materials:
-            raise ValueError(f"Unresolved recipe reference: row {i}")
+            raise ValueError(f"找不到配方引用，行号：{i}")
         if isinstance(r[4], bool) or not isinstance(r[4], (int, float)) or r[4] < 0:
-            raise ValueError(f"Invalid recipe quantity: row {i}")
+            raise ValueError(f"配方用量无效，行号：{i}")
         if any(c in formulas["配方明细"][i] for c in ("0", "2", "4")):
-            raise ValueError(f"Recipe inputs must not depend on cached formulas: row {i}")
+            raise ValueError(f"配方输入不能依赖公式缓存值，行号：{i}")
         recipe_counts[identifier(r[0])] += 1
     insert("catalog_recipe_lines", "product_code,material_code,quantity,notes,source_row",
            [(identifier(r[0]), identifier(r[2]), r[4], r[7], i) for i, r in data["配方明细"].items()])
@@ -133,7 +133,7 @@ def generate(source, output, report_path):
     for i, r in data["配送表"].items():
         material = materials.get(identifier(r[0]))
         if material is None or isinstance(r[7], bool) or not isinstance(r[7], (int, float)) or r[7] <= 0:
-            raise ValueError(f"Invalid delivery reference/factor: row {i}")
+            raise ValueError(f"配送引用或换算系数无效，行号：{i}")
         if material[2] != r[2] or material[2] != r[8] or not material[2] or not r[6]:
             issues.append(("配送表", i, "UNIT_MISMATCH",
                            f"物料 {r[0]}：标准单位={material[2]}，货盘单位={r[2]}，换算单位={r[8]}；确认前不可直接换算"))
@@ -161,7 +161,7 @@ def generate(source, output, report_path):
                (report_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")]
     for path, content in outputs:
         if path.exists() and path.read_text(encoding="utf-8") != content:
-            raise ValueError(f"Refusing to overwrite existing output: {path}")
+            raise ValueError(f"拒绝覆盖已有输出文件：{path}")
     for path, content in outputs:
         write_once(path, content)
     print(json.dumps({k: v for k, v in report.items() if k != "issues"}, ensure_ascii=False))

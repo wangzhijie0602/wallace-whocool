@@ -2,6 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 set "TASK_EXIT_CODE=1"
 set "TASK_PUSHED="
+set "TASK_ERROR_REASON="
 
 pushd "%~dp0"
 if errorlevel 1 goto directoryError
@@ -18,29 +19,27 @@ set "TASK_EXIT_CODE=%ERRORLEVEL%"
 goto finish
 
 :directoryError
-echo [ERROR] Unable to open the frontend directory.
+set "TASK_ERROR_REASON=directory"
 goto finish
 
 :missingNode
-echo [ERROR] Node.js is not available in PATH.
-echo Install Node.js 24 and reopen the terminal or File Explorer.
+set "TASK_ERROR_REASON=node"
 goto finish
 
 :missingPnpm
-echo [ERROR] pnpm is not available in PATH.
-echo Install pnpm 11.25.0 and reopen the terminal or File Explorer.
+set "TASK_ERROR_REASON=pnpm"
 goto finish
 
 :missingDependencies
-echo [ERROR] Frontend dependencies are missing.
-echo Run: pnpm install --frozen-lockfile
+set "TASK_ERROR_REASON=dependencies"
 goto finish
 
 :finish
 if defined TASK_PUSHED popd
 if not "%TASK_EXIT_CODE%"=="0" (
     echo.
-    echo [ERROR] Command failed with exit code %TASK_EXIT_CODE%.
+    set "TASK_ERROR_SCRIPT=%~dp0report-task-error.ps1"
+    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:TASK_ERROR_SCRIPT)))"
     if not defined CI if not defined WALLACE_NO_PAUSE pause
 )
 exit /b %TASK_EXIT_CODE%

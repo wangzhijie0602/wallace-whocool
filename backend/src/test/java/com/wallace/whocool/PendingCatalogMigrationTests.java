@@ -15,12 +15,12 @@ class PendingCatalogMigrationTests {
     void movesExactly31DraftsWithoutLosingFieldsOrChangingCompleteCatalog() throws Exception {
         String schema="pending_it_"+UUID.randomUUID().toString().replace("-","");
         String base=System.getenv("TEST_DATABASE_URL");
-        if(base.contains("currentSchema"))throw new IllegalArgumentException("Unexpected test database scope");
+        if(base.contains("currentSchema"))throw new IllegalArgumentException("测试数据库的作用范围不符合预期");
         String url=base+(base.contains("?")?"&":"?")+"currentSchema="+schema;
         String user=System.getenv("TEST_DATABASE_USERNAME"),password=System.getenv("TEST_DATABASE_PASSWORD");
         Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("17").load().migrate();
         try(var connection=DriverManager.getConnection(url,user,password)) {
-            if(!schema.equals(connection.getSchema()))throw new IllegalStateException("Unexpected schema");
+            if(!schema.equals(connection.getSchema()))throw new IllegalStateException("数据库模式不符合预期");
             var jdbc=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
             try {
                 String complete=jdbc.queryForObject("SELECT md5(string_agg((to_jsonb(d)-'id')::text, ',' ORDER BY delivery_code)) FROM catalog_delivery_options d",String.class);
@@ -57,7 +57,7 @@ class PendingCatalogMigrationTests {
                 assertThatThrownBy(()->jdbc.update("INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields) SELECT target_table,record_key,data,missing_fields FROM catalog_pending_items LIMIT 1"))
                     .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
             } finally {
-                if(!schema.matches("pending_it_[a-f0-9]{32}") || !schema.equals(connection.getSchema()))throw new IllegalStateException("Unsafe cleanup scope");
+                if(!schema.matches("pending_it_[a-f0-9]{32}") || !schema.equals(connection.getSchema()))throw new IllegalStateException("清理范围超出测试数据库模式");
                 jdbc.execute("DROP SCHEMA "+schema+" CASCADE");
             }
         }

@@ -33,7 +33,7 @@ public class AdminBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments arguments) {
         boolean resetPassword = arguments.containsOption(RESET_PASSWORD_OPTION);
         if (resetPassword && !arguments.getOptionValues(RESET_PASSWORD_OPTION).isEmpty()) {
-            throw new IllegalArgumentException("Use --" + RESET_PASSWORD_OPTION + " without a value");
+            throw new IllegalArgumentException("参数 --" + RESET_PASSWORD_OPTION + " 无需指定值");
         }
         Credentials credentials = transactions.execute(status -> initialize(resetPassword));
         if (credentials != null) {
@@ -62,7 +62,7 @@ public class AdminBootstrap implements ApplicationRunner {
 
         var existing = users.findById(existingId);
         if (existing == null) {
-            throw new IllegalStateException("The super administrator account is missing for its role assignment");
+            throw new IllegalStateException("超级管理员角色关联的账号不存在");
         }
         if (existing.enabled() && !resetPassword) {
             return null;

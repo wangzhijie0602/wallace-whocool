@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -47,8 +48,21 @@ class ApiExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value("请求格式或字段不符合要求"));
     }
 
+    @Test
+    void authenticationFailureReturnsTheGenericChineseMessage() throws Exception {
+        mvc.perform(post("/api/login"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+                .andExpect(jsonPath("$.message").value("用户名或密码错误，或账号不可用"));
+    }
+
     @RestController
     static class EchoController {
+        @PostMapping("/api/login")
+        void login() {
+            throw new BadCredentialsException("登录校验期间账号凭据发生变化或账号已停用");
+        }
+
         @PostMapping(path = PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
         Map<String, String> echo(@RequestBody Map<String, String> request) {
             return request;

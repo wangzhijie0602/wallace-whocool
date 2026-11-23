@@ -1,5 +1,6 @@
 package com.wallace.whocool;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
@@ -18,6 +19,7 @@ import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.UserMapper;
 import com.wallace.whocool.security.CurrentUserFilter;
 import com.wallace.whocool.security.LoginUserDetails;
+import com.wallace.whocool.security.RememberedSession;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.AccessService;
 import com.wallace.whocool.service.AccountAuthorization;
@@ -156,7 +158,7 @@ class UserModulePolicyTests {
         when(users.findById(member.id())).thenReturn(account(member.id(), member.username(), 1));
         var controller = new AuthController(profiles, authentication, sessions, contexts);
 
-        assertThatThrownBy(() -> controller.login(new LoginRequest(member.username(), "test-password"),
+        assertThatThrownBy(() -> controller.login(new LoginRequest(member.username(), "test-password", true),
                 new MockHttpServletRequest(), new MockHttpServletResponse()))
                 .isInstanceOf(BadCredentialsException.class);
         verifyNoInteractions(sessions, contexts);
@@ -167,7 +169,7 @@ class UserModulePolicyTests {
         String currentPassword = "current-test-password";
         String newPassword = "replacement-test-password";
         var requests = List.of(
-                new LoginRequest(member.username(), currentPassword),
+                new LoginRequest(member.username(), currentPassword, null),
                 new UpdateProfileRequest(member.username(), currentPassword),
                 new ChangePasswordRequest(currentPassword, newPassword),
                 new CreateUserRequest(member.username(), newPassword, Set.of()),
@@ -203,6 +205,22 @@ class UserModulePolicyTests {
         new CurrentUserFilter(users, access).doFilter(request, new MockHttpServletResponse(), (req, res) ->
                 assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull());
         assertThat(((org.springframework.mock.web.MockHttpSession) session).isInvalid()).isTrue();
+    }
+
+    @Test
+    void rememberedSessionPastItsDeadlineCannotReachAnAuthenticatedEndpoint() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new SessionPrincipal(member.id(), member.username(), member.credentialVersion()), null, List.of()));
+        var request = new MockHttpServletRequest();
+        var session = new org.springframework.mock.web.MockHttpSession();
+        session.setAttribute(RememberedSession.class.getName(), new RememberedSession(Instant.EPOCH, 0));
+        request.setSession(session);
+
+        new CurrentUserFilter(users, access).doFilter(request, new MockHttpServletResponse(), (req, res) ->
+                assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull());
+
+        assertThat(session.isInvalid()).isTrue();
+        verifyNoInteractions(users, access);
     }
 
     @Test
@@ -293,14 +311,14 @@ class UserModulePolicyTests {
         var transactions = mock(TransactionTemplate.class);
         when(transactions.execute(any())).thenAnswer(call -> {
             call.<TransactionCallback<?>>getArgument(0).doInTransaction(mock(TransactionStatus.class));
-            throw new IllegalStateException("commit failed");
+            throw new IllegalStateException("提交事务失败");
         });
         when(passwords.encode(anyString())).thenReturn("hash");
         when(users.create("admin", "hash", null)).thenReturn(owner);
         when(access.findRoleByCode("SUPER_ADMIN")).thenReturn(new Role(30, "SUPER_ADMIN", "超级管理员"));
         var bootstrap = new AdminBootstrap(users, access, passwords, transactions);
 
-        assertThatThrownBy(() -> bootstrap.run(new DefaultApplicationArguments())).hasMessage("commit failed");
+        assertThatThrownBy(() -> bootstrap.run(new DefaultApplicationArguments())).hasMessage("提交事务失败");
 
         assertThat(output.getOut()).doesNotContain("Password:");
     }

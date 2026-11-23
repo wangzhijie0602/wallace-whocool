@@ -118,13 +118,13 @@ public class ManyibaoClient {
         URI bi=URI.create(salesOrigin);
         if (!(salesOrigin.equals("https://hkbi2.whocool.cn") || ("http".equals(bi.getScheme()) && "127.0.0.1".equals(bi.getHost())
                 && bi.getUserInfo()==null && bi.getRawQuery()==null && bi.getFragment()==null && bi.getPath().isEmpty())))
-            throw new IllegalArgumentException("Invalid sales API origin");
+            throw new IllegalArgumentException("销售接口的源地址无效");
         this.salesOrigin=salesOrigin;
         URI target = URI.create(baseUrl);
         boolean production = "https".equals(target.getScheme()) && "mobile.whocool.cn".equals(target.getHost()) && target.getPort() == -1;
         boolean test = "http".equals(target.getScheme()) && "127.0.0.1".equals(target.getHost());
         if ((!production && !test) || target.getRawQuery() != null || target.getUserInfo() != null
-                || !(target.getPath().isEmpty() || target.getPath().equals("/"))) throw new IllegalArgumentException("Invalid inventory API origin");
+                || !(target.getPath().isEmpty() || target.getPath().equals("/"))) throw new IllegalArgumentException("盘点接口的源地址无效");
         // 上游JSON小数直接构建DecimalNode，避免先经double舍入再转BigDecimal。
         this.json = json.rebuild()
                 .enable(tools.jackson.databind.cfg.JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -134,7 +134,7 @@ public class ManyibaoClient {
         this.baseUrl = baseUrl.replaceAll("/$", "");
         this.passportKey = passportKey;
         this.intervalMillis = Math.max(0, intervalMillis);
-        if (production && proxies == null) throw new IllegalArgumentException("A proxy pool is required for Manyibao HTTPS");
+        if (production && proxies == null) throw new IllegalArgumentException("满意堡 HTTPS 请求需要配置代理池");
         this.proxies = proxies;
         this.testHttp = proxies == null ? HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
                 .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
@@ -149,7 +149,7 @@ public class ManyibaoClient {
         return withProxy(account, () -> inventoryPage(account,password,page));
     }
     private PageView<InventoryModels.Summary> inventoryPage(ManyibaoAccount account,String password,int page) {
-        if (page < 1) throw new IllegalArgumentException("Invalid inventory page");
+        if (page < 1) throw new IllegalArgumentException("盘点查询页码无效");
         Session session = session(account, password);
         Reply result = authenticatedReply(account, session, password, LIST, ordered("stockType", "month_inventory",
                 "page", ordered("pageSize", 10, "currentPage", page), "desc", "id"));
@@ -185,7 +185,7 @@ public class ManyibaoClient {
         return withProxy(account, () -> fetchDemandPage(account,password,page));
     }
     private PageView<DemandModels.Delivery> fetchDemandPage(ManyibaoAccount account,String password,int page) {
-        if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid demand page");
+        if (page < 1 || page > 500) throw new IllegalArgumentException("需求查询页码无效");
         Session session = session(account, password);
         Reply reply = authenticatedReply(account, session, password, DEMAND_LIST, ordered("billType", "YQS,DQS",
                 "page", ordered("pageSize", 30, "currentPage", page)));
@@ -216,7 +216,7 @@ public class ManyibaoClient {
     public synchronized PageView<DemandModels.Delivery> driverPage(ManyibaoAccount account,String password,int page,
             LocalDate startDate,LocalDate endDate) {
         return withProxy(account,() -> {
-            if (page < 1 || page > 500) throw new IllegalArgumentException("Invalid driver page");
+            if (page < 1 || page > 500) throw new IllegalArgumentException("驾驶舱查询页码无效");
             Session session = session(account,password);
             var body = ordered("page",ordered("pageSize",30,"currentPage",page));
             if (startDate != null) {
@@ -267,7 +267,7 @@ public class ManyibaoClient {
         return withProxy(account, () -> fetchScrapPage(account,password,page));
     }
     private PageView<ScrapModels.Bill> fetchScrapPage(ManyibaoAccount account,String password,int page) {
-        if (page < 1 || page > 1500) throw new IllegalArgumentException("Invalid scrap page");
+        if (page < 1 || page > 1500) throw new IllegalArgumentException("报废查询页码无效");
         Session session = session(account,password);
         Reply reply = authenticatedReply(account, session, password, SCRAP_LIST,
                 ordered("page", ordered("pageSize", 10, "currentPage", page),
@@ -407,7 +407,7 @@ public class ManyibaoClient {
 
     private String biRequest(long accountId,String path,String referer,Object payload,String csrf,java.net.CookieManager cookies) {
         if (!path.equals(SalesReportProtocol.DASHBOARD) && !path.equals(SalesReportProtocol.CHART))
-            throw new IllegalArgumentException("Unsupported sales endpoint");
+            throw new IllegalArgumentException("不支持该销售接口");
         rejectDuringCooldown("销售报表");
         URI uri=URI.create(payload==null ? referer : salesOrigin+path);
         try {
@@ -520,7 +520,7 @@ public class ManyibaoClient {
         if (proxies != null) return proxies.send(accountId,request,handler);
         URI uri=request.uri();
         if (!"http".equals(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost()))
-            throw new IllegalArgumentException("Direct requests are restricted to loopback protocol tests");
+            throw new IllegalArgumentException("直连请求仅支持通过回环地址进行协议测试");
         return testHttp.send(request,handler);
     }
     private Reply authenticatedReply(ManyibaoAccount account, Session original, String password,
@@ -558,7 +558,7 @@ public class ManyibaoClient {
         return requestReply(accountId,path,body,token,USER_AGENT);
     }
     private Reply requestReply(long accountId,String path, Object body, String token,String userAgent) {
-        if (!ALLOWED.contains(path)) throw new IllegalArgumentException("Unsupported Manyibao endpoint");
+        if (!ALLOWED.contains(path)) throw new IllegalArgumentException("不支持该满意堡接口");
         rejectDuringCooldown("满意堡");
         try {
             long wait = nextRequestAt - System.currentTimeMillis();
@@ -651,7 +651,7 @@ public class ManyibaoClient {
                     case "gzip" -> new GZIPInputStream(input);
                     case "deflate" -> new InflaterInputStream(input);
                     case "br" -> new BrotliInputStream(input);
-                    default -> throw new IOException("Unsupported response encoding");
+                    default -> throw new IOException("不支持该响应编码");
                 };
             }
             byte[] decoded = input.readNBytes(limit + 1);

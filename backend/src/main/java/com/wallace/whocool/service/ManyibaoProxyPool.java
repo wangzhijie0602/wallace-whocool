@@ -86,7 +86,7 @@ public class ManyibaoProxyPool {
     public synchronized <T> HttpResponse<T> send(long accountId, HttpRequest request, HttpResponse.BodyHandler<T> handler)
             throws InterruptedException {
         if (accountId < 1 || !allowed(request.uri()) || request.headers().firstValue("Proxy-Authorization").isPresent())
-            throw new IllegalArgumentException("Unsupported proxied HTTPS target or proxy credentials");
+            throw new IllegalArgumentException("HTTPS 代理的目标地址或代理凭据不符合要求");
         Connection connection = connection(accountId);
         try {
             // JDK 将 Proxy-* 头限定在 CONNECT 握手，HTTP/1.1 和 HTTP/2 的源站请求均过滤它们。
@@ -95,7 +95,7 @@ public class ManyibaoProxyPool {
                     .header("Proxy-Authorization",connection.proxyAuthorization()).build();
             var response = ManyibaoHttpExchange.send(connection.client(),outgoing, handler);
             if ("mobile.whocool.cn".equals(request.uri().getHost()) && response.version() != HttpClient.Version.HTTP_2)
-                throw new IOException("Required HTTP/2 was not negotiated");
+                throw new IOException("连接未能协商到所需的 HTTP/2 协议");
             return response;
         } catch (IOException error) {
             for (Throwable cause=error; cause!=null; cause=cause.getCause()) {
@@ -120,7 +120,7 @@ public class ManyibaoProxyPool {
         }
         if (binding == null) {
             var candidate = provider.apply(area);
-            if (!validAddress.test(candidate)) throw new IllegalStateException("Invalid proxy endpoint");
+            if (!validAddress.test(candidate)) throw new IllegalStateException("代理地址无效");
             String encrypted=candidate.authenticated()?cipher.encrypt(accountId,context(candidate.host(),candidate.port()),
                     JSON.writeValueAsString(List.of(candidate.username(),candidate.password()))):"";
             bindings.bindIfAbsent(accountId,new ManyibaoProxyBinding(candidate.host(),candidate.port(),encrypted,bindingKey));
@@ -149,7 +149,9 @@ public class ManyibaoProxyPool {
         try {
             return "kdl:" + java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                     .digest((providerKey + ":area:" + area).getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException("无法初始化代理来源标识的摘要算法", error);
+        }
     }
 
     private ManyibaoProxyAddress address(long accountId,ManyibaoProxyBinding binding) {

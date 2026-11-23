@@ -18,13 +18,13 @@ class RawResponseMigrationTests {
     @Test void removesDerivedCachesAndPendingRowsWhilePreservingOriginalsAndLedgerInputs() throws Exception {
         String schema="raw_it_"+UUID.randomUUID().toString().replace("-","");
         String base=System.getenv("TEST_DATABASE_URL");
-        if(base.contains("currentSchema")) throw new IllegalArgumentException("Unexpected test database scope");
+        if(base.contains("currentSchema")) throw new IllegalArgumentException("测试数据库的作用范围不符合预期");
         String url=base+(base.contains("?")?"&":"?")+"currentSchema="+schema;
         String user=System.getenv("TEST_DATABASE_USERNAME"),password=System.getenv("TEST_DATABASE_PASSWORD");
         var old=Flyway.configure().dataSource(url,user,password).schemas(schema).defaultSchema(schema).target("29").load();
         old.migrate();
         try(var connection=DriverManager.getConnection(url,user,password)) {
-            if(!schema.equals(connection.getSchema())) throw new IllegalStateException("Unexpected test schema");
+            if(!schema.equals(connection.getSchema())) throw new IllegalStateException("测试数据库模式不符合预期");
             var jdbc=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
             try {
                 jdbc.update("INSERT INTO app_users(id,username,display_name,password_hash) VALUES(901,'raw-migration','原用户','unchanged')");

@@ -11,25 +11,25 @@ const semver = new RegExp(`^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-${i
 
 try {
   const version = read('VERSION').trim()
-  assert.ok(semver.test(version), `VERSION has an invalid semantic version: ${version}`)
+  assert.ok(semver.test(version), `VERSION 中的版本号不符合语义化版本规范：${version}`)
   // CI 和 Compose 直接把 VERSION 用作镜像标签。SemVer 的构建元数据只适用于应用版本。
   assert.ok(!version.includes('+') && version.length <= MAX_IMAGE_TAG_LENGTH,
-    'VERSION must also be a valid image tag: at most 128 characters and no +build metadata')
+    'VERSION 必须可用作镜像标签，长度最多 128 个字符，不得包含以 + 开头的构建元数据')
   for (const path of ['frontend/package.json', 'frontend/server/package.json']) {
-    assert.ok(!Object.hasOwn(JSON.parse(read(path)), 'version'), `${path} must use the root VERSION instead of a separate version`)
+    assert.ok(!Object.hasOwn(JSON.parse(read(path)), 'version'), `${path} 必须使用根目录 VERSION 中的版本号`)
   }
 
   const tagIndex = process.argv.indexOf('--tag')
   const tag = tagIndex >= 0
     ? process.argv[tagIndex + 1]
     : process.env.GITHUB_REF_TYPE === 'tag' ? process.env.GITHUB_REF_NAME : undefined
-  if (tagIndex >= 0) assert.ok(tag, '--tag requires a tag name')
+  if (tagIndex >= 0) assert.ok(tag, '--tag 参数需要指定标签名称')
   if (tag) {
-    assert.equal(tag, `v${version}`, `Tag ${tag} does not match VERSION`)
+    assert.equal(tag, `v${version}`, `标签 ${tag} 与 VERSION 不一致`)
   }
   console.log(`Project version OK: ${version}`)
   if (tag) console.log(`Tag OK: ${tag}`)
 } catch (error) {
-  console.error(`Version check failed: ${error.message}`)
+  console.error(`版本检查失败：${error.message}`)
   process.exitCode = 1
 }

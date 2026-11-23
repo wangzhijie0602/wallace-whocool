@@ -1,6 +1,7 @@
 package com.wallace.whocool.security;
 
 import java.io.IOException;
+import java.time.Instant;
 import com.wallace.whocool.entity.UserAccount;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.UserMapper;
@@ -30,10 +31,12 @@ public class CurrentUserFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof SessionPrincipal principal) {
-            UserAccount account = users.findById(principal.id());
+            var session = request.getSession(false);
+            // 先检查固定截止时间，避免 JDBC 会话因持续访问而延长免登录期限。
+            UserAccount account = RememberedSession.isExpired(session, Instant.now())
+                    ? null : users.findById(principal.id());
             if (account == null || !account.enabled() || account.credentialVersion() != principal.credentialVersion()
                     || !account.username().equals(principal.username())) {
-                var session = request.getSession(false);
                 if (session != null) {
                     session.invalidate();
                 }

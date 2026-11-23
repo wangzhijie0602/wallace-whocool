@@ -63,6 +63,22 @@ test.beforeEach(async ({ page }) => {
   await mockAdministration(page)
 })
 
+test('登录页默认关闭 30 天免登录，勾选后随登录请求提交', async ({ page }) => {
+  await page.route('**/api/auth/me', route => route.fulfill({ status: 401 }))
+  await page.route('**/api/auth/login', route => route.fulfill({ json: admin }))
+  await page.goto('/login')
+
+  const rememberMe = page.getByRole('checkbox', { name: '30 天免登录' })
+  await expect(rememberMe).not.toBeChecked()
+  await rememberMe.check()
+  await page.getByLabel('用户名', { exact: true }).fill('admin')
+  await page.getByLabel('密码', { exact: true }).fill('test-password')
+  const submitted = page.waitForRequest('**/api/auth/login')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  const login = await submitted
+  expect(login.postDataJSON()).toMatchObject({ account: 'admin', rememberMe: true })
+})
+
 test('角色列表可新建、编辑并删除角色，权限按菜单分组', async ({ page }) => {
   const options = [
     { id: 20, code: 'inventory:access', name: '店铺运营 · 盘点' },

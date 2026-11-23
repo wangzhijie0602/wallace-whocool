@@ -37,7 +37,7 @@ public class ManyibaoPasswordCipher {
                     ? loadOrCreateKey(Path.of(keyFile).toAbsolutePath(), random)
                     : Base64.getDecoder().decode(configuredKey);
             if (bytes.length != KEY_BYTES) {
-                throw new IllegalArgumentException("Invalid key length");
+                throw new IllegalArgumentException("加密密钥长度无效");
             }
             key = new SecretKeySpec(bytes, "AES");
         } catch (IOException | IllegalArgumentException error) {
@@ -104,11 +104,11 @@ public class ManyibaoPasswordCipher {
     public String decrypt(long owner, String username, String value) {
         try {
             if (value == null || !value.startsWith(FORMAT_PREFIX)) {
-                throw new IllegalArgumentException("Unsupported ciphertext format");
+                throw new IllegalArgumentException("不支持该密文格式");
             }
             byte[] encoded = Base64.getDecoder().decode(value.substring(FORMAT_PREFIX.length()));
             if (encoded.length < NONCE_BYTES + TAG_BITS / Byte.SIZE) {
-                throw new IllegalArgumentException("Incomplete ciphertext");
+                throw new IllegalArgumentException("密文内容不完整");
             }
             ByteBuffer data = ByteBuffer.wrap(encoded);
             byte[] nonce = new byte[NONCE_BYTES];

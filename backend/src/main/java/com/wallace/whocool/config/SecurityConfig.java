@@ -8,6 +8,10 @@ import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.UserMapper;
 import com.wallace.whocool.security.CurrentUserFilter;
 import com.wallace.whocool.security.LoginUserDetails;
+import com.wallace.whocool.security.RememberedSession;
+import org.springframework.boot.context.properties.PropertyMapper;
+import org.springframework.boot.web.server.Cookie;
+import org.springframework.boot.web.server.autoconfigure.ServerProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -21,7 +25,6 @@ import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
@@ -29,8 +32,10 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import org.springframework.session.web.http.DefaultCookieSerializer;
 import tools.jackson.databind.json.JsonMapper;
 
 @Configuration
@@ -47,7 +52,7 @@ public class SecurityConfig {
         return accountName -> {
             var account = users.findByUsername(AccountIdentifier.normalize(accountName));
             if (account == null) {
-                throw new UsernameNotFoundException("Account not found");
+                throw new UsernameNotFoundException("账号不存在");
             }
             return new LoginUserDetails(account);
         };
@@ -68,6 +73,30 @@ public class SecurityConfig {
     @Bean
     CsrfTokenRepository csrfTokenRepository() {
         return new HttpSessionCsrfTokenRepository();
+    }
+
+    @Bean
+    DefaultCookieSerializer cookieSerializer(ServerProperties properties) {
+        var serializer = new DefaultCookieSerializer() {
+            @Override
+            public void writeCookieValue(CookieValue cookie) {
+                cookie.setCookieMaxAge(RememberedSession.cookieMaxAge(
+                        cookie.getRequest(), cookie.getCookieValue(), cookie.getCookieMaxAge()));
+                super.writeCookieValue(cookie);
+            }
+        };
+        // 沿用 Spring Boot 的会话 Cookie 配置，生产环境仍由配置强制使用 Secure。
+        var cookie = properties.getServlet().getSession().getCookie();
+        var map = PropertyMapper.get();
+        map.from(cookie::getName).to(serializer::setCookieName);
+        map.from(cookie::getDomain).to(serializer::setDomainName);
+        map.from(cookie::getPath).to(serializer::setCookiePath);
+        map.from(cookie::getHttpOnly).to(serializer::setUseHttpOnlyCookie);
+        map.from(cookie::getSecure).to(serializer::setUseSecureCookie);
+        map.from(cookie::getMaxAge).asInt(age -> (int) age.toSeconds()).to(serializer::setCookieMaxAge);
+        map.from(cookie::getSameSite).as(Cookie.SameSite::attributeValue).to(serializer::setSameSite);
+        map.from(cookie::getPartitioned).to(serializer::setPartitioned);
+        return serializer;
     }
 
     @Bean
@@ -111,7 +140,8 @@ public class SecurityConfig {
                     }))
             .logout(config -> config.logoutUrl("/auth/logout")
                     .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)))
-            .addFilterBefore(new CurrentUserFilter(users, access), AnonymousAuthenticationFilter.class);
+            // 在 CSRF 读取会话前撤销到期会话，使登录页取得新会话的 CSRF 令牌。
+            .addFilterBefore(new CurrentUserFilter(users, access), CsrfFilter.class);
         return http.build();
     }
 }
