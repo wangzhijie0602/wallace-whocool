@@ -207,9 +207,7 @@ class UserModulePolicyTests {
 
     @Test
     void freshInstallPrintsGeneratedCredentialsOnceAndFindsRenamedAccountOnRestart(CapturedOutput output) {
-        var transactions = mock(TransactionTemplate.class);
-        when(transactions.execute(any())).thenAnswer(call -> call.<TransactionCallback<?>>getArgument(0)
-                .doInTransaction(mock(TransactionStatus.class)));
+        var transactions = immediateTransaction();
         when(access.findSuperAdminId()).thenReturn(null);
         when(passwords.encode(anyString())).thenReturn("hash");
         when(users.create("admin", "hash", null)).thenReturn(owner);
@@ -229,6 +227,89 @@ class UserModulePolicyTests {
         bootstrap.run(new DefaultApplicationArguments());
         assertThat(output.getOut()).isEqualTo(firstStartOutput);
         verify(passwords, times(1)).encode(anyString());
+    }
+
+    @Test
+    void missingSuperAdminUsesAnAvailableUsernameWithoutChangingExistingAccounts(CapturedOutput output) {
+        when(access.findSuperAdminId()).thenReturn(null);
+        when(users.findByUsername("admin")).thenReturn(member);
+        when(users.findByUsername("admin-1")).thenReturn(manager);
+        when(passwords.encode(anyString())).thenReturn("hash");
+        when(users.create("admin-2", "hash", null)).thenReturn(account(4, "admin-2", 0));
+        when(access.findRoleByCode("SUPER_ADMIN")).thenReturn(new Role(30, "SUPER_ADMIN", "超级管理员"));
+
+        new AdminBootstrap(users, access, passwords, immediateTransaction()).run(new DefaultApplicationArguments());
+
+        verify(access).assignRole(4, 30);
+        verify(access, never()).assignRole(member.id(), 30);
+        verify(access, never()).assignRole(manager.id(), 30);
+        verify(users, never()).delete(anyLong());
+        assertThat(output.getOut()).containsPattern("Username: admin-2\\RPassword: [A-Za-z0-9_-]{32}");
+    }
+
+    @Test
+    void explicitResetKeepsRenamedSuperAdminAndRevokesPreviousSessions(CapturedOutput output) {
+        var renamed = account(1, "renamed-owner", 1);
+        when(access.findSuperAdminId()).thenReturn(renamed.id());
+        when(users.findById(renamed.id())).thenReturn(renamed);
+        when(passwords.encode(anyString())).thenReturn("new-hash");
+        var bootstrap = new AdminBootstrap(users, access, passwords, immediateTransaction());
+
+        bootstrap.run(new DefaultApplicationArguments("--reset-super-admin-password"));
+
+        var changes = org.mockito.Mockito.inOrder(access, users);
+        changes.verify(access).lockAccessChanges();
+        changes.verify(users).updatePassword(renamed.id(), "new-hash");
+        changes.verify(users).deleteSessions(renamed.username());
+        verify(users, never()).setEnabled(anyLong(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(users, never()).delete(anyLong());
+        assertThat(output.getOut()).containsPattern("Username: renamed-owner\\RPassword: [A-Za-z0-9_-]{32}");
+
+        String resetOutput = output.getOut();
+        bootstrap.run(new DefaultApplicationArguments());
+        assertThat(output.getOut()).isEqualTo(resetOutput);
+        verify(passwords, times(1)).encode(anyString());
+    }
+
+    @Test
+    void disabledSuperAdminIsReenabledWithNewCredentials(CapturedOutput output) {
+        var disabled = new UserAccount(1, "disabled-owner", "old-hash", false, OffsetDateTime.now(), 1, null);
+        when(access.findSuperAdminId()).thenReturn(disabled.id());
+        when(users.findById(disabled.id())).thenReturn(disabled);
+        when(passwords.encode(anyString())).thenReturn("new-hash");
+
+        new AdminBootstrap(users, access, passwords, immediateTransaction()).run(new DefaultApplicationArguments());
+
+        var changes = org.mockito.Mockito.inOrder(users);
+        changes.verify(users).setEnabled(disabled.id(), true);
+        changes.verify(users).updatePassword(disabled.id(), "new-hash");
+        changes.verify(users).deleteSessions(disabled.username());
+        assertThat(output.getOut()).containsPattern("Username: disabled-owner\\RPassword: [A-Za-z0-9_-]{32}");
+    }
+
+    @Test
+    void failedTransactionDoesNotPrintCredentials(CapturedOutput output) {
+        when(access.findSuperAdminId()).thenReturn(null);
+        var transactions = mock(TransactionTemplate.class);
+        when(transactions.execute(any())).thenAnswer(call -> {
+            call.<TransactionCallback<?>>getArgument(0).doInTransaction(mock(TransactionStatus.class));
+            throw new IllegalStateException("commit failed");
+        });
+        when(passwords.encode(anyString())).thenReturn("hash");
+        when(users.create("admin", "hash", null)).thenReturn(owner);
+        when(access.findRoleByCode("SUPER_ADMIN")).thenReturn(new Role(30, "SUPER_ADMIN", "超级管理员"));
+        var bootstrap = new AdminBootstrap(users, access, passwords, transactions);
+
+        assertThatThrownBy(() -> bootstrap.run(new DefaultApplicationArguments())).hasMessage("commit failed");
+
+        assertThat(output.getOut()).doesNotContain("Password:");
+    }
+
+    private TransactionTemplate immediateTransaction() {
+        var transactions = mock(TransactionTemplate.class);
+        when(transactions.execute(any())).thenAnswer(call -> call.<TransactionCallback<?>>getArgument(0)
+                .doInTransaction(mock(TransactionStatus.class)));
+        return transactions;
     }
 
     private UserAccount account(long id, String name, long version) {

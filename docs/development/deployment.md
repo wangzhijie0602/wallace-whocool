@@ -18,11 +18,24 @@ docker compose ps
 curl --fail http://127.0.0.1:3000/api/actuator/health
 ```
 
-数据库需提前创建，并在 `.env` 中填写数据库连接信息。全新数据库首次启动时，后端会创建超级管理员 `admin` 并生成随机密码。用 `docker compose logs backend` 查看首次启动输出。后续启动沿用已有账号和密码。
+数据库需提前创建，并在 `.env` 中填写数据库连接信息。后端发现数据库中没有超级管理员时，优先使用 `admin`，占用时改用 `admin-1`、`admin-2` 等空闲用户名。用 `docker compose logs backend` 查看新建账号的实际用户名和随机密码。正常启动沿用已有的超级管理员凭据。
 
 启动时 Flyway 自动执行未应用的迁移。`frontend` 等待 `backend` 健康后启动。`/healthz` 检查前端服务，`/api/actuator/health` 同时经过前端代理并检查后端与数据库。
 
 满意堡远端查询经账号固定代理访问。请在 `.env` 设置 `MANYIBAO_PROXY_API_URL` 为快代理 getdps 的完整私有 HTTPS 链接（`num=1&format=json&f_auth=1&f_loc=1`）；实际密钥不要提交。V34/V35 自动创建持久绑定及加密认证字段，首次查询提取，后续及重启后复用，故障时才更换；旧来源绑定在使用前替换。代理自身允许 Basic 认证，满意堡业务始终保持严格 HTTPS；接口无结果或代理连接失败时查询报错，不回退直连。后端需允许访问 `dps.kdlapi.com:443` 及返回的公网代理端口，详见 [账号固定代理与 HTTPS 边界](manyibao-proxy.md)。
+
+## 恢复超级管理员
+
+忘记密码时，在有权访问部署主机的终端执行以下命令。后端恢复期间会短暂停服。
+
+```sh
+docker compose stop backend
+docker compose run --rm --no-deps backend --reset-super-admin-password
+# 记录终端输出的用户名和新密码，按 Ctrl+C 停止临时容器。
+docker compose up -d --wait backend
+```
+
+此次操作保留原账号及业务关联，并撤销旧会话。登录后可在个人主页修改密码。请限制对包含随机密码的启动输出和容器日志的访问。
 
 ## 宿主机 PostgreSQL
 
@@ -152,7 +165,7 @@ docker compose logs --tail=200 backend frontend
 docker compose down
 ```
 
-后端不健康时先检查数据库可达性、首次管理员密码和加密密钥；前端返回 502 时检查后端健康与日志。Docker 的 `unhealthy` 状态本身不会触发重启，`restart: unless-stopped` 在进程退出时生效。
+后端不健康时先检查数据库可达性、迁移错误和加密密钥；前端返回 502 时检查后端健康与日志。Docker 的 `unhealthy` 状态本身不会触发重启，`restart: unless-stopped` 在进程退出时生效。
 
 ## GHCR 镜像
 

@@ -13,7 +13,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class AdminBootstrap implements ApplicationRunner {
     private static final String INITIAL_USERNAME = "admin";
+    private static final String RESET_PASSWORD_OPTION = "reset-super-admin-password";
     private static final int INITIAL_PASSWORD_BYTES = 24;
+    private final SecureRandom random = new SecureRandom();
     private final UserMapper users;
     private final AccessMapper access;
     private final PasswordEncoder passwords;
@@ -29,36 +31,68 @@ public class AdminBootstrap implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments arguments) {
-        String initialPassword = transactions.execute(status -> initialize());
-        if (initialPassword != null) {
-            System.out.printf("Initial super administrator credentials (shown once)%nUsername: %s%nPassword: %s%n",
-                    INITIAL_USERNAME, initialPassword);
+        boolean resetPassword = arguments.containsOption(RESET_PASSWORD_OPTION);
+        if (resetPassword && !arguments.getOptionValues(RESET_PASSWORD_OPTION).isEmpty()) {
+            throw new IllegalArgumentException("Use --" + RESET_PASSWORD_OPTION + " without a value");
+        }
+        Credentials credentials = transactions.execute(status -> initialize(resetPassword));
+        if (credentials != null) {
+            // 仅在事务提交后交付凭据，且只写启动控制台，避免进入应用日志文件。
+            System.out.printf("Super administrator credentials (shown once)%nUsername: %s%nPassword: %s%n",
+                    credentials.username(), credentials.password());
         }
     }
 
     /**
-     * 在管理写锁内创建唯一的初始账号。
+     * 在管理写锁内补建账号，或恢复已有账号并撤销旧会话。
      *
-     * @return 首次创建时需交付的初始密码。现有超级管理员可用时返回 null
+     * @param resetPassword 是否由本次启动显式请求重置现有密码
+     * @return 新发放的凭据。沿用现有凭据时返回 null
      */
-    private String initialize() {
+    private Credentials initialize(boolean resetPassword) {
         access.lockAccessChanges();
         Long existingId = access.findSuperAdminId();
-        if (existingId != null) {
-            var existing = users.findById(existingId);
-            if (existing == null || !existing.enabled()) {
-                throw new IllegalStateException("The super administrator is unavailable");
-            }
+        if (existingId == null) {
+            String username = findAvailableUsername();
+            String password = generatePassword();
+            var account = users.create(username, passwords.encode(password), null);
+            access.assignRole(account.id(), access.findRoleByCode("SUPER_ADMIN").id());
+            return new Credentials(username, password);
+        }
+
+        var existing = users.findById(existingId);
+        if (existing == null) {
+            throw new IllegalStateException("The super administrator account is missing for its role assignment");
+        }
+        if (existing.enabled() && !resetPassword) {
             return null;
         }
-        if (users.findByUsername(INITIAL_USERNAME) != null) {
-            throw new IllegalStateException("The initial super administrator username is already in use");
+
+        // 正常写入受数据库触发器保护。若从异常数据恢复停用账号，同时轮换密码。
+        if (!existing.enabled()) {
+            users.setEnabled(existing.id(), true);
         }
+        String password = generatePassword();
+        users.updatePassword(existing.id(), passwords.encode(password));
+        users.deleteSessions(existing.username());
+        return new Credentials(existing.username(), password);
+    }
+
+    private String findAvailableUsername() {
+        String username = INITIAL_USERNAME;
+        // 保留占用候选名的账号及其权限，按顺序选择第一个空闲用户名。
+        for (long suffix = 1; users.findByUsername(username) != null; suffix++) {
+            username = INITIAL_USERNAME + "-" + suffix;
+        }
+        return username;
+    }
+
+    private String generatePassword() {
         byte[] randomBytes = new byte[INITIAL_PASSWORD_BYTES];
-        new SecureRandom().nextBytes(randomBytes);
-        String password = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
-        var account = users.create(INITIAL_USERNAME, passwords.encode(password), null);
-        access.assignRole(account.id(), access.findRoleByCode("SUPER_ADMIN").id());
-        return password;
+        random.nextBytes(randomBytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+    }
+
+    private record Credentials(String username, String password) {
     }
 }

@@ -175,4 +175,4 @@ V10 已应用到当前数据库，商品、物料表中上述两列的剩余数�
 
 `GoodsCatalogMigrationTests` 在随机独立 PostgreSQL schema 中从 V6 升级，核对全部结构化记录与原始行、编码前导零、小数用量、配方状态、多规格配送、原始公式保留、单位差异、外键/数量约束、既有台账和账号保持一致，以及重复迁移不重复导入。测试完成只清理自己创建的 schema。
 
-运行方式沿用后端测试：提供 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD` 后运行 `backend/test.bat --tests com.wallace.whocool.GoodsCatalogMigrationTests`。未配置数据库时此测试会跳过，不能视为验证通过。
+运行方式沿用后端测试：提供 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD` 后在 `backend/` 目录运行 `.\gradlew.bat test --tests com.wallace.whocool.GoodsCatalogMigrationTests`。未配置数据库时此测试会跳过，不能视为验证通过。

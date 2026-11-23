@@ -67,7 +67,7 @@
 
 ## 服务器部署
 
-使用 Docker Compose 部署 Spring Boot 后端和 Node.js 前端静态服务，Nginx 与 PostgreSQL 沿用宿主机已有实例。复制根目录 `.env.example` 为 `.env`，填写数据库连接和首次管理员密码后执行 `docker compose up -d --build --wait --wait-timeout 180`。
+使用 Docker Compose 部署 Spring Boot 后端和 Node.js 前端静态服务，Nginx 与 PostgreSQL 沿用宿主机已有实例。复制根目录 `.env.example` 为 `.env`，填写数据库连接后执行 `docker compose up -d --build --wait --wait-timeout 180`。
 
 前端默认端口为 `3000`，后端默认端口为 `8080`，均绑定宿主机回环地址；可通过配置开放前端端口直接访问，或由宿主机 Nginx 提供 HTTPS。前端服务同时代理 `/api`，支持完整业务访问。日志分别保存在 `log/backend`、`log/frontend`，级别与轮转参数均由 `.env` 配置，满意堡加密密钥由命名卷持久化。完整步骤见 [Docker Compose 部署](docs/development/deployment.md)。
 

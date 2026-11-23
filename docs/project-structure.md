@@ -27,7 +27,6 @@ wallace-whocool/
 │   │   └── test/java/com/wallace/whocool/
 │   ├── build.gradle
 │   ├── settings.gradle
-│   ├── start.bat / test.bat
 │   ├── gradlew / gradlew.bat
 │   ├── gradle/wrapper/
 │   └── README.md

@@ -546,6 +546,64 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void concurrentStartupReplacesMissingSuperAdminWithoutTakingOccupiedNames() throws Exception {
+        jdbc.update("DELETE FROM app_user_roles WHERE user_id = ?", adminId);
+        access.assignRole(adminId, userRoleId);
+        long otherMemberId = createAccount("admin-1", userRoleId);
+        var original = users.findById(adminId);
+        var bootstrap = new AdminBootstrap(users, access, passwords, transactions);
+        var start = new CountDownLatch(1);
+        var first = CompletableFuture.runAsync(() -> runBootstrapAfter(start, bootstrap));
+        var second = CompletableFuture.runAsync(() -> runBootstrapAfter(start, bootstrap));
+
+        start.countDown();
+        CompletableFuture.allOf(first, second).get(30, TimeUnit.SECONDS);
+
+        var recovered = users.findById(access.findSuperAdminId());
+        assertThat(recovered.username()).isEqualTo("admin-2");
+        assertThat(recovered.enabled()).isTrue();
+        assertThat(users.findById(adminId)).isEqualTo(original);
+        assertThat(access.findUserRoles(adminId)).extracting(role -> role.code()).containsExactly("USER");
+        assertThat(access.findUserRoles(otherMemberId)).extracting(role -> role.code()).containsExactly("USER");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM app_users", Long.class)).isEqualTo(3L);
+    }
+
+    @Test
+    void explicitSuperAdminRecoveryKeepsAccountAndInvalidatesOldLogin() throws Exception {
+        jdbc.update("UPDATE app_users SET username = 'renamed-owner' WHERE id = ?", adminId);
+        var original = users.findById(adminId);
+        try (Browser browser = new Browser()) {
+            assertThat(browser.login("renamed-owner").status()).isEqualTo(200);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?",
+                    Long.class, original.username())).isPositive();
+
+            new AdminBootstrap(users, access, passwords, transactions)
+                    .run(new DefaultApplicationArguments("--reset-super-admin-password"));
+
+            var recovered = users.findById(adminId);
+            assertThat(access.findSuperAdminId()).isEqualTo(adminId);
+            assertThat(recovered.username()).isEqualTo(original.username());
+            assertThat(recovered.credentialVersion()).isEqualTo(original.credentialVersion() + 1);
+            assertThat(passwords.matches(PASSWORD, recovered.passwordHash())).isFalse();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?",
+                    Long.class, original.username())).isZero();
+            assertThat(browser.request("GET", "/auth/me", null, false).status()).isEqualTo(401);
+        }
+    }
+
+    private void runBootstrapAfter(CountDownLatch start, AdminBootstrap bootstrap) {
+        try {
+            if (!start.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for bootstrap test");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for bootstrap test", e);
+        }
+        bootstrap.run(new DefaultApplicationArguments());
+    }
+
+    @Test
     void profileChangesRequirePasswordRejectDuplicatesAndInvalidateEverySession() throws Exception {
         long id = createAccount("profile@example.com", userRoleId);
         createAccount("taken", userRoleId);

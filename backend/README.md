@@ -20,7 +20,7 @@ V7/V8 增加并导入共享货物资料，涵盖商品、物料、配方、配�
 
 ```powershell
 $env:JAVA_HOME = 'C:\path\to\jdk-21'
-.\start.bat
+.\gradlew.bat bootRun
 ```
 
 macOS / Linux：
@@ -37,12 +37,24 @@ bash ./gradlew bootRun
 当前本地数据源为 `wallace-whocool`，使用同名数据库账号；数据库连接密码保存在被忽略的本地配置中。
 复制示例文件仅用于新的开发环境，已有本地文件不要覆盖。
 
-## 初始管理员
+## 超级管理员初始化与恢复
 
-全新数据库首次启动时，后端创建超级管理员 `admin`，并在启动终端一次性打印用户名和随机密码。Docker 部署通过 `docker compose logs backend` 查看这段输出。
+后端每次启动都按 `SUPER_ADMIN` 角色检查账号。没有超级管理员时，优先创建 `admin`。若已被占用，依次尝试 `admin-1`、`admin-2` 等空闲用户名。已有普通账号及其权限会保留。新密码由后端随机生成，无需配置环境变量。实际用户名和密码在事务提交后一次性输出到启动控制台。Docker 部署可通过 `docker compose logs backend` 查看。
 
 密码长度为 12–128 字符。具备 `users:manage` 的账号管理员可创建普通账号，并查看和维护当前归自己管理的普通账号。新账号默认归创建人，超级管理员可调整普通账号归属。所有账号使用用户名登录。账号管理员只能分配超级管理员指定的角色。
-后续启动沿用已有的超级管理员账号和密码。用户可以在个人主页修改自己的用户名和密码，超级管理员负责管理其他管理员。
+正常启动沿用已有启用的超级管理员账号及密码，包括已改名的账号。如果从异常数据中发现超级管理员已停用，启动时会重新启用并轮换密码。
+
+忘记密码时，先停止原后端。在 `backend/` 目录前台启动一次，并在控制台查看当前用户名和新密码。
+
+```powershell
+.\gradlew.bat bootRun --args="--reset-super-admin-password"
+```
+
+```sh
+./gradlew bootRun --args='--reset-super-admin-password'
+```
+
+重置会保留原账号及业务关联，并撤销其旧会话。取得凭据后，停止该进程，并按正常命令启动。请勿把此参数放入常驻启动配置，每次携带该参数启动都会轮换密码。登录后可在个人主页修改密码。请限制对启动输出的访问。Docker 恢复步骤见 [Docker Compose 部署](../docs/development/deployment.md#恢复超级管理员)。
 
 ## 环境配置
 
@@ -77,7 +89,7 @@ Docker 镜像使用 Java 21 多阶段构建，运行时以普通用户启动 JVM
 $env:TEST_DATABASE_URL = 'jdbc:postgresql://localhost:5432/wallace_test'
 $env:TEST_DATABASE_USERNAME = 'wallace_test'
 $env:TEST_DATABASE_PASSWORD = 'your-test-database-password'
-.\test.bat
+.\gradlew.bat test
 .\gradlew.bat clean build
 ```
 
@@ -87,11 +99,12 @@ CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测�
 覆盖注册接口禁用且不写入账号、登录错误和会话轮换、CSRF、权限越权、已有会话上的授权撤销、封禁后的会话删除、超级管理员保护、管理员层级、自助资料与密码维护和参数校验。注册禁用验证携带有效 CSRF，覆盖匿名、普通用户、ADMIN 和 SUPER_ADMIN。最新验证状态见用户模块说明，不将未执行的数据库用例记为通过。
 报告位于 `build/reports/tests/test/index.html`。构建输出位于 `build/libs/`。
 
-Windows 的 `start.bat` 和 `test.bat` 支持额外 Gradle 参数并保留退出码，例如：
+用 `tasks` 查看可用任务。`bootRun --args` 将参数传给 Spring Boot，`test --tests` 可运行指定测试。
 
 ```powershell
-.\start.bat --args="--server.port=8081"
-.\test.bat --rerun-tasks
+.\gradlew.bat bootRun --args="--server.port=8081"
+.\gradlew.bat test --tests '*UserModulePolicyTests'
+.\gradlew.bat tasks
 ```
 
 停止服务使用 Ctrl+C；也可直接运行构建生成的可执行 JAR。

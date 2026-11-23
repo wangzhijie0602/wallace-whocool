@@ -22,7 +22,7 @@ pnpm --dir frontend dev
 ```
 
 默认访问 `http://localhost:5173`。停止服务使用 Ctrl+C。
-先完成 [后端配置](../backend/README.md) 并通过 `backend/start.bat` 启动后端，再访问前端登录页。
+先完成 [后端配置](../backend/README.md)，在 `backend/` 目录执行 `.\gradlew.bat bootRun` 启动后端，再访问前端登录页。
 
 ## Windows 快捷脚本
 
