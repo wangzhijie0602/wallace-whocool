@@ -37,7 +37,6 @@ export function decimalFraction(raw: string): Fraction {
 
 export const addFraction = (a: Fraction, b: Fraction): Fraction => fraction(a[0] * b[1] + b[0] * a[1], a[1] * b[1])
 export const multiplyFraction = (a: Fraction, b: Fraction): Fraction => fraction(a[0] * b[0], a[1] * b[1])
-export const divideFraction = (a: Fraction, b: Fraction): Fraction => fraction(a[0] * b[1], a[1] * b[0])
 
 /** 转为台账的 8 位小数，恰好一半时向远离 0 的方向舍入。 */
 export function roundQuantity(value: Fraction): { value: string; rounded: boolean } {

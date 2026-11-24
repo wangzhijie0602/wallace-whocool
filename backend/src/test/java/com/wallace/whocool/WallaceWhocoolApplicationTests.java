@@ -990,8 +990,8 @@ class WallaceWhocoolApplicationTests {
                     .isEqualTo(400);
             var saved=browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",inputs),true);
             assertThat(saved.status()).isEqualTo(200);
-            assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-193.50");
-            assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("H").asString())).isEqualByComparingTo("11");
+            assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-195.75");
+            assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("H").asString())).isEqualByComparingTo("9");
             assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(409);
             assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",1,"inputs",Map.of("0",Map.of("B","999"))),true).status()).isEqualTo(400);
             assertThat(browser.request("GET",path+"/ledgers/"+id,null,false).body().path("version").asLong()).isEqualTo(1);
@@ -1002,7 +1002,8 @@ class WallaceWhocoolApplicationTests {
             assertThat(reopened.path("inputs").path("K").asString()).isEqualTo("0");
             assertThat(reopened.path("inputs").path("transferIn").asString()).isEqualTo("1.25");
             assertThat(reopened.path("inputs").path("transferOut").asString()).isEqualTo("0.25");
-            assertThat(new BigDecimal(reopened.path("calculated").path("H").asString())).isEqualByComparingTo("11");
+            assertThat(new BigDecimal(reopened.path("calculated").path("F").asString())).isEqualByComparingTo("91");
+            assertThat(new BigDecimal(reopened.path("calculated").path("H").asString())).isEqualByComparingTo("9");
             assertThat(browser.request("PUT","/manyibao-accounts/"+account.id(),Map.of("username","another-login","password","","remark",""),true).status()).isEqualTo(409);
             assertThat(browser.request("DELETE","/manyibao-accounts/"+account.id(),null,true).status()).isEqualTo(204);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_documents WHERE account_id=?",Long.class,account.id())).isZero();
@@ -1162,6 +1163,42 @@ class WallaceWhocoolApplicationTests {
             verify(inventoryGateway,times(3)).page(any(),anyString(),eq(1));
         }
     }
+    @Test
+    void inventoryRemarksPersistValidateUnicodeLengthAndSupportLegacyWrites() throws Exception {
+        String username = "inventory-remarks@example.com";
+        long owner = createAccount(username, userRoleId);
+        var account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "");
+        configureInventoryGateway();
+        try (Browser browser = new Browser()) {
+            browser.login(username);
+            String root = "/manyibao-accounts/" + account.id() + "/inventory";
+            long document = browser.request("POST", root + "/sync", null, true).body().get(0).path("id").asLong();
+            browser.request("POST", root + "/" + document + "/fetch", null, true);
+            var created = browser.request("POST", root + "/" + document + "/ledgers", null, true).body();
+            assertThat(created.path("rows").get(0).path("remark").isNull()).isTrue();
+            String path = root + "/ledgers/" + created.path("id").asString();
+            String remark = "中" + "😀".repeat(199);
+            var inputs = Map.of("0", Map.of("C", "12.5"));
+            var saved = browser.request("PUT", path, Map.of("version", 0, "inputs", inputs,
+                    "remarks", Map.of("0", remark)), true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("rows").get(0).path("remark").asString()).isEqualTo(remark);
+            for (var invalid : List.of(Map.of("0", remark + "字"), Map.of("2000", "越界行"))) {
+                assertThat(browser.request("PUT", path, Map.of("version", 1, "inputs", inputs,
+                        "remarks", invalid), true).status()).isEqualTo(400);
+            }
+            assertThat(browser.request("PUT", path, Map.of("version", 0, "inputs", inputs,
+                    "remarks", Map.of()), true).status()).isEqualTo(409);
+            assertThat(browser.request("PUT", path, Map.of("version", 1, "inputs", inputs), true).status()).isEqualTo(200);
+            var row = browser.request("GET", path, null, false).body().path("rows").get(0);
+            assertThat(row.path("remark").asString()).isEqualTo(remark);
+            assertThat(row.path("inputs").path("C").asString()).isEqualTo("12.5");
+            var cleared = browser.request("PUT", path, Map.of("version", 2, "inputs", inputs, "remarks", Map.of()), true);
+            assertThat(cleared.status()).isEqualTo(200);
+            assertThat(cleared.body().path("rows").get(0).path("remark").isNull()).isTrue();
+        }
+    }
+
     @Test
     void inventoryRenamePersistsAcrossAllViewsRejectsStaleWritesAndEnforcesScope() throws Exception {
         long owner=createAccount("inventory-rename@example.com",userRoleId);

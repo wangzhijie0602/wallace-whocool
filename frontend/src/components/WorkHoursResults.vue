@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessageBox, ElOption, ElPagination, ElSelect, ElTooltip } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElOption, ElPagination, ElSelect, ElTooltip } from 'element-plus'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { workHoursApi } from '../api/work-hours'
-import { errorMessage } from '../api/errors'
+import { workHoursApi, workHoursRatesPath } from '../api/work-hours'
+import { useDraftAutosave } from '../composables/useDraftAutosave'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { managerWorkHoursPay, normalizeHourlyRate, sumWorkHours, sumWorkHoursWages, workHoursWage } from '../utils/work-hours-pay'
 import { notifyWorkHoursChanged } from '../utils/work-hours-events'
@@ -18,15 +18,11 @@ const tapTooltips = useMediaQuery('(max-width: 760px), (hover: none)')
 const advancedOpen = ref(false)
 const advancedDropdown = ref<InstanceType<typeof ElDropdown>>()
 const advancedIds = new Set<Tab>(['night', 'triple', 'daily', 'pairs', 'source'])
-const hourlyRates = ref<Record<string, string>>({}), savedRates = ref('[]'), rateVersion = ref(0)
-const ratesSaving = ref(false), ratesError = ref(''), saveUncertain = ref(false)
+const hourlyRates = ref<Record<string, string>>({})
 const managers = ref<Record<string, boolean>>({})
 const subsidyStandard = ref('3')
 const totalSubsidy = computed(() => workHoursWage(props.report.record.subsidyDays, subsidyStandard.value))
 watch(totalSubsidy, value => emit('total-subsidy', value), { immediate: true })
-let ratesGeneration = 0, alive = true
-let autoSaveTimer: ReturnType<typeof setTimeout> | undefined
-let saveTask: Promise<void> | null = null
 const selectedEmployees = ref<string[]>([])
 const selectedDepartments = ref<string[]>([])
 const calculation = computed(() => props.report.calculation)
@@ -119,88 +115,53 @@ const totalWage = computed(() => sumWorkHoursWages(filteredRows.value.map(rowWag
 function managerChanged(key: string) {
   if (managers.value[key]) hourlyRates.value[key] = '150'
 }
-function serializeRates(values: Record<string, string>, flags = managers.value, standard = subsidyStandard.value) {
-  return JSON.stringify([[...new Set([...Object.keys(values), ...Object.keys(flags)])].sort().flatMap(key => {
-    const value = values[key]?.trim() || '', manager = !!flags[key]
-    if (!value && !manager) return []
-    return [[key, normalizeHourlyRate(value) ?? value, manager]]
-  }), normalizeHourlyRate(standard) ?? standard])
-}
-function clearAutoSave() { if (autoSaveTimer !== undefined) { clearTimeout(autoSaveTimer); autoSaveTimer = undefined } }
-function scheduleAutoSave() {
-  clearAutoSave()
-  if (!alive || !ratesDirty.value || invalidRates.value || ratesSaving.value) return
-  autoSaveTimer = setTimeout(() => { autoSaveTimer = undefined; void saveRates() }, 700)
-}
-const ratesDirty = computed(() => saveUncertain.value || serializeRates(hourlyRates.value) !== savedRates.value)
 const invalidRates = computed(() => normalizeHourlyRate(subsidyStandard.value) === null || Object.values(hourlyRates.value).some(value => value.trim() && normalizeHourlyRate(value) === null))
+const rawRates = () => JSON.stringify({ rates: hourlyRates.value, managers: managers.value, standard: subsidyStandard.value })
+const autosave = useDraftAutosave({
+  read: rawRates,
+  restore(raw) {
+    const draft = JSON.parse(raw)
+    for (const [key] of employeeOptions.value) {
+      if (typeof draft?.rates?.[key] === 'string') hourlyRates.value[key] = draft.rates[key]
+      if (typeof draft?.managers?.[key] === 'boolean') managers.value[key] = draft.managers[key]
+    }
+    if (typeof draft?.standard === 'string') subsidyStandard.value = draft.standard
+  },
+  prepare() {
+    const standard = normalizeHourlyRate(subsidyStandard.value)
+    if (invalidRates.value || standard === null) return null
+    const values = employeeOptions.value.flatMap(([key, employee]) => {
+      const raw = hourlyRates.value[key]?.trim() || '', manager = !!managers.value[key]
+      return raw || manager ? [{ employee, rate: normalizeHourlyRate(raw) ?? '', manager }] : []
+    })
+    return { hourlyRates: values, subsidyStandard: standard }
+  },
+  save(version, payload, exit) {
+    const id = props.report.record.id
+    const request = exit
+      ? exit<WorkHoursHourlyRates>(workHoursRatesPath(id), { version, ...payload })
+      : workHoursApi.saveHourlyRates(id, version, payload.hourlyRates, payload.subsidyStandard).then(({ data }) => data)
+    return request?.then(data => {
+      if (props.report.record.id === id) emit('rates-saved', data)
+      notifyWorkHoursChanged()
+      return data.hourlyRatesVersion
+    })
+  },
+})
+const { dirty: ratesDirty, saving: ratesSaving, error: ratesError, conflict, storageError, reloadServer } = autosave
 function initializeRates() {
-  clearAutoSave(); ratesGeneration++; ratesSaving.value = false; ratesError.value = ''; saveTask = null; saveUncertain.value = false
   hourlyRates.value = Object.fromEntries((props.report.hourlyRates || []).map(row => [personKey(row.employee), row.rate]))
   managers.value = Object.fromEntries((props.report.hourlyRates || []).map(row => [personKey(row.employee), !!row.manager]))
   subsidyStandard.value = props.report.subsidyStandard ?? '3'
-  rateVersion.value = props.report.hourlyRatesVersion || 0
-  savedRates.value = serializeRates(hourlyRates.value)
+  autosave.open(`work-hours:${props.report.record.id}`, props.report.hourlyRatesVersion || 0)
 }
 watch(() => props.report.record.id, initializeRates, { immediate: true })
 watch([ratesDirty, ratesSaving, ratesError], () => emit('rate-status', ratesSaving.value ? '正在自动保存' : ratesError.value ? '自动保存失败' : ratesDirty.value ? '等待自动保存' : '已保存'), { immediate: true })
-watch(() => serializeRates(hourlyRates.value), () => { ratesError.value = ''; scheduleAutoSave() })
-function saveRates(): Promise<void> {
-  clearAutoSave()
-  if (saveTask) return saveTask
-  if (!ratesDirty.value || invalidRates.value || !alive) return Promise.resolve()
-  const token = ratesGeneration, id = props.report.record.id
-  const submitted = JSON.stringify([hourlyRates.value, managers.value, subsidyStandard.value])
-  const values = employeeOptions.value.flatMap(([key, employee]) => {
-    const raw = hourlyRates.value[key]?.trim() || '', manager = !!managers.value[key]
-    return raw || manager ? [{ employee, rate: normalizeHourlyRate(raw) ?? '', manager }] : []
-  })
-  ratesSaving.value = true; ratesError.value = ''
-  const task = (async () => {
-    let succeeded = false
-    try {
-      const { data } = await workHoursApi.saveHourlyRates(id, rateVersion.value, values, normalizeHourlyRate(subsidyStandard.value)!)
-      if (!alive || token !== ratesGeneration || props.report.record.id !== id) return
-      const storedValues = Object.fromEntries(data.hourlyRates.map(row => [personKey(row.employee), row.rate]))
-      const flags = Object.fromEntries(data.hourlyRates.map(row => [personKey(row.employee), !!row.manager]))
-      rateVersion.value = data.hourlyRatesVersion
-      savedRates.value = serializeRates(storedValues, flags, data.subsidyStandard ?? '3'); saveUncertain.value = false
-      // 用户在保存期间仍可输入；旧响应只能更新已保存快照，不能覆盖新输入。
-      if (JSON.stringify([hourlyRates.value, managers.value, subsidyStandard.value]) === submitted) { hourlyRates.value = storedValues; managers.value = flags; subsidyStandard.value = data.subsidyStandard ?? '3' }
-      emit('rates-saved', data); notifyWorkHoursChanged(); succeeded = true
-    } catch (cause) {
-      if (alive && token === ratesGeneration) { ratesError.value = errorMessage(cause); saveUncertain.value = true }
-    } finally {
-      if (alive && token === ratesGeneration) {
-        ratesSaving.value = false; saveTask = null
-        if (succeeded && ratesDirty.value && !invalidRates.value) scheduleAutoSave()
-      }
-    }
-  })()
-  saveTask = task
-  return task
-}
-async function confirmLeave() {
-  clearAutoSave()
-  // 离开前立即提交有效输入，并等待串行队列把最后一次修改保存完成。
-  while ((ratesDirty.value || ratesSaving.value) && !invalidRates.value && !ratesError.value) {
-    await saveRates()
-    clearAutoSave()
-    if (!alive) return true
-  }
-  if (!ratesDirty.value) return true
-  try {
-    await ElMessageBox.confirm('计薪设置尚未保存，确定离开并放弃修改吗？', '未保存的计薪设置', { type: 'warning', confirmButtonText: '离开', cancelButtonText: '继续编辑' })
-    return true
-  } catch { return false }
-}
-onBeforeRouteLeave(confirmLeave)
-onBeforeRouteUpdate(confirmLeave)
-const beforeUnload = (event: BeforeUnloadEvent) => {
-  if (ratesDirty.value || ratesSaving.value) { event.preventDefault(); event.returnValue = '' }
-}
-window.addEventListener('beforeunload', beforeUnload)
-onBeforeUnmount(() => { alive = false; ratesGeneration++; clearAutoSave(); window.removeEventListener('beforeunload', beforeUnload) })
+watch(rawRates, autosave.changed)
+onBeforeRouteLeave(autosave.leave)
+onBeforeRouteUpdate((to, from) => {
+  if (to.params.recordId !== from.params.recordId) return autosave.leave()
+})
 const visibleRows = computed(() => filteredRows.value.slice((page.value - 1) * 50, page.value * 50))
 watch([tab, selectedEmployees, selectedDepartments], () => { page.value = 1 }, { deep: true })
 watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.value = false; resetFilters(); page.value = 1 })
@@ -234,12 +195,16 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
     <ElButton v-if="selectedDepartments.length || selectedEmployees.length" text @click="resetFilters">重置筛选</ElButton>
     <label v-if="tab === 'subsidy'" class="hours-subsidy-setting">补贴标准（元/天）
       <ElTooltip :visible="normalizeHourlyRate(subsidyStandard) === null" placement="top" popper-class="hours-validation-bubble" content="补贴标准请输入0至1000000之间、最多两位小数的金额。">
-        <input v-model="subsidyStandard" class="hours-rate-input" aria-label="统一补贴标准" inputmode="decimal" maxlength="12" :aria-invalid="normalizeHourlyRate(subsidyStandard) === null" @blur="saveRates" @keydown.enter.prevent="saveRates" />
+        <input v-model="subsidyStandard" class="hours-rate-input" aria-label="统一补贴标准" inputmode="decimal" maxlength="12" :aria-invalid="normalizeHourlyRate(subsidyStandard) === null" />
       </ElTooltip>
     </label>
     <span class="muted hours-result-count">{{ filteredRows.length }} 条</span>
   </div>
-  <ElAlert v-if="ratesError" :title="ratesError" type="error" :closable="false" show-icon><ElButton link type="primary" :disabled="invalidRates || ratesSaving" @click="saveRates">重试自动保存</ElButton></ElAlert>
+  <ElAlert v-if="ratesError" :title="ratesError" type="error" :closable="false" show-icon>
+    <ElButton v-if="conflict" link type="primary" @click="reloadServer">使用服务器版本</ElButton>
+    <ElButton v-else link type="primary" :disabled="invalidRates || ratesSaving" @click="autosave.flush()">重试自动保存</ElButton>
+  </ElAlert>
+  <ElAlert v-if="storageError" title="本机草稿缓存不可用，请等待计薪设置保存后再离开。" type="warning" :closable="false" show-icon />
   <div id="hours-result-panel" role="tabpanel" :aria-labelledby="advancedIds.has(tab) ? undefined : `hours-tab-${tab}`" :aria-label="advancedIds.has(tab) ? title : undefined">
     <p v-if="tab === 'triple'" class="muted">三薪日期：{{ calculation.tripleDates.join('、') }}</p>
     <div v-if="visibleRows.length" class="hours-result-scroll mobile-record-scroll" tabindex="0" :aria-label="`${title}表格滚动区域`">
@@ -250,7 +215,7 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
           :class="[columnClass(column.key), { 'hours-long-cell': ['punches', 'segments', 'subsidyDates', 'reason'].includes(column.key) }]">
           <div v-if="tab === 'summary' && column.key === 'hourlyRate'" class="hours-pay-setting">
             <ElTooltip :visible="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" placement="top" popper-class="hours-validation-bubble" content="请输入0至1000000之间、最多两位小数的金额。">
-              <input v-model="hourlyRates[String(row.employeeKey)]" class="hours-rate-input" :aria-label="`${row.name}${managers[String(row.employeeKey)] ? '日薪' : '时薪'}`" :title="managers[String(row.employeeKey)] ? `店长计薪天数：${managerPay.get(String(row.employeeKey))?.days || 0}天，按日薪计算` : '按时薪计算'" inputmode="decimal" maxlength="12" :placeholder="managers[String(row.employeeKey)] ? '填写日薪' : '填写时薪'" :aria-invalid="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" @blur="saveRates" @keydown.enter.prevent="saveRates" />
+              <input v-model="hourlyRates[String(row.employeeKey)]" class="hours-rate-input" :aria-label="`${row.name}${managers[String(row.employeeKey)] ? '日薪' : '时薪'}`" :title="managers[String(row.employeeKey)] ? `店长计薪天数：${managerPay.get(String(row.employeeKey))?.days || 0}天，按日薪计算` : '按时薪计算'" inputmode="decimal" maxlength="12" :placeholder="managers[String(row.employeeKey)] ? '填写日薪' : '填写时薪'" :aria-invalid="!!hourlyRates[String(row.employeeKey)]?.trim() && normalizeHourlyRate(hourlyRates[String(row.employeeKey)]!) === null" />
             </ElTooltip>
             <label class="hours-manager-toggle"><input v-model="managers[String(row.employeeKey)]" type="checkbox" tabindex="-1" :aria-label="`${row.name}店长`" @change="managerChanged(String(row.employeeKey))" />店长</label>
           </div>

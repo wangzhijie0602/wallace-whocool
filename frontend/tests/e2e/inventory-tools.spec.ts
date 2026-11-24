@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test'
 import { selectStore, storeSelector } from './helpers/store-selection'
 import ExcelJS from 'exceljs'
 import { calculateInventoryRow } from '../../src/utils/inventory-calculator'
-import { evaluateLedgerExpression } from '../../src/utils/ledger-calculator'
 import { prepareInventoryImport, type ImportSource } from '../../src/utils/inventory-import'
 import type { InventoryLedger } from '../../src/types/inventory'
 import type { DemandDelivery, DemandSummary } from '../../src/types/demand'
@@ -202,6 +201,7 @@ test('简洁要货导入只能选择包含起止日的 90 天范围', async ({ p
   const calendars = picker.getByRole('grid')
   await calendars.nth(0).locator('td.available').filter({ hasText: /^1$/ }).click()
   await picker.getByRole('button', { name: '下个月', exact: true }).click()
+  await expect(picker.getByRole('button', { name: '12 月', exact: true })).toBeVisible()
   const lastWeek = calendars.nth(1).getByRole('row', { name: /27 28 29 30 31/ })
   await expect(lastWeek.getByRole('gridcell', { name: '30', exact: true })).toHaveClass(/disabled/)
   await lastWeek.getByRole('gridcell', { name: '29', exact: true }).click()
@@ -223,6 +223,7 @@ test('简洁要货导入发现分页有重复时停止汇总', async ({ page }) 
 })
 
 test('其他标签切换门店后，台账导入及刷新仍使用台账所属门店', async ({ page, context }) => {
+  await page.clock.install()
   const state = await setup(page)
   await expect(storeSelector(page)).toHaveCount(0)
   await expect(page.getByRole('link', { name: '首页', exact: true })).toBeVisible()
@@ -241,8 +242,8 @@ test('其他标签切换门店后，台账导入及刷新仍使用台账所属�
   await purchase.getByRole('button', { name: '导入预览', exact: true }).click()
   await purchase.getByRole('button', { name: '导入进货列', exact: true }).click()
   await expect(cell(page, 0, 'C')).toHaveValue('2')
-  await page.getByRole('button', { name: '保存台账', exact: true }).click()
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => state.ledger().rows[0]!.inputs.C).toBe('2')
   expect(state.summaries).toEqual([['D0', 'D1']])
   expect(state.ledger().accountId).toBe(11)
 
@@ -256,15 +257,6 @@ test('其他标签切换门店后，台账导入及刷新仍使用台账所属�
   await expect(scrap.getByRole('checkbox', { name: '选择导入报废单 BF-000 900', exact: true })).toBeVisible()
   expect(state.historyQueries).toEqual([1])
   expect(state.scrapQueries).toEqual([1])
-})
-
-test('计算器精确处理优先级、括号、负数和重复小数，并拒绝脚本与无效运算', () => {
-  expect(evaluateLedgerExpression('0.1+0.2')).toBe('0.3')
-  expect(evaluateLedgerExpression('（12+3）×2−4÷2')).toBe('28')
-  expect(evaluateLedgerExpression('-2 * -(3+4)')).toBe('14')
-  expect(evaluateLedgerExpression('1 / 3 * 3')).toBe('1')
-  expect(evaluateLedgerExpression('-1 / 6')).toBe('-0.16666667')
-  for (const expression of ['1/0', 'alert(1)', '2(3)', '(1+2', '1..2', '1e9', '1000000000001']) expect(() => evaluateLedgerExpression(expression)).toThrow()
 })
 
 test('导入按完整编码精确换算后覆盖，保留零、前导零、未匹配和其他列', () => {
@@ -309,24 +301,8 @@ test('非内置单位仅在原文完全相同时直接导入', () => {
   expect(invalid.entries[0]?.reason).toContain('单位无法换算')
 })
 
-test('右侧计算器默认收起，可用箭头展开、键盘计算并收起，不修改台账', async ({ page }) => {
-  const state = await setup(page)
-  await expect(page.getByLabel('计算器面板')).toHaveCount(0)
-  await page.getByRole('button', { name: '展开计算器' }).click()
-  await page.getByRole('textbox', { name: '计算器算式' }).fill('(0.1 + 0.2) × 10')
-  await page.getByRole('textbox', { name: '计算器算式' }).press('Enter')
-  await expect(page.getByLabel('计算结果')).toHaveText('3')
-  await page.getByRole('button', { name: '清空算式' }).click()
-  await page.getByRole('textbox', { name: '计算器算式' }).fill('1 / 0')
-  await page.getByRole('textbox', { name: '计算器算式' }).press('Enter')
-  await expect(page.getByRole('alert')).toHaveText('不能除以 0')
-  await page.getByRole('button', { name: '收起计算器' }).click()
-  await expect(page.getByRole('button', { name: '展开计算器' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
-  expect(state.saves).toEqual([])
-})
-
 test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且保存后可重开', async ({ page }, testInfo) => {
+  await page.clock.install()
   await page.setViewportSize({ width: 1440, height: 1000 })
   const state = await setup(page)
   await page.getByRole('textbox', { name: '搜索物料', exact: true }).fill('鸡肉')
@@ -360,6 +336,12 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   await expect(cell(page, 0, 'C')).toHaveValue('2')
   await page.getByRole('textbox', { name: '搜索物料', exact: true }).clear()
   await expect(cell(page, 2, 'C')).toHaveValue('0')
+  await cell(page, 0, 'C').press('Control+z')
+  await expect(cell(page, 0, 'C')).toHaveValue('9')
+  await expect(cell(page, 2, 'C')).not.toHaveValue('0')
+  await cell(page, 0, 'C').press('Control+y')
+  await expect(cell(page, 0, 'C')).toHaveValue('2')
+  await expect(cell(page, 2, 'C')).toHaveValue('0')
   await expect(cell(page, 1, 'C')).toHaveValue('9')
   await expect(cell(page, 3, 'C')).toHaveValue('9')
   await expect(cell(page, 0, 'E')).toHaveValue('8')
@@ -372,9 +354,8 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   const saved = page.waitForResponse(response => response.url().endsWith(`/inventory/ledgers/${ledgerId}`) && response.request().method() === 'PUT')
-  await page.getByRole('button', { name: '保存台账', exact: true }).click()
+  await page.clock.fastForward(30_000)
   await saved
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
   expect(state.saves).toHaveLength(1)
   expect(state.ledger().rows[0]!.inputs).toMatchObject({ C: '2', E: '8', G: '6', K: '0' })
   await page.reload()
@@ -625,11 +606,11 @@ test('要货跨页合并，列表不完整时阻止计算', async ({ page }) => 
   await expect(drawer.getByRole('button', { name: '计算要货', exact: true })).toBeDisabled()
   await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toHaveLength(0)
 })
 
 test('汇总失败可重试，变更选择立即使预览失效，取消保留原值', async ({ page }) => {
-  await setup(page, { failSummaryOnce: true })
+  const state = await setup(page, { failSummaryOnce: true })
   const drawer = await openAdvancedPurchase(page)
   const selection = drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
   await selection.check()
@@ -644,7 +625,7 @@ test('汇总失败可重试，变更选择立即使预览失效，取消保留�
   await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'C')).toHaveValue('9')
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toHaveLength(0)
 })
 
 test('关闭面板后的迟到汇总不会修改台账或污染新销售面板', async ({ page }) => {
@@ -662,18 +643,15 @@ test('关闭面板后的迟到汇总不会修改台账或污染新销售面板',
   await salesDrawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'C')).toHaveValue('9')
   await expect(cell(page, 0, 'E')).toHaveValue('8')
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toHaveLength(0)
 })
 
-test('手机卡片、计算器和全宽导入面板保持屏幕内', async ({ page }, testInfo) => {
+test('手机台账卡片和全宽导入面板保持屏幕内', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await setup(page)
-  await page.getByRole('button', { name: '展开计算器' }).click()
-  const calculator = await page.getByLabel('计算器面板').boundingBox()
-  expect(calculator!.x).toBeGreaterThanOrEqual(0)
-  expect(calculator!.x + calculator!.width).toBeLessThanOrEqual(390)
-  await page.screenshot({ path: testInfo.outputPath('calculator-mobile.png'), fullPage: true })
-  await page.getByRole('button', { name: '收起计算器' }).click()
+  const cards = page.getByRole('region', { name: '盘点台账物料' })
+  await expect(cards.getByRole('heading', { name: '鸡肉', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   const drawer = await openAdvancedPurchase(page)
   await drawer.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true }).check()
   await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
@@ -722,16 +700,19 @@ test('修改销售日期会取消旧计算，迟到响应不恢复旧预览', as
   await expect(cell(page, 0, 'E')).toHaveValue('8')
 })
 
-test('调入调出精确参与现存差异与金额，绝对调整优先，缺少现存保留空白', () => {
+test('调入调出精确计入应存，绝对调整优先，缺少现存时差异保留空白', () => {
   const source = ledgerFixture().rows[0]!.source
   const inputs = { C: '10', E: '20', G: '80', transferIn: '2.1', transferOut: '0.2', I: '1', L: '-0.1', O: '2.5' }
-  expect(calculateInventoryRow(source, inputs)).toMatchObject({ H: '-8.1', J: '-7.1', M: '81.8', N: '-7.2', P: '-18' })
+  expect(calculateInventoryRow(source, inputs)).toMatchObject({ F: '91.9', H: '-11.9', J: '-10.9', M: '79.9', N: '-11', P: '-27.5' })
   expect(calculateInventoryRow(source, { ...inputs, K: '0' }).M).toBe('-0.1')
-  expect(calculateInventoryRow(source, { C: '0', E: '0', transferIn: '2' })).toMatchObject({ H: null, M: null, P: null })
+  expect(calculateInventoryRow(source, { C: '0', E: '0', transferIn: '2' })).toMatchObject({ F: '102', H: null, M: null, P: null })
   expect(calculateInventoryRow(source, { ...inputs, transferIn: '', transferOut: '' }).H).toBe('-10')
+  expect(calculateInventoryRow({ ...source, factQty: '115' }, { C: '20', E: '205', G: '10', transferIn: '100' }))
+    .toMatchObject({ F: '30', J: '-20', M: '10', N: '-20' })
 })
 
 test('台账仅显示报废后的差异，调拨键盘顺序、保存重开和导出计算一致', async ({ page }, testInfo) => {
+  await page.clock.install()
   await page.setViewportSize({ width: 1920, height: 1000 })
   const state = await setup(page)
   const headings = await page.getByRole('table', { name: '盘点台账', exact: true }).getByRole('columnheader').allTextContents()
@@ -742,12 +723,17 @@ test('台账仅显示报废后的差异，调拨键盘顺序、保存重开和�
   await expect(cell(page, 0, 'transferIn')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(cell(page, 0, 'transferOut')).toBeFocused()
+  const advanced = page.getByRole('button', { name: /^(展开|收起)高级列$/ })
+  await advanced.click()
   for (const [column, value] of Object.entries({ C: '10', E: '20', G: '80', transferIn: '2.1', transferOut: '0.2', I: '1', K: '', L: '-0.1', O: '2.5' })) await cell(page, 0, column).fill(value)
   await expect(page.locator('[data-result="0-H"]')).toHaveCount(0)
-  await expect(page.locator('[data-result="0-J"]')).toHaveText('-7.1')
-  await expect(page.locator('[data-result="0-M"]')).toHaveText('81.8')
-  await expect(page.locator('[data-result="0-P"]')).toHaveText('-18')
+  await expect(page.locator('[data-result="0-F"]')).toHaveText('91.9')
+  await expect(page.locator('[data-result="0-J"]')).toHaveText('-10.9')
+  await expect(page.locator('[data-result="0-M"]')).toHaveText('79.9')
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-27.5')
   await page.screenshot({ path: testInfo.outputPath('transfers-desktop.png'), fullPage: true })
+  await advanced.click()
+  await expect(cell(page, 0, 'O')).toHaveCount(0)
   const downloaded = page.waitForEvent('download')
   await page.getByRole('button', { name: '保存为文件', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Excel（.xlsx）', exact: true }).click()
@@ -757,19 +743,27 @@ test('台账仅显示报废后的差异，调拨键盘顺序、保存重开和�
   expect(sheet.getCell('G4').value).toBe(80)
   expect(sheet.getCell('H4').value).toBe(2.1)
   expect(sheet.getCell('I4').value).toBe(0.2)
-  expect(sheet.getCell('K4').result).toBe(-7.1)
-  expect(sheet.getCell('N4').result).toBe(81.8)
-  expect(sheet.getCell('N4').formula).toContain('G4+SUM(H4)-SUM(I4)')
-  expect(sheet.getCell('O4').result).toBe(-7.2)
-  expect(sheet.getCell('Q4').result).toBe(-18)
+  expect(sheet.getCell('F4').result).toBe(91.9)
+  expect(sheet.getCell('F4').formula).toContain('D4-E4+SUM(H4)-SUM(I4)')
+  expect(sheet.getCell('K4').result).toBe(-10.9)
+  expect(sheet.getCell('N4').result).toBe(79.9)
+  expect(sheet.getCell('N4').formula).toContain('IF(ISNUMBER(L4),L4,G4)+SUM(M4)')
+  expect(sheet.getCell('O4').result).toBe(-11)
+  expect(sheet.getCell('Q4').result).toBe(-27.5)
   const saved = page.waitForResponse(response => response.url().endsWith(`/inventory/ledgers/${ledgerId}`) && response.request().method() === 'PUT')
-  await page.getByRole('button', { name: '保存台账', exact: true }).click(); await saved
-  expect(state.ledger().rows[0]!.inputs).toMatchObject({ G: '80', transferIn: '2.1', transferOut: '0.2', I: '1' })
+  await page.clock.fastForward(30_000)
+  await saved
+  expect(state.ledger().rows[0]!.inputs).toMatchObject({ G: '80', transferIn: '2.1', transferOut: '0.2', I: '1', L: '-0.1', O: '2.5' })
   await page.reload()
   await expect(cell(page, 0, 'transferIn')).toHaveValue('2.1')
   await expect(cell(page, 0, 'transferOut')).toHaveValue('0.2')
   await expect(cell(page, 0, 'G')).toHaveValue('80')
-  await expect(page.locator('[data-result="0-P"]')).toHaveText('-18')
+  await advanced.click()
+  await expect(page.locator('[data-result="0-P"]')).toHaveText('-27.5')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const cards = page.getByRole('region', { name: '盘点台账物料' })
+  await expect(cards.locator('[data-result="0-F"]')).toHaveText('91.9')
+  await expect(cards.locator('[data-result="0-J"]')).toHaveText('-10.9')
 })
 
 test('报废导入支持10条分页、多选筛选、预览覆盖和重复导入，缺价不影响数量', async ({ page }, testInfo) => {
@@ -807,7 +801,7 @@ test('报废导入支持10条分页、多选筛选、预览覆盖和重复导入
 })
 
 test('报废汇总失败可重试，选择变化使预览失效，分页异常阻止导入', async ({ page }) => {
-  await setup(page, { failScrapOnce: true, badScrapPage: 2 })
+  const state = await setup(page, { failScrapOnce: true, badScrapPage: 2 })
   const drawer = await openImport(page, 'scrap')
   const selection = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true })
   await selection.check()
@@ -825,7 +819,7 @@ test('报废汇总失败可重试，选择变化使预览失效，分页异常�
   await expect(drawer.getByRole('button', { name: '计算报废', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'I')).toHaveValue('1')
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toHaveLength(0)
 })
 
 test('关闭报废面板取消旧汇总，迟到响应和空结果不清空报废数量', async ({ page }) => {
@@ -843,7 +837,7 @@ test('关闭报废面板取消旧汇总，迟到响应和空结果不清空报�
   await expect(drawer.getByRole('button', { name: '导入报废列', exact: true })).toBeDisabled()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'I')).toHaveValue('1')
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  expect(state.saves).toHaveLength(0)
 })
 
 test('报废单触底加载期间仍可选中已加载的单据', async ({ page }) => {

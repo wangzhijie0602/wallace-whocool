@@ -163,6 +163,7 @@ test('按分类显示补贴、跨夜、三薪、配对、异常和原始记录�
 })
 
 test('补贴标准默认3元，统一修改所有员工、顶部合计并自动保存', async ({ page }) => {
+  await page.clock.install()
   const state = await setup(page, 1)
   const value = state.reports.get(firstId)!
   value.calculation.employees.push({ ...value.calculation.employees[0]!, employee: { ...employee, name: '员工乙', userId: 'other' } })
@@ -179,6 +180,7 @@ test('补贴标准默认3元，统一修改所有员工、顶部合计并自动�
     await expect(row.getByRole('cell').nth(4)).toHaveText('5.25')
   }
   await expect(page.locator('.hours-stats').getByText('10.50', { exact: false })).toBeVisible()
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.subsidyStandard).toBe('5.25')
   await page.reload()
   await page.getByRole('tab', { name: '高低温补贴', exact: true }).click()
@@ -190,6 +192,7 @@ test('补贴标准默认3元，统一修改所有员工、顶部合计并自动�
   await expect(bubble).toHaveCSS('background-color', 'rgb(181, 77, 64)')
   await standard.fill('0')
   await expect(bubble).not.toBeVisible()
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.subsidyStandard).toBe('0')
   await expect(table.locator('tbody tr').first().getByRole('cell').nth(4)).toHaveText('0.00')
 })
@@ -245,6 +248,7 @@ test('工时工资使用十进制运算，零时薪有效且空白不计算', ()
 })
 
 test('时薪自动保存且工资同步，离开前提交，刷新恢复，清空和零时薪均可保存', async ({ page }) => {
+  await page.clock.install()
   const state = await setup(page, 1)
   await page.goto(`/work-hours/${firstId}`)
   const table = page.getByRole('table', { name: '工时汇总', exact: true })
@@ -262,9 +266,11 @@ test('时薪自动保存且工资同步，离开前提交，刷新恢复，清�
   await expect(rate).toHaveValue('20.25')
   await rate.fill('0')
   await expect(table.locator('tbody tr').first().getByRole('cell').nth(4)).toHaveText('0.00')
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('0')
   await rate.fill('')
   await expect(table.locator('tbody tr').first().getByRole('cell').nth(4)).toHaveText('—')
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates).toEqual([])
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('0.00')
@@ -331,6 +337,7 @@ test('总工时和总工资跨页汇总，并随部门和员工筛选更新', as
 })
 
 test('无效时薪不自动保存，失败保留输入且可重试', async ({ page }) => {
+  await page.clock.install()
   await setup(page, 1)
   let failed = false
   await page.route('**/api/work-hours/*/hourly-rates', route => {
@@ -341,9 +348,10 @@ test('无效时薪不自动保存，失败保留输入且可重试', async ({ pa
   await page.goto(`/work-hours/${firstId}`)
   const rate = page.getByRole('textbox', { name: '员工甲时薪', exact: true })
   await rate.fill('-1')
-  await page.waitForTimeout(850)
+  await page.clock.fastForward(30_000)
   expect(failed).toBe(false)
   await rate.fill('12.50')
+  await page.clock.fastForward(30_000)
   await expect(page.getByRole('alert')).toContainText('时薪保存失败')
   await expect(rate).toHaveValue('12.50')
   await expect(rate).toBeEnabled()
@@ -352,6 +360,7 @@ test('无效时薪不自动保存，失败保留输入且可重试', async ({ pa
 })
 
 test('保存期间继续输入时串行提交，旧响应不覆盖新输入', async ({ page }) => {
+  await page.clock.install()
   const state = await setup(page, 1)
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -364,20 +373,44 @@ test('保存期间继续输入时串行提交，旧响应不覆盖新输入', as
   await page.goto(`/work-hours/${firstId}`)
   const rate = page.getByRole('textbox', { name: '员工甲时薪', exact: true })
   await rate.fill('1'); await rate.fill('10')
+  await rate.press('Enter')
+  await rate.blur()
+  await expect(page.getByText('等待自动保存', { exact: true })).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await page.clock.fastForward(30_000)
   await expect.poll(() => requests.length).toBe(1)
   expect(requests[0]!.hourlyRates[0]!.rate).toBe('10')
   await expect(rate).toBeEnabled()
   await rate.fill('20')
-  await page.waitForTimeout(850)
+  await page.clock.fastForward(30_000)
   expect(requests).toHaveLength(1)
   release()
+  await expect(page.getByText('等待自动保存', { exact: true })).toBeVisible()
+  expect(requests).toHaveLength(1)
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('20')
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   expect(requests.map(request => request.version)).toEqual([0, 1])
   await expect(rate).toHaveValue('20')
 })
 
+test('工时关闭页面时提交本机草稿，确认保存后清理草稿', async ({ page }) => {
+  const state = await setup(page, 1)
+  await page.goto(`/work-hours/${firstId}`)
+  const token = page.waitForResponse('**/api/auth/csrf')
+  const rate = page.getByRole('textbox', { name: '员工甲时薪', exact: true })
+  await rate.fill('19.25')
+  await token
+  await expect(page.getByText('等待自动保存', { exact: true })).toBeVisible()
+  expect(state.reports.get(firstId)!.hourlyRates).toBeUndefined()
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  expect(state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('19.25')
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('wallace-whocool:draft:')))).toBe(false)
+})
+
 test('店长按每日4与8小时界限折算，填写日薪自动保存，取消后按时薪计算', async ({ page }) => {
+  await page.clock.install()
   expect(managerWorkHoursPay([0, 3.99, 4, 7.99, 8, 12])).toEqual({ days: 3, hours: 24 })
   expect(sumWorkHoursWages(['91.13', '0.01', null, '0.00'])).toBe('91.14')
   const state = await setup(page, 1), value = state.reports.get(firstId)!
@@ -394,6 +427,7 @@ test('店长按每日4与8小时界限折算，填写日薪自动保存，取消
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('450.00')
   await dailyRate.fill('180.5')
   await expect(table.locator('tbody tr').getByRole('cell').nth(4)).toHaveText('541.50')
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('180.5')
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.manager).toBe(true)
   await page.reload()
@@ -404,6 +438,7 @@ test('店长按每日4与8小时界限折算，填写日薪自动保存，取消
   await expect(table.locator('tbody tr').getByRole('cell').nth(2)).toHaveText('4.5')
   await expect(page.getByRole('textbox', { name: '员工甲时薪', exact: true })).toHaveValue('180.5')
   await expect(table.locator('tbody tr').getByRole('cell').nth(4)).toHaveText('812.25')
+  await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.manager).toBe(false)
 })
 

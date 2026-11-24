@@ -44,8 +44,7 @@ const histories = ref<LedgerSummary[]>([]),
 const deletingId = ref('')
 const editorVisible = ref(false),
   editor = ref<InstanceType<typeof InventoryEditor> | null>(null)
-const editorDocument = ref<InventoryDocument>(),
-  autoCreate = ref(false)
+const editorDocument = ref<InventoryDocument>()
 let generation = 0
 let disposed = false
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel(inventoryChannel) : null
@@ -141,9 +140,8 @@ async function loadPanel() {
     if (current(token, id, selectedPanel)) loading.value = false
   }
 }
-function openDocument(document: InventoryDocument, create = false) {
+function openDocument(document: InventoryDocument) {
   editorDocument.value = document
-  autoCreate.value = create
   editorVisible.value = true
 }
 function ledgerLocation(summary: Pick<LedgerSummary, 'id' | 'accountId'>) {
@@ -203,7 +201,6 @@ async function editorChanged(value: InventoryLedger) {
 }
 function clearEditor() {
   editorDocument.value = undefined
-  autoCreate.value = false
 }
 async function closeEditor() {
   if (await confirmClose()) editorVisible.value = false
@@ -417,7 +414,7 @@ onBeforeUnmount(() => {
                   <ElButton
                     text
                     type="primary"
-                    @click="openDocument(item, true)"
+                    @click="openDocument(item)"
                     >生成台账</ElButton
                   >
                 </div>
@@ -448,18 +445,11 @@ onBeforeUnmount(() => {
       @closed="clearEditor"
     >
       <InventoryEditor
-        v-if="editorVisible && account"
+        v-if="editorVisible && account && editorDocument"
         ref="editor"
-        :key="
-          account.id +
-          '-' +
-          editorDocument?.id +
-          '-' +
-          autoCreate
-        "
+        :key="`${account.id}-${editorDocument.id}`"
         :account="account"
         :document="editorDocument"
-        :auto-create="autoCreate"
         @changed="editorChanged"
       />
       <template #footer

@@ -7,12 +7,14 @@ import type {
   InventoryLedger,
   LedgerSummary,
   PageResult,
-  LedgerInputs,
+  LedgerChanges,
 } from '../types/inventory'
 export type * from '../types/inventory'
 const root = (account: number) => `/manyibao-accounts/${account}/inventory`
+/** 台账保存接口路径，供普通保存和关闭页面时的补传使用。 */
+export const inventoryLedgerPath = (account: number, id: string) => `${root(account)}/ledgers/${id}`
 const options = (signal?: AbortSignal) => ({ signal, timeout: 90000 })
-/** 台账保存和重命名提交读取时的版本，业务数量保留十进制字符串。 */
+/** 台账保存和重命名提交读取时的版本，手填数量和逐行备注一并保存。业务数量保留十进制字符串。 */
 export const inventoryApi = {
   query: (account: number, page = 1, signal?: AbortSignal) =>
     backgroundPost<PageResult<InventoryDocument>>(`${root(account)}/query`, null, {
@@ -29,11 +31,6 @@ export const inventoryApi = {
       `${root(account)}/sync`,
       null,
       { signal },
-    ),
-  detail: (account: number, document: number, signal?: AbortSignal) =>
-    http.get<InventorySnapshot>(
-      `${root(account)}/${document}`,
-      options(signal),
     ),
   fetchDetail: (account: number, document: number, signal?: AbortSignal) =>
     backgroundPost<InventorySnapshot>(
@@ -65,12 +62,12 @@ export const inventoryApi = {
     account: number,
     id: string,
     version: number,
-    inputs: LedgerInputs,
+    changes: LedgerChanges,
     signal?: AbortSignal,
   ) =>
     http.put<InventoryLedger>(
-      `${root(account)}/ledgers/${id}`,
-      { version, inputs },
+      inventoryLedgerPath(account, id),
+      { version, ...changes },
       options(signal),
     ),
 }

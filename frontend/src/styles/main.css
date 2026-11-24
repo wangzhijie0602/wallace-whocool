@@ -708,21 +708,32 @@ fieldset.checkbox-stack {
 .inventory-documents {
   min-width: 720px;
 }
-.inventory-actions,
-.inventory-tabs {
+.inventory-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
 }
-.inventory-workbook .inventory-tabs { padding-bottom: 18px; margin-bottom: 0; border-bottom: 1px solid #edf0ea; }
-.inventory-actions .el-button + .el-button,
-.inventory-tabs .el-button + .el-button {
-  margin-left: 0;
+.inventory-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid #edf0ea;
 }
-.inventory-tabs .el-input {
-  max-width: 260px;
-  margin-left: auto;
+.inventory-search .el-input { flex: 1 1 150px; max-width: 260px; }
+.inventory-search .inventory-advanced-button { flex: none; margin-left: auto; }
+.inventory-advanced-chevron {
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.inventory-advanced-button[aria-expanded="true"] .inventory-advanced-chevron {
+  transform: translateY(2px) rotate(225deg);
 }
 .inventory-grid-scroll {
   width: 100%;
@@ -734,13 +745,15 @@ fieldset.checkbox-stack {
   border-radius: 8px;
 }
 .inventory-grid {
+  --inventory-remark-width: 176px;
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 1348px;
+  min-width: calc(196px + 72px * var(--inventory-quantity-column-count) + var(--inventory-remark-width));
   table-layout: fixed;
   width: 100%;
   font-size: 13px;
 }
+.inventory-remark-column { width: var(--inventory-remark-width); }
 .inventory-grid th,
 .inventory-grid td {
   min-width: 0;
@@ -812,6 +825,8 @@ fieldset.checkbox-stack {
   border-color: #25675a;
   background: #fff3b8;
 }
+.inventory-grid .inventory-remark-cell { text-align: left; padding-inline: 10px; }
+.inventory-grid .inventory-remark-cell input { text-align: left; padding-inline: 8px; }
 .inventory-grid input[aria-invalid='true'] {
   border-color: #d34f4f;
   background: #fff0ed;
@@ -821,18 +836,12 @@ fieldset.checkbox-stack {
 }
 .workspace > .inventory-workbook { padding: 24px; }
 .inventory-workbook .section-toolbar { align-items: flex-start; margin-bottom: 22px; }
-.inventory-workbook .section-toolbar .muted { margin-bottom: 0; line-height: 1.7; }
-.inventory-workbook .inventory-grid-scroll, .inventory-workbook .inventory-raw-wrap { margin-top: 20px; }
+.inventory-workbook .inventory-grid-scroll { margin-top: 20px; }
 .inventory-grid thead th { overflow-wrap: anywhere; }
-.inventory-raw-wrap { width: 100%; margin: 0 auto; overflow: auto; }
-.inventory-grid-scroll::-webkit-scrollbar, .inventory-raw-wrap::-webkit-scrollbar { width: 10px; height: 12px; }
-.inventory-grid-scroll::-webkit-scrollbar-track, .inventory-raw-wrap::-webkit-scrollbar-track { background: #eef3ed; border-radius: 6px; }
-.inventory-grid-scroll::-webkit-scrollbar-thumb, .inventory-raw-wrap::-webkit-scrollbar-thumb { background: #9bb4a3; border: 2px solid #eef3ed; border-radius: 6px; }
-.inventory-grid-scroll::-webkit-scrollbar-thumb:hover, .inventory-raw-wrap::-webkit-scrollbar-thumb:hover { background: #6e9580; }
-.inventory-raw-table { width: 100%; min-width: 790px; table-layout: fixed; }
-.inventory-raw-table td, .inventory-raw-table th { padding: 10px 8px; overflow-wrap: anywhere; }
-.inventory-raw-table :is(th, td):nth-child(3) { text-align: center; }
-.inventory-raw-table :is(th, td):nth-child(n+4) { text-align: right; font-variant-numeric: tabular-nums; }
+.inventory-grid-scroll::-webkit-scrollbar { width: 10px; height: 12px; }
+.inventory-grid-scroll::-webkit-scrollbar-track { background: #eef3ed; border-radius: 6px; }
+.inventory-grid-scroll::-webkit-scrollbar-thumb { background: #9bb4a3; border: 2px solid #eef3ed; border-radius: 6px; }
+.inventory-grid-scroll::-webkit-scrollbar-thumb:hover { background: #6e9580; }
 .inventory-actions .el-dropdown .el-button { gap: 8px; }
 @media (max-width: 600px) {
   .inventory-grid th:first-child { left: auto; }
@@ -1014,11 +1023,9 @@ fieldset.checkbox-stack {
   .inventory-account-picker > .search-controls {
     flex-basis: 100%;
   }
-  .inventory-tabs .el-input {
-    margin-left: 0;
-    max-width: none;
-    flex-basis: 100%;
-  }
+  .inventory-search { padding-bottom: 10px; }
+  .inventory-search .el-input { max-width: none; min-height: 44px; font-size: 16px; }
+  .inventory-search .inventory-advanced-button { min-height: 44px; }
   .inventory-grid-scroll { max-height: 64vh; }
   .workspace > .inventory-workbook-detail {
     margin-top: 12px;
@@ -1026,8 +1033,6 @@ fieldset.checkbox-stack {
   }
   .inventory-workbook-detail .section-toolbar { gap: 12px; margin-bottom: 12px; }
   .inventory-workbook-detail .section-toolbar h2 { font-size: 19px; }
-  .inventory-workbook-detail .section-toolbar .muted { margin-top: 4px; }
-  .inventory-workbook-detail .inventory-source-date { white-space: nowrap; }
   .inventory-workbook-detail .inventory-name-edit { width: 44px; height: 44px; margin-left: 0; }
   .inventory-workbook-detail .inventory-name-input { height: 44px; font-size: 16px; }
   .inventory-workbook-detail .inventory-rename-action { width: 44px; height: 44px; }
@@ -1035,24 +1040,14 @@ fieldset.checkbox-stack {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
     width: 100%;
+    gap: 8px;
   }
-  .inventory-workbook-detail .inventory-tabs { padding-bottom: 10px; }
-  .inventory-workbook-detail .inventory-actions,
-  .inventory-workbook-detail .inventory-tabs { gap: 8px; }
-  .inventory-workbook-detail .inventory-actions .el-button,
-  .inventory-workbook-detail .inventory-tabs .el-button {
+  .inventory-workbook-detail .inventory-actions .el-button {
     min-height: 44px;
-    padding-inline: 8px;
+    width: 100%;
+    padding-inline: 4px;
+    gap: 2px;
   }
-  .inventory-workbook-detail .inventory-actions .el-button { width: 100%; padding-inline: 4px; gap: 2px; }
-  .inventory-workbook-detail .inventory-tabs > .el-button { flex: 1 0 auto; }
-  .inventory-workbook-detail .inventory-tabs .el-input { min-height: 44px; font-size: 16px; }
-  .inventory-workbook-detail .inventory-grid-tools {
-    position: relative;
-    display: flex;
-    justify-content: flex-end;
-  }
-  .inventory-workbook-detail .inventory-grid-tools:has(.ledger-calculator) { margin-top: 8px; }
   .inventory-material-cards {
     display: grid;
     gap: 12px;
@@ -1080,7 +1075,6 @@ fieldset.checkbox-stack {
     margin: 0;
     padding: 10px;
   }
-  .inventory-raw-cards .inventory-card-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inventory-card-fields > div {
     min-width: 0;
     padding: 6px;
@@ -1099,6 +1093,7 @@ fieldset.checkbox-stack {
     font-variant-numeric: tabular-nums;
   }
   .inventory-card-fields > div:has(input) { background: #fffdf1; }
+  .inventory-card-fields .inventory-remark-cell { grid-column: 1 / -1; }
   .inventory-card-fields input {
     width: 100%;
     min-width: 0;
@@ -1112,6 +1107,7 @@ fieldset.checkbox-stack {
     text-align: right;
   }
   .inventory-card-fields input:focus { outline: 2px solid #25675a; outline-offset: -2px; }
+  .inventory-card-fields .inventory-remark-cell input { text-align: left; }
   .inventory-card-fields input[aria-invalid='true'] { border-color: #d34f4f; background: #fff0ed; }
 }
 @media (max-width: 760px) {

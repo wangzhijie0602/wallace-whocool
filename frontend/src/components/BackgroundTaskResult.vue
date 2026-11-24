@@ -29,8 +29,18 @@ const editor = ref<{ confirmClose: () => Promise<boolean> }>()
 const selectedDocument = ref<InventoryDocument>()
 const downloadTarget = ref<HTMLElement | null>(null)
 const controller = new AbortController()
-const resultVisible = computed(() => !loading.value && !error.value && Boolean(result.value)
-  && (task.kind !== 'INVENTORY_DETAIL' || Boolean(selectedDocument.value && account.value)))
+const detailDocument = computed<InventoryDocument | undefined>(() => {
+  if (task.kind !== 'INVENTORY_DETAIL' || task.documentId == null || !result.value) return
+  return {
+    ...(result.value as InventorySnapshot).info,
+    id: task.documentId,
+    accountId: task.accountId,
+    hasDetails: true,
+    fetchedAt: task.finishedAt || task.createdAt,
+    ledgers: [],
+  }
+})
+const resultVisible = computed(() => !loading.value && !error.value && Boolean(result.value))
 watch(resultVisible, visible => {
   if (visible && task.unread) acknowledgeViewed(task.id, controller.signal, () => resultVisible.value)
 }, { flush: 'post' })
@@ -55,16 +65,6 @@ async function load() {
       return
     }
     result.value = response.data
-    if (task.kind === 'INVENTORY_DETAIL' && task.documentId != null) {
-      selectedDocument.value = {
-        ...(response.data as InventorySnapshot).info,
-        id: task.documentId,
-        accountId: task.accountId,
-        hasDetails: true,
-        fetchedAt: task.finishedAt || task.createdAt,
-        ledgers: [],
-      }
-    }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorMessage(cause)
   } finally {
@@ -108,13 +108,16 @@ onBeforeUnmount(() => controller.abort())
         :saved-ledger="ledger" :deliveries="ledgerDates" :download-target="downloadTarget" />
       <template v-else-if="selectedDocument && account">
         <ElButton v-if="task.kind !== 'INVENTORY_DETAIL'" link @click="returnToDocuments">返回盘点单</ElButton>
-        <InventoryEditor ref="editor" :key="selectedDocument.id" :account="account" :document="selectedDocument"
-          :initial-snapshot="task.kind === 'INVENTORY_DETAIL' ? result as InventorySnapshot : undefined" />
+        <InventoryEditor ref="editor" :key="selectedDocument.id" :account="account" :document="selectedDocument" />
       </template>
+      <div v-else-if="detailDocument" class="task-inventory-detail">
+        <p>{{ detailDocument.storeName }} · {{ detailDocument.busiDate }} · {{ detailDocument.billNo }}</p>
+        <ElButton v-if="account" type="primary" @click="selectedDocument = detailDocument">生成台账</ElButton>
+      </div>
       <ul v-else-if="documents.length" class="task-inventory-list">
         <li v-for="item in documents" :key="item.id">
           <span>{{ item.busiDate }} · {{ item.billNo }}</span>
-          <ElButton v-if="account" link type="primary" @click="selectedDocument = item">打开盘点单</ElButton>
+          <ElButton v-if="account" link type="primary" @click="selectedDocument = item">生成台账</ElButton>
         </li>
       </ul>
       <p v-else>暂无盘点单。</p>
@@ -130,6 +133,8 @@ onBeforeUnmount(() => controller.abort())
 
 <style scoped>
 .task-inventory-list { list-style: none; padding: 0; }
+.task-inventory-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.task-inventory-detail p { overflow-wrap: anywhere; }
 .task-inventory-list li {
   display: flex;
   flex-wrap: wrap;

@@ -34,12 +34,12 @@ public final class InventoryModels {
     public record LedgerSummary(String id, long accountId, long documentId, long version,
                                 OffsetDateTime createdAt, OffsetDateTime updatedAt, String name,
                                 LocalDate inventoryDate, String module) { }
+    /** 单行台账，未填写备注时 remark 为 null。 */
     public record LedgerRow(Material source,
                             @JsonSerialize(contentUsing=PlainDecimalSerializer.class) Map<String, BigDecimal> inputs,
                             @JsonSerialize(contentUsing=PlainDecimalSerializer.class) Map<String, BigDecimal> calculated,
-                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal referencePrice) {
-        public LedgerRow(Material source,Map<String,BigDecimal> inputs,Map<String,BigDecimal> calculated) {this(source,inputs,calculated,null);}
-    }
+                            @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal referencePrice,
+                            String remark) { }
     public record Ledger(String id, long accountId, long documentId, long version, Summary info,
                           String period, List<LedgerRow> rows, OffsetDateTime createdAt, OffsetDateTime updatedAt,
                           String name, LocalDate inventoryDate, String module) { }

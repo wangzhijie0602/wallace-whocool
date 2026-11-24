@@ -29,11 +29,15 @@ export function captureLedgerExport(ledger: InventoryLedger, inputs: Record<stri
       }
       if (showPrices && values.O == null && referencePrice != null) values.O = referencePrice
       const calculated = calculateInventoryRow(source, values)
-      return { source: { ...source }, cells: columns.map(([column]) => values[column] ?? calculated[column] ?? null) }
+      return {
+        source: { ...source },
+        cells: columns.map(([column]) => column === 'remark'
+          ? inputs[source.index]?.remark || null
+          : values[column] ?? calculated[column] ?? null),
+      }
     }),
   }
 }
 
-export const rawHeaders = ['物料编码', '物料名称', '单位', '实盘数量', '理论数量', '调整数量', '累计数量']
 
 export { exportLedgerExcel, exportLedgerPdf } from './inventory-export-reports'

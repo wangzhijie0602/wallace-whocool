@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.Map;
 
-/** 保存完整手填输入。初次保存也必须显式提交读取时的台账版本。 */
+/** 保存完整手填输入和按物料行索引提交的备注。省略备注字段时保留原备注，空对象清除备注。 */
 public record SaveInventoryLedgerRequest(@NotNull @Min(0) Long version,
-        @NotNull @Size(max = 2000) Map<String, Map<String, BigDecimal>> inputs) { }
+        @NotNull @Size(max = 2000) Map<String, Map<String, BigDecimal>> inputs,
+        @Size(max = 2000) Map<String, String> remarks) { }

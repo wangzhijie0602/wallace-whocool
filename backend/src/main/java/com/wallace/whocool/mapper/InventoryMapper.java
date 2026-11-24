@@ -11,7 +11,7 @@ public interface InventoryMapper {
     String DOCUMENT = "id, owner_id, account_id, remote_id, store_id, store_name, org_code, busi_date, bill_no, status, raw_detail_json, fetched_at, detail_fetched_at";
     String LEDGER_NAME = "coalesce(name,concat(source_store_name, ' ', to_char(inventory_date + interval '1 month','YYYY-MM'), ' 盘点台账 · ', left(id,8)))";
     String LEDGER_METADATA = LEDGER_NAME + " AS name, inventory_date, '盘点'::text AS module";
-    String LEDGER = "id, owner_id, account_id, document_id, raw_source_json, inputs_json, version, created_at, updated_at, " + LEDGER_METADATA + ", source_store_id, source_remote_id, source_store_name";
+    String LEDGER = "id, owner_id, account_id, document_id, raw_source_json, inputs_json, version, created_at, updated_at, " + LEDGER_METADATA + ", source_store_id, source_remote_id, source_store_name, remarks_json";
 
     @Select("SELECT " + DOCUMENT + " FROM inventory_documents WHERE owner_id=#{owner} AND account_id=#{account} ORDER BY busi_date DESC,id DESC LIMIT #{size} OFFSET #{offset}")
     List<InventoryDocument> documents(@Param("owner") long owner, @Param("account") long account, @Param("size") int size, @Param("offset") long offset);
@@ -54,9 +54,15 @@ public interface InventoryMapper {
     @Select(value = "UPDATE inventory_ledgers SET name=#{name},version=version+1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version} RETURNING id,account_id,document_id,version,created_at,updated_at," + LEDGER_METADATA, affectData = true)
     InventoryModels.LedgerSummary renameLedger(@Param("owner") long owner, @Param("account") long account, @Param("id") String id,
             @Param("version") long version, @Param("name") String name);
-    @Select(value = "UPDATE inventory_ledgers SET inputs_json=CAST(#{inputs} AS jsonb),version=version+1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version} RETURNING " + LEDGER, affectData = true)
+    @Select(value = """
+        UPDATE inventory_ledgers SET inputs_json=CAST(#{inputs} AS jsonb),
+            remarks_json=coalesce(CAST(#{remarks,jdbcType=VARCHAR} AS jsonb),remarks_json),
+            version=version+1,updated_at=CURRENT_TIMESTAMP
+        WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version}
+        RETURNING
+        """ + LEDGER, affectData = true)
     InventoryLedger saveLedger(@Param("owner") long owner, @Param("account") long account, @Param("id") String id,
-            @Param("version") long version, @Param("inputs") String inputs);
+            @Param("version") long version, @Param("inputs") String inputs, @Param("remarks") String remarks);
 
     @Select({"<script>SELECT document_id,id," + LEDGER_NAME + " AS name FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} AND document_id IN",
             "<foreach collection='ids' item='document' open='(' separator=',' close=')'>#{document}</foreach> ORDER BY updated_at DESC,id</script>"})

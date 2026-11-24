@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useMediaQuery } from '../composables/useMediaQuery'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
+import { useDraftAutosave } from '../composables/useDraftAutosave'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   ElAlert,
@@ -10,21 +11,21 @@ import {
   ElDropdownItem,
   ElInput,
   ElMessage,
-  ElMessageBox,
 } from 'element-plus'
 import type { ManyibaoAccount } from '../api/manyibao'
 import {
   inventoryApi,
+  inventoryLedgerPath,
   type InventoryDocument,
   type InventoryLedger,
-  type InventorySnapshot,
   type LedgerSummary,
-  type LedgerInputs,
+  type LedgerChanges,
 } from '../api/inventory'
 import {
   calculateInventoryRow,
   formatQuantity,
   inputColumns,
+  editableLedgerColumns,
   invalidQuantity,
   visibleLedgerColumns,
   parseQuantity,
@@ -34,8 +35,7 @@ import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks
 import InventoryLedgerName from './InventoryLedgerName.vue'
 import InventoryLedgerCell from './InventoryLedgerCell.vue'
 import { notifyLedgerChanged } from '../utils/inventory-events'
-import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf, rawHeaders } from '../utils/inventory-export'
-import InventoryCalculator from './InventoryCalculator.vue'
+import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf } from '../utils/inventory-export'
 import InventoryImportDrawer from './InventoryImportDrawer.vue'
 import type { InventoryImportKind, InventoryImportPayload } from '../utils/inventory-import'
 import { useAuthStore } from '../stores/auth'
@@ -43,28 +43,29 @@ import { viewUnitPricePermission } from '../utils/roles'
 
 const auth = useAuthStore()
 const showPrices = computed(() => auth.can(viewUnitPricePermission))
-const displayedColumns = computed(() => visibleLedgerColumns(showPrices.value))
-const editableColumns = computed(() => inputColumns.filter(column => showPrices.value || column !== 'O'))
+const advancedOpen = ref(false)
+const advancedColumns = new Set(['K', 'L', 'M', 'N', 'O', 'P'])
+const displayedColumns = computed(() => visibleLedgerColumns(showPrices.value)
+  .filter(([column]) => advancedOpen.value || !advancedColumns.has(column)))
+const editableColumns = computed(() => editableLedgerColumns.filter(column => showPrices.value || column !== 'O'))
+// 方向键只走可见列，草稿恢复和保存仍包含已收起的字段。
+const visibleEditableColumns = computed(() => editableColumns.value
+  .filter(column => displayedColumns.value.some(([displayed]) => displayed === column)))
 const props = defineProps<{
   account: ManyibaoAccount
   document?: InventoryDocument
-  initialSnapshot?: InventorySnapshot
   ledgerId?: string
-  autoCreate?: boolean
 }>()
 const emit = defineEmits<{ changed: [ledger: InventoryLedger] }>()
 const account = computed(() => props.account)
-const documents = ref<InventoryDocument[]>(
-  props.document ? [props.document] : [],
-)
-const selectedDocument = ref<InventoryDocument | null>(props.document || null)
-const snapshot = ref<InventorySnapshot | null>(null),
-  ledger = ref<InventoryLedger | null>(null)
-const activeTab = ref<'raw' | 'ledger'>('raw')
+const ledger = ref<InventoryLedger | null>(null)
 const inputs = reactive<Record<string, Record<string, string>>>({})
-const dirty = ref(false),
-  error = ref(''),
-  busy = ref<'detail' | 'create' | 'save' | 'open' | null>(null)
+const error = ref(''),
+  busy = ref<'create' | 'open' | null>(null)
+interface CellEdit { index: number; column: string; value: string }
+interface CellChange extends CellEdit { before: string }
+const undoStack = ref<CellChange[][]>([])
+const redoStack = ref<CellChange[][]>([])
 const materialQuery = ref(''),
   grid = ref<HTMLDivElement | null>(null)
 const mobileCards = useMediaQuery('(max-width: 760px)')
@@ -99,28 +100,37 @@ const calculated = computed(
       ]),
     ),
 )
-const rawRows = computed(() =>
-  (snapshot.value?.rows || []).filter((row) =>
-    `${row.name} ${row.code}`.includes(materialQuery.value.trim()),
-  ),
-)
-async function discard() {
-  if (!dirty.value) return true
-  try {
-    await ElMessageBox.confirm(
-      '台账有未保存的修改，关闭后这些修改将丢失。是否继续？',
-      '未保存的台账',
-      {
-        confirmButtonText: '放弃修改',
-        cancelButtonText: '继续编辑',
-        type: 'warning',
-      },
-    )
-    return true
-  } catch {
-    return false
-  }
-}
+const autosave = useDraftAutosave({
+  read: () => JSON.stringify(inputs),
+  restore(raw) {
+    const draft = JSON.parse(raw)
+    const changes = (ledger.value?.rows || []).flatMap(row => editableColumns.value.flatMap(column => {
+      const value = draft?.[row.source.index]?.[column]
+      return typeof value === 'string' ? [{ index: row.source.index, column, value }] : []
+    }))
+    applyEdits(changes, false)
+  },
+  prepare: prepareChanges,
+  // 无备注时沿用旧草稿的数量签名，兼容升级前缓存的草稿。
+  signature: changes => JSON.stringify(Object.keys(changes.remarks).length ? changes : changes.inputs),
+  save(version, values, exit) {
+    const value = ledger.value
+    if (!value) return
+    const id = account.value.id, token = generation
+    const request = exit
+      ? exit<InventoryLedger>(inventoryLedgerPath(id, value.id), { version, ...values })
+      : inventoryApi.save(id, value.id, version, values).then(({ data }) => data)
+    return request?.then(data => {
+      // 保存响应只更新服务端快照，保留请求在途时用户新输入的值和当前视图。
+      if (current(token, id) && ledger.value?.id === data.id) {
+        ledger.value = data
+        void loadHistory(token, id)
+      }
+      return data.version
+    })
+  },
+})
+const { dirty, saving, conflict, error: saveError, storageError, leave: confirmClose, reloadServer } = autosave
 async function loadHistory(token = generation, id = account.value.id) {
   if (current(token, id) && ledger.value) {
     emit('changed', ledger.value)
@@ -130,30 +140,40 @@ async function loadHistory(token = generation, id = account.value.id) {
 function renamed(value: LedgerSummary) {
   if (!ledger.value || ledger.value.id !== value.id) return
   Object.assign(ledger.value, value)
+  autosave.updateVersion(value.version)
   emit('changed', ledger.value)
   notifyLedgerChanged(value)
 }
-async function openDocument(document: InventoryDocument, refresh = false) {
-  const id = account.value?.id,
-    token = generation
-  if (!id || busy.value || !(await discard()) || !current(token, id)) return
-  busy.value = 'detail'
-  error.value = ''
-  dirty.value = false
-  ledger.value = null
-  snapshot.value = null
-  selectedDocument.value = document
-  activeTab.value = 'raw'
+function applyLedger(value: InventoryLedger) {
+  ledger.value = value
+  Object.keys(inputs).forEach((key) => delete inputs[key])
+  for (const row of value.rows)
+    inputs[row.source.index] = {
+      ...Object.fromEntries(inputColumns.map(column => [column, row.inputs[column] ?? ''])),
+      remark: row.remark ?? '',
+    }
+  resetHistory()
+  autosave.open(`inventory:${value.accountId}:${value.id}`, value.version)
   materialQuery.value = ''
+}
+
+async function createLedger(document: InventoryDocument) {
+  const id = account.value.id, token = generation
+  busy.value = 'create'
   try {
-    const response =
-      document.hasDetails && !refresh
-        ? await inventoryApi.detail(id, document.id, controller.signal)
-        : await inventoryApi.fetchDetail(id, document.id, controller.signal)
+    // 生成台账依赖服务器缓存的盘点明细，已有明细可直接使用。
+    const response = document.hasDetails ? undefined : await inventoryApi.fetchDetail(id, document.id, controller.signal)
     if (!current(token, id)) return
-    snapshot.value = response.data
     document.hasDetails = true
-    acknowledgeViewed(response, controller.signal, () => toRaw(snapshot.value) === response.data && activeTab.value === 'raw')
+    const { data } = await inventoryApi.createLedger(
+      id,
+      document.id,
+      controller.signal,
+    )
+    if (!current(token, id)) return
+    applyLedger(data)
+    if (response) acknowledgeViewed(response, controller.signal, () => current(token, id) && ledger.value?.id === data.id)
+    await loadHistory(token, id)
   } catch (cause) {
     if (current(token, id)) {
       error.value = errorMessage(cause)
@@ -164,74 +184,18 @@ async function openDocument(document: InventoryDocument, refresh = false) {
   }
 }
 
-function applyLedger(value: InventoryLedger) {
-  ledger.value = value
-  snapshot.value = {
-    info: value.info,
-    rows: value.rows.map((row) => row.source),
-  }
-  Object.keys(inputs).forEach((key) => delete inputs[key])
-  for (const row of value.rows)
-    inputs[row.source.index] = Object.fromEntries(
-      inputColumns.map((column) => [column, row.inputs[column] ?? '']),
-    )
-  activeTab.value = 'ledger'
-  dirty.value = false
-  materialQuery.value = ''
-}
-
-async function createLedger() {
-  const id = account.value?.id,
-    document = selectedDocument.value,
-    token = generation
-  if (
-    !id ||
-    !document ||
-    !snapshot.value ||
-    busy.value ||
-    !(await discard()) ||
-    !current(token, id)
-  )
-    return
-  busy.value = 'create'
-  error.value = ''
-  try {
-    const { data } = await inventoryApi.createLedger(
-      id,
-      document.id,
-      controller.signal,
-    )
-    if (!current(token, id)) return
-    applyLedger(data)
-
-    await loadHistory(token, id)
-  } catch (cause) {
-    if (current(token, id)) error.value = errorMessage(cause)
-  } finally {
-    if (current(token, id)) busy.value = null
-  }
-}
-
-async function openLedger(summary: Pick<LedgerSummary, 'id'>) {
-  const id = account.value?.id,
-    token = generation
-  if (!id || busy.value || !(await discard()) || !current(token, id)) return
+async function openLedger(ledgerId: string) {
+  const id = account.value.id, token = generation
   busy.value = 'open'
-  error.value = ''
-  ledger.value = null
-  snapshot.value = null
-  dirty.value = false
   try {
     const { data } = await inventoryApi.ledger(
       id,
-      summary.id,
+      ledgerId,
       controller.signal,
     )
     if (!current(token, id)) return
     applyLedger(data)
     emit('changed', data)
-    selectedDocument.value =
-      documents.value.find((item) => item.id === data.documentId) ?? null
   } catch (cause) {
     if (current(token, id)) error.value = errorMessage(cause)
   } finally {
@@ -239,12 +203,10 @@ async function openLedger(summary: Pick<LedgerSummary, 'id'>) {
   }
 }
 
-async function save() {
-  const id = account.value?.id,
-    value = ledger.value,
-    token = generation
-  if (!id || !value || busy.value) return
-  const values: LedgerInputs = {}
+function prepareChanges(): LedgerChanges | null {
+  const value = ledger.value
+  if (!value) return null
+  const changes: LedgerChanges = { inputs: {}, remarks: {} }
   try {
     for (const row of value.rows) {
       const cells: Record<string, string | null> = {}
@@ -253,31 +215,14 @@ async function save() {
         const amount = parseQuantity(input || '')
         if (amount !== null) cells[column] = formatQuantity(amount)
       }
-      if (Object.keys(cells).length) values[row.source.index] = cells
+      if (Object.keys(cells).length) changes.inputs[row.source.index] = cells
+      const remark = inputs[row.source.index]?.remark
+      if (remark) changes.remarks[row.source.index] = remark
     }
   } catch {
-    error.value = '请检查标红的单元格：仅支持有效数字，最多 8 位小数。'
-    return
+    return null
   }
-  busy.value = 'save'
-  error.value = ''
-  try {
-    const { data } = await inventoryApi.save(
-      id,
-      value.id,
-      value.version,
-      values,
-      controller.signal,
-    )
-    if (!current(token, id)) return
-    applyLedger(data)
-    ElMessage.success('台账已保存到当前满意堡账号')
-    await loadHistory(token, id)
-  } catch (cause) {
-    if (current(token, id)) error.value = errorMessage(cause)
-  } finally {
-    if (current(token, id)) busy.value = null
-  }
+  return changes
 }
 
 async function exportFile(format: 'excel' | 'pdf') {
@@ -300,8 +245,40 @@ async function exportFile(format: 'excel' | 'pdf') {
 }
 
 function edit(index: number, column: string, event: Event) {
-  inputs[index]![column] = (event.target as HTMLInputElement).value
-  dirty.value = true
+  applyEdits([{ index, column, value: (event.target as HTMLInputElement).value }])
+}
+function applyEdits(changes: CellEdit[], persist = true) {
+  const operation: CellChange[] = []
+  for (const change of changes) {
+    const { index, column, value } = change
+    const before = inputs[index]![column] ?? ''
+    if (value === before) continue
+    operation.push({ ...change, before })
+    inputs[index]![column] = value
+  }
+  if (!operation.length) return
+  // 一次粘贴或导入记为一项操作。新编辑会清除重做记录，只保留最近 100 次操作。
+  undoStack.value = [...undoStack.value.slice(-99), operation]
+  redoStack.value = []
+  if (persist) autosave.changed()
+}
+function resetHistory() {
+  undoStack.value = []
+  redoStack.value = []
+}
+function moveHistory(action: 'undo' | 'redo') {
+  if (busy.value) return
+  const undoing = action === 'undo'
+  const source = undoing ? undoStack : redoStack
+  const target = undoing ? redoStack : undoStack
+  const changes = source.value.at(-1)
+  if (!changes) return
+  for (const { index, column, value, before } of changes) {
+    inputs[index]![column] = undoing ? before : value
+  }
+  source.value = source.value.slice(0, -1)
+  target.value = [...target.value, changes]
+  autosave.changed()
 }
 function openImport(kind: unknown) {
   const option = availableImports.value.find(option => option.kind === kind)
@@ -316,11 +293,9 @@ function applyImport(value: InventoryImportPayload) {
     ElMessage.warning('台账内容已变化，请核对预览后重新导入。')
     return
   }
-  for (const change of value.changes) inputs[change.index]![value.column] = change.value
-  dirty.value = true
-  activeTab.value = 'ledger'
+  applyEdits(value.changes.map(change => ({ index: change.index, column: value.column, value: change.value })))
   importKind.value = null
-  ElMessage.success(`已导入${{ C: '进货', E: '销售', I: '报废' }[value.column]}数量，共 ${value.changes.length} 行。请保存台账。`)
+  ElMessage.success(`已导入${{ C: '进货', E: '销售', I: '报废' }[value.column]}数量，共 ${value.changes.length} 行。`)
 }
 function focusCell(index: number, column: string) {
   grid.value
@@ -330,9 +305,22 @@ function focusCell(index: number, column: string) {
     ?.focus()
 }
 function keydown(event: KeyboardEvent, index: number, column: string) {
+  // 输入法确认候选字时，Enter 和方向键仍由输入法处理。
+  if (event.isComposing) return
+  const key = event.key.toLowerCase()
+  if (!event.altKey && (event.ctrlKey || event.metaKey) && key === 'z') {
+    event.preventDefault()
+    moveHistory(event.shiftKey ? 'redo' : 'undo')
+    return
+  }
+  if (!event.altKey && event.ctrlKey && !event.shiftKey && key === 'y') {
+    event.preventDefault()
+    moveHistory('redo')
+    return
+  }
   const rows = visibleRows.value,
     position = rows.findIndex((row) => row.source.index === index),
-    col = editableColumns.value.findIndex((item) => item === column)
+    col = visibleEditableColumns.value.findIndex((item) => item === column)
   if (
     event.key === 'Enter' ||
     event.key === 'ArrowDown' ||
@@ -350,7 +338,7 @@ function keydown(event: KeyboardEvent, index: number, column: string) {
         : input.selectionStart !== input.value.length)
     )
       return
-    const next = editableColumns.value[col + (event.key === 'ArrowLeft' ? -1 : 1)]
+    const next = visibleEditableColumns.value[col + (event.key === 'ArrowLeft' ? -1 : 1)]
     if (next) {
       event.preventDefault()
       focusCell(index, next)
@@ -358,6 +346,7 @@ function keydown(event: KeyboardEvent, index: number, column: string) {
   }
 }
 function paste(event: ClipboardEvent, index: number, column: string) {
+  if (column === 'remark') return
   const text = event.clipboardData?.getData('text/plain') || ''
   if (!text.includes('\t') && !text.includes('\n')) return
   event.preventDefault()
@@ -366,67 +355,43 @@ function paste(event: ClipboardEvent, index: number, column: string) {
     .replace(/\n$/, '')
     .split('\n')
     .map((line) => line.split('\t'))
+  // 多格粘贴只填数量列，备注使用文本框原生粘贴。
+  const quantityColumns = visibleEditableColumns.value.filter(item => item !== 'remark')
   const rowStart = visibleRows.value.findIndex(
       (row) => row.source.index === index,
     ),
-    colStart = editableColumns.value.findIndex((item) => item === column)
+    colStart = quantityColumns.findIndex((item) => item === column)
   if (
     rowStart + lines.length > visibleRows.value.length ||
     lines.some(
       (line) =>
-        colStart + line.length > editableColumns.value.length || line.some(invalidQuantity),
+        colStart + line.length > quantityColumns.length || line.some(invalidQuantity),
     )
   ) {
     error.value = '粘贴范围超出可填写区域或包含无效数字，未修改单元格。'
     return
   }
-  lines.forEach((line, offset) =>
-    line.forEach((value, col) => {
-      inputs[visibleRows.value[rowStart + offset]!.source.index]![
-        editableColumns.value[colStart + col]!
-      ] = value.trim()
-    }),
-  )
-  dirty.value = true
+  applyEdits(lines.flatMap((line, offset) => line.map((value, col) => ({
+    index: visibleRows.value[rowStart + offset]!.source.index,
+    column: quantityColumns[colStart + col]!,
+    value: value.trim(),
+  }))))
 }
 
-function beforeUnload(event: BeforeUnloadEvent) {
-  if (dirty.value) {
-    event.preventDefault()
-    event.returnValue = ''
-  }
-}
-onBeforeRouteLeave(discard)
+onBeforeRouteLeave(confirmClose)
 onBeforeRouteUpdate((to, from) => {
   if (props.ledgerId && (to.params.accountId !== from.params.accountId || to.params.ledgerId !== from.params.ledgerId))
-    return discard()
+    return confirmClose()
 })
-onMounted(async () => {
-  window.addEventListener('beforeunload', beforeUnload)
-  if (props.ledgerId) {
-    await openLedger({ id: props.ledgerId })
-    if (ledger.value && !selectedDocument.value)
-      selectedDocument.value = {
-        ...ledger.value.info,
-        id: ledger.value.documentId,
-        accountId: account.value.id,
-        hasDetails: true,
-        fetchedAt: ledger.value.updatedAt,
-        ledgers: [],
-      }
-  } else if (props.initialSnapshot) {
-    snapshot.value = props.initialSnapshot
-  } else if (props.document) {
-    await openDocument(props.document)
-    if (props.autoCreate && snapshot.value) await createLedger()
-  }
+onMounted(() => {
+  if (props.ledgerId) void openLedger(props.ledgerId)
+  else if (props.document) void createLedger(props.document)
 })
 onBeforeUnmount(() => {
   generation++
   controller.abort()
-  window.removeEventListener('beforeunload', beforeUnload)
 })
-defineExpose({ confirmClose: discard })
+defineExpose({ confirmClose })
 </script>
 <template>
   <ElAlert
@@ -437,24 +402,24 @@ defineExpose({ confirmClose: discard })
     show-icon
     class="page-alert"
   />
+  <ElAlert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon class="page-alert">
+    <ElButton v-if="conflict" link type="primary" @click="reloadServer">使用服务器版本</ElButton>
+  </ElAlert>
+  <ElAlert v-if="storageError" title="本机草稿缓存不可用，请等待自动保存后再离开。" type="warning" :closable="false" show-icon class="page-alert" />
   <p
-    v-if="busy === 'detail' || busy === 'open'"
+    v-if="busy"
     role="status"
     class="description"
   >
-    正在加载所选单据…
+    {{ busy === 'create' ? '正在生成台账…' : '正在加载台账…' }}
   </p>
-  <section v-if="snapshot" class="surface inventory-section inventory-workbook" :class="{ 'inventory-workbook-detail': ledgerId || mobileCards }">
+  <section v-if="ledger" class="surface inventory-section inventory-workbook" :class="{ 'inventory-workbook-detail': ledgerId || mobileCards }">
     <div class="section-toolbar">
       <div>
-        <h2><InventoryLedgerName v-if="ledger" :ledger="ledger" :disabled="!!busy" @renamed="renamed" /><template v-else>盘点原始数据</template></h2>
-        <p class="muted">
-          账号：{{ account.username }} · {{ snapshot.info.storeName }} ·
-          {{ snapshot.info.billNo }} · <span class="inventory-source-date">来源日期 {{ snapshot.info.busiDate }}</span>
-        </p>
+        <h2><InventoryLedgerName :ledger="ledger" :disabled="saving" @renamed="renamed" /></h2>
       </div>
       <div class="inventory-actions">
-        <ElDropdown v-if="ledger && activeTab === 'ledger' && availableImports.length" trigger="click" :disabled="!!busy || exporting" @command="openImport">
+        <ElDropdown v-if="availableImports.length" trigger="click" :disabled="exporting" @command="openImport">
           <ElButton :disabled="!!busy || exporting" aria-label="导入台账信息">导入 <span aria-hidden="true">▾</span></ElButton>
           <template #dropdown>
             <ElDropdownMenu>
@@ -464,159 +429,100 @@ defineExpose({ confirmClose: discard })
             </ElDropdownMenu>
           </template>
         </ElDropdown>
-        <ElButton
-          v-if="ledger"
-          type="primary"
-          :loading="busy === 'save'"
-          :disabled="!!busy || !dirty"
-          @click="save"
-          >保存台账</ElButton
-        >
-        <ElDropdown v-if="ledger" trigger="click" :disabled="!!busy || exporting" @command="exportFile">
+        <ElDropdown trigger="click" :disabled="exporting" @command="exportFile">
           <ElButton :loading="exporting" :disabled="!!busy || exporting" aria-label="保存为文件">保存为 <span aria-hidden="true">▾</span></ElButton>
           <template #dropdown><ElDropdownMenu><ElDropdownItem command="excel">Excel（.xlsx）</ElDropdownItem><ElDropdownItem command="pdf">PDF（.pdf）</ElDropdownItem></ElDropdownMenu></template>
         </ElDropdown>
       </div>
     </div>
-    <div class="inventory-tabs">
-      <ElButton
-        v-if="ledger"
-        :type="activeTab === 'ledger' ? 'primary' : 'default'"
-        @click="activeTab = 'ledger'"
-        >网页台账{{ dirty ? ' · 未保存' : '' }}</ElButton
-      ><ElButton
-        :type="activeTab === 'raw' ? 'primary' : 'default'"
-        @click="activeTab = 'raw'"
-        >盘点原始数据</ElButton
-      ><ElInput
+    <div class="inventory-search">
+      <ElInput
         v-model="materialQuery"
         aria-label="搜索物料"
         placeholder="查找物料名称或编码"
         clearable
       />
+      <ElButton class="inventory-advanced-button" :type="advancedOpen ? 'primary' : 'default'" plain
+        :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+        {{ advancedOpen ? '收起高级列' : '展开高级列' }}
+        <span class="inventory-advanced-chevron" aria-hidden="true"></span>
+      </ElButton>
     </div>
-    <div class="inventory-grid-tools">
-      <InventoryCalculator v-if="ledger && activeTab === 'ledger'" :key="ledger.id" :suspended="!!importKind" :inline-on-mobile="mobileCards" />
-    </div>
-    <template v-if="activeTab === 'ledger' && ledger">
-      <div v-if="mobileCards" ref="grid" class="inventory-material-cards" role="region" aria-label="盘点台账物料">
-        <article v-for="row in visibleRows" :key="row.source.index" class="inventory-material-card">
-          <header>
-            <h3>{{ row.source.name }}</h3>
-            <p>{{ row.source.code }} · {{ row.source.unit }}</p>
-          </header>
-          <dl class="inventory-card-fields">
-            <div v-for="[column, label] in displayedColumns" :key="column">
-              <dt>{{ label }}</dt>
-              <dd>
-                <InventoryLedgerCell
-                  :index="row.source.index"
-                  :material="row.source.name"
-                  :column="column"
-                  :label="label"
-                  :value="inputs[row.source.index]?.[column]"
-                  :result="calculated.get(row.source.index)?.[column]"
-                  :reference-price="row.referencePrice"
-                  :disabled="!!busy"
-                  @edit="edit(row.source.index, column, $event)"
-                  @keydown="keydown($event, row.source.index, column)"
-                  @paste="paste($event, row.source.index, column)"
-                />
-              </dd>
-            </div>
-          </dl>
-        </article>
-        <p v-if="!visibleRows.length" role="status" class="muted">没有匹配的物料</p>
-      </div>
-      <div v-else ref="grid" class="inventory-grid-scroll">
-        <table class="inventory-grid" aria-label="盘点台账">
-          <colgroup><col style="width: 196px" /><col v-for="[column] in displayedColumns" :key="column" /></colgroup>
-          <thead>
-            <tr>
-              <th scope="col">物料 / 单位</th>
-              <th
-                v-for="[column, label] in displayedColumns"
-                :key="column"
-                :data-label="label"
-                scope="col"
-              >
-                {{ label }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in visibleRows" :key="row.source.index">
-              <th scope="row">
-                <span class="inventory-material-name">{{ row.source.name }}</span>
-                <small>{{ row.source.code }} · {{ row.source.unit }}</small>
-              </th>
-              <td
-                v-for="[column, label] in displayedColumns"
-                :key="column"
-                :data-label="label"
-                :class="{
-                  'inventory-input-cell': inputColumns.includes(
-                    column as (typeof inputColumns)[number],
-                  ),
-                }"
-              >
-                <InventoryLedgerCell
-                  :index="row.source.index"
-                  :material="row.source.name"
-                  :column="column"
-                  :label="label"
-                  :value="inputs[row.source.index]?.[column]"
-                  :result="calculated.get(row.source.index)?.[column]"
-                  :reference-price="row.referencePrice"
-                  :disabled="!!busy"
-                  @edit="edit(row.source.index, column, $event)"
-                  @keydown="keydown($event, row.source.index, column)"
-                  @paste="paste($event, row.source.index, column)"
-                />
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </template>
-    <div v-else-if="mobileCards" class="inventory-material-cards inventory-raw-cards" role="region" aria-label="盘点原始数据物料">
-      <article v-for="row in rawRows" :key="row.index" class="inventory-material-card">
+    <div v-if="mobileCards" ref="grid" class="inventory-material-cards" role="region" aria-label="盘点台账物料">
+      <article v-for="row in visibleRows" :key="row.source.index" class="inventory-material-card">
         <header>
-          <h3>{{ row.name }}</h3>
-          <p>{{ row.code }} · {{ row.unit }}</p>
+          <h3>{{ row.source.name }}</h3>
+          <p>{{ row.source.code }} · {{ row.source.unit }}</p>
         </header>
         <dl class="inventory-card-fields">
-          <div><dt>{{ rawHeaders[3] }}</dt><dd>{{ row.factQty ?? '—' }}</dd></div>
-          <div><dt>{{ rawHeaders[4] }}</dt><dd>{{ row.theryQty ?? '—' }}</dd></div>
-          <div><dt>{{ rawHeaders[5] }}</dt><dd>{{ row.adjustedQty ?? '—' }}</dd></div>
-          <div><dt>{{ rawHeaders[6] }}</dt><dd>{{ row.accQty ?? '—' }}</dd></div>
+          <div v-for="[column, label] in displayedColumns" :key="column" :class="{ 'inventory-remark-cell': column === 'remark' }">
+            <dt>{{ label }}</dt>
+            <dd>
+              <InventoryLedgerCell
+                :index="row.source.index"
+                :material="row.source.name"
+                :column="column"
+                :label="label"
+                :value="inputs[row.source.index]?.[column]"
+                :result="calculated.get(row.source.index)?.[column]"
+                :reference-price="row.referencePrice"
+                :disabled="!!busy"
+                @edit="edit(row.source.index, column, $event)"
+                @keydown="keydown($event, row.source.index, column)"
+                @paste="paste($event, row.source.index, column)"
+              />
+            </dd>
+          </div>
         </dl>
       </article>
-      <p v-if="!rawRows.length" role="status" class="muted">没有匹配的物料</p>
+      <p v-if="!visibleRows.length" role="status" class="muted">没有匹配的物料</p>
     </div>
-    <div v-else class="inventory-raw-wrap">
-      <table class="users-table inventory-raw-table" aria-label="盘点原始数据">
-        <colgroup><col style="width: 100px" /><col style="width: 220px" /><col style="width: 70px" /><col v-for="index in 4" :key="index" style="width: 100px" /></colgroup>
+    <div v-else ref="grid" class="inventory-grid-scroll">
+      <table class="inventory-grid" aria-label="盘点台账" :style="{ '--inventory-quantity-column-count': displayedColumns.length - 1 }">
+        <colgroup><col style="width: 196px" /><col v-for="[column] in displayedColumns" :key="column" :class="{ 'inventory-remark-column': column === 'remark' }" /></colgroup>
         <thead>
           <tr>
-            <th>物料编码</th>
-            <th>物料名称</th>
-            <th>单位</th>
-            <th>实盘数量</th>
-            <th>理论数量</th>
-            <th>调整数量</th>
-            <th>累计数量</th>
+            <th scope="col">物料 / 单位</th>
+            <th
+              v-for="[column, label] in displayedColumns"
+              :key="column"
+              :data-label="label"
+              :class="{ 'inventory-remark-cell': column === 'remark' }"
+              scope="col"
+            >
+              {{ label }}
+            </th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rawRows" :key="row.index">
-            <td :data-label="rawHeaders[0]">{{ row.code }}</td>
-            <td :data-label="rawHeaders[1]">{{ row.name }}</td>
-            <td :data-label="rawHeaders[2]">{{ row.unit }}</td>
-            <td :data-label="rawHeaders[3]">{{ row.factQty ?? '—' }}</td>
-            <td :data-label="rawHeaders[4]">{{ row.theryQty ?? '—' }}</td>
-            <td :data-label="rawHeaders[5]">{{ row.adjustedQty ?? '—' }}</td>
-            <td :data-label="rawHeaders[6]">{{ row.accQty ?? '—' }}</td>
+          <tr v-for="row in visibleRows" :key="row.source.index">
+            <th scope="row">
+              <span class="inventory-material-name">{{ row.source.name }}</span>
+              <small>{{ row.source.code }} · {{ row.source.unit }}</small>
+            </th>
+            <td
+              v-for="[column, label] in displayedColumns"
+              :key="column"
+              :data-label="label"
+              :class="{
+                'inventory-input-cell': editableLedgerColumns.some(editable => editable === column),
+                'inventory-remark-cell': column === 'remark',
+              }"
+            >
+              <InventoryLedgerCell
+                :index="row.source.index"
+                :material="row.source.name"
+                :column="column"
+                :label="label"
+                :value="inputs[row.source.index]?.[column]"
+                :result="calculated.get(row.source.index)?.[column]"
+                :reference-price="row.referencePrice"
+                :disabled="!!busy"
+                @edit="edit(row.source.index, column, $event)"
+                @keydown="keydown($event, row.source.index, column)"
+                @paste="paste($event, row.source.index, column)"
+              />
+            </td>
           </tr>
         </tbody>
       </table>

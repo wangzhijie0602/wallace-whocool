@@ -12,6 +12,7 @@ import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.PageView;
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class InventoryService {
+    private static final int MAX_REMARK_LENGTH = 200;
     private final ManyibaoAccountMapper accounts;
     private final InventoryMapper data;
     private final ManyibaoClient client;
@@ -156,7 +158,7 @@ public class InventoryService {
         return ledgerView(ledger);
     }
 
-    /** 按历史原件校验输入行，用版本条件写入手填值，计算结果在返回时重新生成。 */
+    /** 按历史原件校验输入行和备注，并使用同一版本原子保存；省略备注时兼容旧客户端。 */
     public InventoryModels.Ledger save(long owner, long accountId, String id, SaveInventoryLedgerRequest request) {
         return transactions.execute(status -> {
             var account = account(owner, accountId);
@@ -164,10 +166,35 @@ public class InventoryService {
             var previous = requireLedger(owner, accountId, id);
             var source = snapshot(previous);
             calculator.validate(request.inputs(), source.rows().size());
-            var saved = data.saveLedger(owner, accountId, id, request.version(), json.writeValueAsString(request.inputs()));
+            String remarksJson = request.remarks() == null ? null : json.writeValueAsString(
+                    validateRemarks(request.remarks(), source.rows()));
+            var saved = data.saveLedger(owner, accountId, id, request.version(),
+                    json.writeValueAsString(request.inputs()), remarksJson);
             if (saved == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请重新打开后再编辑");
             return ledgerView(saved);
         });
+    }
+
+    private Map<String, String> validateRemarks(Map<String, String> remarks, List<InventoryModels.Material> rows) {
+        var validRows = new HashSet<String>();
+        for (var row : rows) {
+            validRows.add(Integer.toString(row.index()));
+        }
+        Map<String, String> result = new HashMap<>();
+        for (var entry : remarks.entrySet()) {
+            String remark = entry.getValue();
+            if (!validRows.contains(entry.getKey()) || remark == null
+                    || remark.codePointCount(0, remark.length()) > MAX_REMARK_LENGTH
+                    || remark.codePoints().anyMatch(value -> value == 0 || value == '\r' || value == '\n'
+                            || Character.getType(value) == Character.SURROGATE)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_LEDGER_REMARK",
+                        "盘点备注只能填写在已有物料行中，须为不超过 " + MAX_REMARK_LENGTH + " 字符的单行文本");
+            }
+            if (!remark.isEmpty()) {
+                result.put(entry.getKey(), remark);
+            }
+        }
+        return result;
     }
 
     public InventoryModels.LedgerSummary rename(long owner, long accountId, String id, RenameInventoryLedgerRequest request) {
@@ -192,9 +219,13 @@ public class InventoryService {
     private InventoryModels.Ledger ledgerView(InventoryLedger ledger) {
         var source = snapshot(ledger);
         Map<String, Map<String, BigDecimal>> inputs = json.readValue(ledger.inputsJson(), new TypeReference<>() { });
+        Map<String, String> remarks = json.readValue(ledger.remarksJson(), new TypeReference<>() { });
         var materialPrices=prices.prices();
-        var rows = source.rows().stream().map(row -> calculator.row(row, inputs.getOrDefault(Integer.toString(row.index()), Map.of()),
-            MaterialPriceService.inUnit(materialPrices.get(row.code()),row.unit()))).toList();
+        var rows = source.rows().stream().map(row -> {
+            String index = Integer.toString(row.index());
+            return calculator.row(row, inputs.getOrDefault(index, Map.of()),
+                    MaterialPriceService.inUnit(materialPrices.get(row.code()), row.unit()), remarks.get(index));
+        }).toList();
         return new InventoryModels.Ledger(ledger.id(), ledger.accountId(), ledger.documentId(), ledger.version(), source.info(),
                 source.info().busiDate().withDayOfMonth(1).plusMonths(1).toString().substring(0,7), rows, ledger.createdAt(), ledger.updatedAt(),
                 ledger.name(), ledger.inventoryDate(), ledger.module());

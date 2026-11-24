@@ -1,6 +1,8 @@
 import type { InventoryMaterial, Numeric } from '../types/inventory'
 
 export const inputColumns = ['C', 'E', 'G', 'transferIn', 'transferOut', 'I', 'K', 'L', 'O'] as const
+export const editableLedgerColumns = [...inputColumns, 'remark'] as const
+export const MAX_LEDGER_REMARK_LENGTH = 200
 export const ledgerColumns = [
   ['B', '昨存'],
   ['C', '进货'],
@@ -18,6 +20,7 @@ export const ledgerColumns = [
   ['N', '调整后差异'],
   ['O', '单价'],
   ['P', '金额'],
+  ['remark', '备注'],
 ] as const
 export const isLedgerMoneyColumn = (column: string) => column === 'O' || column === 'P'
 export const visibleLedgerColumns = (showPrices: boolean) =>
@@ -63,6 +66,7 @@ export function formatQuantity(value: bigint | null, digits = 8): Numeric {
   return `${sign}${absolute / divisor}${fraction ? '.' + fraction : ''}`
 }
 
+/** 计算台账行。调拨调整账面应存，现存保留为实际盘点数。 */
 export function calculateInventoryRow(
   source: InventoryMaterial,
   inputs: Record<string, string>,
@@ -84,11 +88,12 @@ export function calculateInventoryRow(
     l = number('L') ?? 0n,
     price = inputs.O?.trim() ? number('O') : referencePrice == null ? null : parseQuantity(referencePrice)
   const d = b === null ? null : b + (c ?? 0n)
-  const f = b === null || c === null || e === null ? null : d! - e
-  const currentStock = g === null ? null : g + (number('transferIn') ?? 0n) - (number('transferOut') ?? 0n)
-  const h = currentStock === null || f === null ? null : currentStock - f
+  const f = d === null || c === null || e === null ? null
+    : d - e + (number('transferIn') ?? 0n) - (number('transferOut') ?? 0n)
+  const h = g === null || f === null ? null : g - f
   const j = h === null ? null : h + i
-  const m = k === null && currentStock === null ? null : (k ?? currentStock)! + l
+  const adjustmentBase = k ?? g
+  const m = adjustmentBase === null ? null : adjustmentBase + l
   const n = m === null || f === null ? null : m - f + i
   const p = n === null ? null : n >= 0n ? 0n : price === null ? null : n * price
   return {

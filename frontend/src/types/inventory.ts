@@ -48,6 +48,7 @@ export interface InventoryLedger extends LedgerSummary {
     inputs: Record<string, Numeric>
     calculated: Record<string, Numeric>
     referencePrice?: Numeric
+    remark?: string | null
   }[]
 }
 export interface PageResult<T> {
@@ -57,3 +58,9 @@ export interface PageResult<T> {
   size: number
 }
 export type LedgerInputs = Record<string, Record<string, Numeric>>
+
+/** 完整的手填数量和逐行备注；清空后的备注从映射中移除。 */
+export interface LedgerChanges {
+  inputs: LedgerInputs
+  remarks: Record<string, string>
+}

@@ -228,9 +228,11 @@ async function setup(
         const body = route.request().postDataJSON() as {
           version: number
           inputs: Record<string, Record<string, string>>
+          remarks?: Record<string, string>
         }
         value.rows.forEach((row) => {
           row.inputs = body.inputs[row.source.index] || {}
+          if (body.remarks) row.remark = body.remarks[row.source.index] ?? null
           row.calculated = calculateInventoryRow(
             row.source,
             body.inputs[row.source.index] || {},
@@ -257,7 +259,7 @@ async function setup(
     }
     return route.fulfill({ status: 404 })
   })
-  return { fetches, listings, books, deletions, release: () => release() }
+  return { fetches, listings, books, documents, deletions, release: () => release() }
 }
 
 test('台账删除支持取消和确认，并更新关联台账数量', async ({ page }) => {
@@ -338,32 +340,38 @@ test('删除台账通知其他标签页更新关联数量，不额外请求满�
 })
 
 test('台账缺价自动使用物料参考价，保存不固定默认价，手填价优先', async ({ page }) => {
+  await page.clock.install()
   const state = await setup(page, { referencePrice: '2.5' })
   const value = state.books.get(11)![0]!
   await page.goto(`/inventory/accounts/11/ledgers/${value.id}`)
+  const advanced = page.getByRole('button', { name: /^(展开|收起)高级列$/ })
+  await advanced.click()
   const price = page.getByRole('textbox', { name: '第1行 鸡肉A 单价', exact: true })
   await expect(price).toHaveValue('2.5')
   for (const [label, number] of [['进货', '0'], ['销售', '0'], ['现存', '90']])
     await page.getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true }).fill(number!)
   await expect(page.locator('[data-result="0-P"]')).toHaveText('-25')
-  await page.getByRole('button', { name: '保存台账', exact: true }).click()
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => value.rows[0]!.inputs.G).toBe('90')
   expect(value.rows[0]!.inputs.O).toBeUndefined()
   value.rows[0]!.referencePrice = '3'
   await page.reload()
+  await advanced.click()
   await expect(price).toHaveValue('3')
   await expect(page.locator('[data-result="0-P"]')).toHaveText('-30')
   await price.fill('4')
   await expect(page.locator('[data-result="0-P"]')).toHaveText('-40')
-  await page.getByRole('button', { name: '保存台账', exact: true }).click()
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeDisabled()
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => value.rows[0]!.inputs.O).toBe('4')
   value.rows[0]!.referencePrice = '5'
   await page.reload()
+  await advanced.click()
   await expect(price).toHaveValue('4')
   await expect(page.locator('[data-result="0-P"]')).toHaveText('-40')
 })
 
 test('无查看单价权限时，盘点仍可保存数量并导出无价格的台账', async ({ page }) => {
+  await page.clock.install()
   const state = await setup(page, { referencePrice: '2.5', hidePrices: true })
   const value = state.books.get(11)![0]!
   const row = value.rows[0]!
@@ -371,20 +379,21 @@ test('无查看单价权限时，盘点仍可保存数量并导出无价格的�
   await page.goto(`/inventory/accounts/11/ledgers/${value.id}`)
   const stock = page.getByRole('textbox', { name: '第1行 鸡肉A 现存', exact: true })
   await expect(stock).toBeVisible()
+  await page.getByRole('button', { name: '展开高级列', exact: true }).click()
+  await expect(page.getByRole('columnheader', { name: '绝对调整', exact: true })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: /单价|金额/ })).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: /单价/ })).toHaveCount(0)
   await stock.fill('90')
-  const save = page.getByRole('button', { name: '保存台账', exact: true })
-  await save.click()
-  await expect(save).toBeDisabled()
-  expect(row.inputs).toMatchObject({ G: '90', O: '4' })
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => row.inputs).toMatchObject({ G: '90', O: '4' })
   const downloaded = page.waitForEvent('download')
   await page.getByRole('button', { name: '保存为文件' }).click()
   await page.getByText('Excel（.xlsx）', { exact: true }).click()
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.readFile((await (await downloaded).path())!)
   const sheet = workbook.worksheets[0]!
-  expect(sheet.columnCount).toBe(15)
+  expect(sheet.columnCount).toBe(16)
+  expect(sheet.getCell('P3').value).toBe('备注')
   expect(sheet.getCell('G4').value).toBe(90)
   expect(sheet.getCell('O3').value).toBe('调整后差异')
 })
@@ -621,7 +630,8 @@ test('实时获取失败显示重试，并保留当前门店选择', async ({ pa
 })
 
 test('打开台账使用独立新标签，原页面保留，计算保存和刷新恢复可用', async ({ page }) => {
-  await setup(page)
+  await page.clock.install()
+  const { books } = await setup(page)
   await page.goto('/inventory')
   const popupPromise = page.waitForEvent('popup')
   await page
@@ -635,6 +645,7 @@ test('打开台账使用独立新标签，原页面保留，计算保存和刷�
   await expect(page).toHaveURL(/\/inventory\?/)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(dialog.getByRole('table', { name: '盘点台账' })).toBeVisible()
+  await dialog.getByRole('button', { name: '展开高级列', exact: true }).click()
   for (const [label, value] of [
     ['进货', '10'],
     ['销售', '20'],
@@ -648,10 +659,8 @@ test('打开台账使用独立新标签，原页面保留，计算保存和刷�
       .getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true })
       .fill(value!)
   await expect(dialog.locator('[data-result="0-P"]')).toHaveText('-193.5')
-  await dialog.getByRole('button', { name: '保存台账', exact: true }).click()
-  await expect(
-    dialog.getByRole('button', { name: '保存台账', exact: true }),
-  ).toBeDisabled()
+  await dialog.clock.fastForward(30_000)
+  await expect.poll(() => books.get(11)?.find(book => dialog.url().endsWith(book.id))?.rows[0]?.inputs.C).toBe('10')
   await dialog.reload()
   await expect(dialog.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })).toHaveValue('10')
   await dialog.close()
@@ -691,7 +700,8 @@ test('列表行内重命名支持取消与保存，名称会持久化并更新�
 })
 
 test('编辑页重命名保留未保存的单元格，并同步原标签页的列表名称', async ({ page }, testInfo) => {
-  await setup(page)
+  await page.clock.install()
+  const { books } = await setup(page)
   await page.goto('/inventory')
   const popupPromise = page.waitForEvent('popup')
   await page.getByRole('link', { name: '打开台账', exact: true }).first().click()
@@ -710,7 +720,8 @@ test('编辑页重命名保留未保存的单元格，并同步原标签页的�
   await expect(cell).toHaveValue('12.5')
   await expect(popup).toHaveTitle('编辑中的台账 · 盘点台账')
   await expect(page.getByRole('table').getByText('编辑中的台账', { exact: true })).toBeVisible()
-  await popup.getByRole('button', { name: '保存台账', exact: true }).click()
+  await popup.clock.fastForward(30_000)
+  await expect.poll(() => books.get(11)?.find(book => popup.url().endsWith(book.id))?.rows[0]?.inputs.C).toBe('12.5')
   await popup.reload()
   await expect(cell).toHaveValue('12.5')
   await expect(popup.getByRole('heading', { name: /^编辑中的台账/ })).toBeVisible()
@@ -728,13 +739,18 @@ test('编辑页重命名保留未保存的单元格，并同步原标签页的�
 test('从盘点生成台账后，当前盘点数量与我的台账列表同步更新', async ({
   page,
 }) => {
-  await setup(page)
+  const { documents } = await setup(page)
+  const document = documents.get(11)![0]!
+  document.hasDetails = false
   await page.goto('/inventory?view=fetch')
   const row = page
     .getByRole('table', { name: '盘点列表' })
     .getByRole('row')
     .nth(1)
+  const fetched = page.waitForResponse(response => response.url().endsWith(`/inventory/${document.id}/fetch`)
+    && response.request().method() === 'POST')
   await row.getByRole('button', { name: '生成台账', exact: true }).click()
+  expect((await fetched).ok()).toBe(true)
   const dialog = page.getByRole('dialog', { name: '盘点操作', exact: true })
   await expect(dialog.getByRole('table', { name: '盘点台账' })).toBeVisible()
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
@@ -748,6 +764,29 @@ test('从盘点生成台账后，当前盘点数量与我的台账列表同步�
       .getByRole('table', { name: '我的台账列表' })
       .getByText('A台账 52', { exact: true }),
   ).toBeVisible()
+})
+
+test('盘点明细任务显示摘要，点击生成后才创建台账', async ({ page }) => {
+  const { books, documents } = await setup(page)
+  const document = documents.get(11)![0]!
+  const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
+  const createdAt = '2026-10-25T04:00:00Z'
+  await page.route('**/api/background-tasks', route => route.fulfill({ json: [{
+    id: taskId, kind: 'INVENTORY_DETAIL', accountId: 11, documentId: document.id,
+    status: 'SUCCEEDED', createdAt, finishedAt: createdAt, unread: false, error: null,
+  }] }))
+  await page.route(`**/api/background-tasks/${taskId}/result`, route =>
+    route.fulfill({ json: { info: document, rows: [material(11)] } }))
+  await page.goto('/inventory')
+  await page.getByRole('button', { name: /系统消息/ }).click()
+  await page.getByRole('region', { name: '系统消息' }).getByRole('button', { name: '查看结果' }).click()
+  const dialog = page.getByRole('dialog', { name: '获取盘点明细', exact: true })
+  await expect(dialog.getByText(document.billNo, { exact: false })).toBeVisible()
+  await expect(dialog.getByRole('table')).toHaveCount(0)
+  const count = books.get(11)!.length
+  await dialog.getByRole('button', { name: '生成台账', exact: true }).click()
+  await expect(dialog.getByRole('table', { name: '盘点台账' })).toBeVisible()
+  expect(books.get(11)).toHaveLength(count + 1)
 })
 
 test('两个子页的桌面与手机布局均可正常展示', async ({ page }, testInfo) => {
@@ -803,7 +842,128 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
 })
 
 const ledgerPage = '/inventory/accounts/11/ledgers/00000000-0000-4000-8000-000000001100'
-test('独立台账离开前确认未保存修改，返回首页后保留工作区门店', async ({ page }) => {
+test('物料备注始终在最后，限制 200 字符，可撤销、自动保存和清空', async ({ page }) => {
+  await page.clock.install()
+  const { books } = await setup(page, { exportRows: 2 })
+  const book = books.get(11)![0]!
+  await page.goto(ledgerPage)
+  const headers = page.getByRole('table', { name: '盘点台账' }).getByRole('columnheader')
+  const first = page.getByRole('textbox', { name: '第1行 鸡肉A 备注', exact: true })
+  const second = page.getByRole('textbox', { name: '第2行 尾项物料中文 备注', exact: true })
+  await expect(headers.last()).toHaveText('备注')
+  await page.getByRole('button', { name: '展开高级列' }).click()
+  await expect(headers.last()).toHaveText('备注')
+  const text = '待复核 ' + '😀'.repeat(196)
+  const overflow = page.getByText('备注最多填写 200 字符', { exact: true })
+  await first.fill(text)
+  await expect(overflow).toHaveCount(0)
+  await first.fill(text + '超限')
+  await expect(overflow).toBeVisible()
+  await expect(first).toHaveValue(text)
+  await page.clock.fastForward(2500)
+  await expect(overflow).toHaveCount(0)
+  await first.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await expect(first).toBeFocused()
+  await first.press('Control+z')
+  await expect(first).toHaveValue('')
+  await first.press('Control+y')
+  await expect(first).toHaveValue(text)
+  await second.fill('第二行备注')
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => book.rows.map(row => row.remark)).toEqual([text, '第二行备注'])
+  await page.reload()
+  await expect(first).toHaveValue(text)
+  await expect(second).toHaveValue('第二行备注')
+  await first.clear()
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => book.rows.map(row => row.remark)).toEqual([null, '第二行备注'])
+})
+
+test('盘点自动保存，撤销和重做使用快捷键，新编辑清除重做记录', async ({ page }) => {
+  await page.clock.install()
+  const { books } = await setup(page)
+  const book = books.get(11)![0]!
+  await page.goto(ledgerPage)
+  const input = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
+  await expect(page.getByRole('button', { name: /^(撤销|重做)$/ })).toHaveCount(0)
+  await input.fill('8')
+  await input.fill('9')
+  await input.press('Control+z')
+  await expect(input).toHaveValue('8')
+  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toHaveCount(0)
+  expect(book.version).toBe(0)
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => book.rows[0]!.inputs.C).toBe('8')
+  await input.press('Control+z')
+  await expect(input).toHaveValue('')
+  expect(book.version).toBe(1)
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => book.version).toBe(2)
+  expect(book.rows[0]!.inputs.C).toBeUndefined()
+  await page.clock.fastForward(30_000)
+  expect(book.version).toBe(2)
+  await input.press('Control+y')
+  await expect(input).toHaveValue('8')
+  await input.press('Control+Shift+z')
+  await expect(input).toHaveValue('9')
+  await input.press('Control+y')
+  await expect(input).toHaveValue('9')
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => book.rows[0]!.inputs.C).toBe('9')
+  await input.press('Control+z')
+  const sales = page.getByRole('textbox', { name: '第1行 鸡肉A 销售', exact: true })
+  await input.evaluate(element => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', '3\t4')
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+  })
+  await expect(input).toHaveValue('3')
+  await expect(sales).toHaveValue('4')
+  await input.press('Control+y')
+  await expect(input).toHaveValue('3')
+  await input.press('Control+z')
+  await expect(input).toHaveValue('8')
+  await expect(sales).toHaveValue('')
+  await input.press('Control+y')
+  await expect(input).toHaveValue('3')
+  await expect(sales).toHaveValue('4')
+})
+
+test('盘点关闭页面时尝试补传，失败后恢复草稿并保护服务器更新', async ({ page }) => {
+  await page.clock.install()
+  const { books } = await setup(page)
+  const book = books.get(11)![0]!
+  let attempts = 0
+  await page.route('**/api/manyibao-accounts/11/inventory/ledgers/*', route => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    attempts++
+    expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+    return route.abort()
+  })
+  await page.goto(ledgerPage)
+  const input = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
+  const token = page.waitForResponse('**/api/auth/csrf')
+  await input.fill('8')
+  await token
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))
+  await expect.poll(() => attempts).toBe(1)
+  await expect(page.getByRole('alert').filter({ hasText: '操作未完成' })).toBeVisible()
+  await page.reload()
+  await expect(input).toHaveValue('8')
+  book.rows[0]!.inputs.C = '10'
+  book.version++
+  await page.reload()
+  await expect(input).toHaveValue('8')
+  await expect(page.getByRole('alert').filter({ hasText: '服务器上的记录已更新' })).toBeVisible()
+  const previous = attempts
+  await page.clock.fastForward(30_000)
+  expect(attempts).toBe(previous)
+  await page.getByRole('button', { name: '使用服务器版本', exact: true }).click()
+  await page.getByRole('button', { name: '放弃草稿', exact: true }).click()
+  await expect(input).toHaveValue('10')
+})
+
+test('独立台账离开前提交修改，返回首页后保留工作区门店', async ({ page }) => {
   await setup(page)
   const stores = storeSelector(page)
   await page.goto('/inventory?accountId=22')
@@ -814,18 +974,14 @@ test('独立台账离开前确认未保存修改，返回首页后保留工作�
   await input.fill('8')
   const homeLink = page.getByRole('link', { name: '首页', exact: true })
   await homeLink.click()
-  const confirmation = page.getByRole('dialog', { name: '未保存的台账', exact: true })
-  await confirmation.getByRole('button', { name: '继续编辑', exact: true }).click()
-  await expect(confirmation).toBeHidden()
-  await expect(page).toHaveURL(ledgerPage)
-  await expect(input).toHaveValue('8')
-  await homeLink.click()
-  await confirmation.getByRole('button', { name: '放弃修改', exact: true }).click()
   await expect(page).toHaveURL('/')
   await expect(stores).toHaveAttribute('data-store-id', '22')
+  await page.goto(ledgerPage)
+  await expect(input).toHaveValue('8')
 })
 
 async function fillExportInputs(page: Page) {
+  await page.getByRole('button', { name: '展开高级列', exact: true }).click()
   for (const [label, value] of [['进货', '10'], ['销售', '20'], ['现存', '100'], ['调入', '2'], ['调出', '1'], ['报废', '5'], ['绝对调整', '0'], ['相对调整', '-1'], ['单价', '2.25']])
     await page.getByRole('textbox', { name: '第1行 鸡肉A ' + label, exact: true }).fill(value!)
 }
@@ -835,6 +991,7 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   await setup(page, { exportRows: 215 })
   await page.goto(ledgerPage)
   await fillExportInputs(page)
+  await page.getByRole('textbox', { name: '第1行 鸡肉A 备注', exact: true }).fill('=1+2 中文备注')
   await page.getByRole('textbox', { name: '第2行 物料A2 进货', exact: true }).fill('999999999999.12345678')
   await page.getByRole('textbox', { name: '搜索物料' }).fill('鸡肉A')
   await expect(page.getByRole('button', { name: /重新获取明细|生成新台账/ })).toHaveCount(0)
@@ -854,19 +1011,21 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   expect(sheet.getCell('A1').text).toBe('A台账 01')
   expect(sheet.getRow(2).cellCount).toBe(0)
   expect(sheet.getRow(2).height).toBe(20)
-  expect(sheet.getRow(3).values).toEqual([undefined, '名称', '昨存', '进货', '共计', '销售', '应存', '现存', '调入', '调出', '报废', '差异', '绝对调整', '相对调整', '调整后现存', '调整后差异', '单价', '金额'])
+  expect(sheet.getRow(3).values).toEqual([undefined, '名称', '昨存', '进货', '共计', '销售', '应存', '现存', '调入', '调出', '报废', '差异', '绝对调整', '相对调整', '调整后现存', '调整后差异', '单价', '金额', '备注'])
+  expect(sheet.getCell('R4').value).toBe('=1+2 中文备注')
   expect(raw.getRow(1).values).toEqual([undefined, '序号', '物料编码', '名称', '单位', '实盘数量', '理论数量', '调整后数量', '账面数量'])
   expect(sheet.getCell('C4').value).toBe(10)
   expect(sheet.getCell('L4').value).toBe(0)
   expect(sheet.getCell('H4').value).toBe(2)
   expect(sheet.getCell('I4').value).toBe(1)
-  expect(sheet.getCell('Q4').result).toBe(-193.5)
+  expect(sheet.getCell('Q4').result).toBe(-195.75)
   for (const column of ['D', 'F', 'K', 'N', 'O', 'Q']) expect(sheet.getCell(column + '4').formula).toBeTruthy()
-  expect(sheet.getCell('K4').formula).toContain('G4+SUM(H4)-SUM(I4)-F4+SUM(J4)')
+  expect(sheet.getCell('F4').formula).toContain('D4-E4+SUM(H4)-SUM(I4)')
+  expect(sheet.getCell('K4').formula).toContain('G4-F4+SUM(J4)')
   expect(sheet.getCell('O4').formula).toContain('ROUND(N4-F4+SUM(J4),8)')
-  expect(sheet.getCell('K4').result).toBe(16)
+  expect(sheet.getCell('K4').result).toBe(14)
   expect(sheet.getCell('N4').result).toBe(-1)
-  expect(sheet.getCell('O4').result).toBe(-86)
+  expect(sheet.getCell('O4').result).toBe(-87)
   expect(sheet.getCell('Q4').formula).toContain('O4*P4')
   expect(sheet.getCell('D6').result).toBe(100)
   expect(sheet.getCell('F6').text).toBe('')
@@ -895,14 +1054,14 @@ test('保存为 Excel 导出全部当前填写和计算结果，保留精度及�
   expect(sheet.getCell('Q4').numFmt).toBe('0.00;[Red]-0.00;0.00')
   expect(sheet.getCell('N4').numFmt ?? 'General').toBe('General')
   expect(raw.views[0]).toMatchObject({ySplit:1})
-  expect(sheet.autoFilter).toBe('A3:Q218')
+  expect(sheet.autoFilter).toBe('A3:R218')
   expect(raw.autoFilter).toBe('A1:H216')
   expect(sheet.pageSetup.printTitlesRow).toBe('1:3')
   expect(raw.pageSetup.printTitlesRow).toBe('1:1')
-  expect(sheet.pageSetup.printArea).toBe('A1:Q218')
+  expect(sheet.pageSetup.printArea).toBe('A1:R218')
   expect(raw.pageSetup.printArea).toBe('A1:H216')
   expect(sheet.getCell('D218').formula).toContain('B218')
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
+  await expect(page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })).toHaveValue('10')
 })
 
 test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会漏行', async ({ page }, testInfo) => {
@@ -910,6 +1069,7 @@ test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会
   await setup(page, { exportRows: 215 })
   await page.goto(ledgerPage)
   await fillExportInputs(page)
+  await page.getByRole('textbox', { name: '第1行 鸡肉A 备注', exact: true }).fill('中文备注：待复核')
   await page.getByRole('textbox', { name: '搜索物料' }).fill('鸡肉A')
   await page.getByRole('button', { name: '保存为文件', exact: true }).click()
   const downloadEvent = page.waitForEvent('download')
@@ -921,7 +1081,7 @@ test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会
   const contents = await readFile(path)
   expect(contents.subarray(0, 5).toString()).toBe('%PDF-')
   expect(contents.length).toBeGreaterThan(10000)
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
+  await expect(page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })).toHaveValue('10')
 })
 
 test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸且表格内部滚动', async ({ page }, testInfo) => {
@@ -932,10 +1092,22 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
   await expect(page.getByRole('button', { name: '账号菜单' })).toBeVisible()
   await expect(page.locator('.inventory-ledger-heading')).toHaveCount(0)
   await expect(page.locator('.inventory-workbook > p.description, .inventory-workbook > p.muted')).toHaveCount(0)
+  await expect(page.locator('.inventory-workbook .section-toolbar > div:first-child > p')).toHaveCount(0)
   await expect(page.getByRole('link', { name: '返回我的台账' })).toHaveCount(0)
-  const tabs = page.locator('.inventory-tabs').getByRole('button')
-  await expect(tabs.nth(0)).toHaveText('网页台账')
-  await expect(tabs.nth(1)).toHaveText('盘点原始数据')
+  await expect(page.getByRole('textbox', { name: '搜索物料' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(网页台账|盘点原始数据)$/ })).toHaveCount(0)
+  await page.setViewportSize({ width: 1227, height: 900 })
+  const grid = page.getByRole('table', { name: '盘点台账', exact: true })
+  const advanced = page.getByRole('button', { name: /^(展开|收起)高级列$/ })
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false')
+  await expect(advanced).toHaveText('展开高级列')
+  await expect(grid.getByRole('columnheader')).toHaveCount(12)
+  await expect.poll(() => page.locator('.inventory-grid-scroll').evaluate(element =>
+    element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+  await advanced.click()
+  await expect(advanced).toHaveAttribute('aria-expanded', 'true')
+  await expect(advanced).toHaveText('收起高级列')
+  await expect(grid.getByRole('columnheader')).toHaveCount(18)
   const cell = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
   await cell.fill('99999.99')
   const cellWidths: Record<number, number> = {}
@@ -943,7 +1115,7 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(() => page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const wrapper = page.locator('.inventory-grid-scroll')
-    await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1448)
+    await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1624)
     const card = (await page.locator('.inventory-workbook').boundingBox())!
     const viewport = await page.evaluate(() => window.document.documentElement.clientWidth)
     const gutter = 24
@@ -951,6 +1123,11 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
     expect(card.width).toBeCloseTo(viewport - gutter * 2, 0)
     const measurements = await wrapper.evaluate((element) => ({ width: element.getBoundingClientRect().width, available: element.parentElement!.clientWidth - parseFloat(getComputedStyle(element.parentElement!).paddingLeft) - parseFloat(getComputedStyle(element.parentElement!).paddingRight) }))
     expect(measurements.width / measurements.available).toBeCloseTo(1, 2)
+    const searchBox = (await page.locator('.inventory-search .el-input').boundingBox())!
+    const advancedBox = (await advanced.boundingBox())!
+    expect(searchBox.x).toBeCloseTo((await wrapper.boundingBox())!.x, 0)
+    expect(advancedBox.x).toBeGreaterThan(searchBox.x + searchBox.width)
+    expect(advancedBox.y + advancedBox.height / 2).toBeCloseTo(searchBox.y + searchBox.height / 2, 0)
     const actualWidth = (await cell.boundingBox())!.width
     cellWidths[width] = actualWidth
     expect(actualWidth).toBeGreaterThanOrEqual(68)
@@ -965,7 +1142,7 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
       expect(size.background).toBe('rgb(255, 248, 217)')
     }
     const table = page.getByRole('table', { name: '盘点台账', exact: true })
-    expect(await table.getByRole('columnheader').count()).toBe(17)
+    expect(await table.getByRole('columnheader').count()).toBe(18)
     await expect(table.locator('thead small')).toHaveCount(0)
     const styles = await table.locator('tbody th').first().evaluate((element) => ({
       align: getComputedStyle(element).textAlign,
@@ -982,11 +1159,10 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
   expect(cellWidths[2560]!).toBeGreaterThan(cellWidths[1920]!)
   expect(cellWidths[1920]!).toBeGreaterThan(cellWidths[1280]!)
   expect(cellWidths[1024]!).toBeCloseTo(cellWidths[1280]!, 0)
-  await tabs.nth(1).click()
-  await expect(page.getByRole('table', { name: '盘点原始数据', exact: true })).toBeVisible()
+  await expect(page.getByRole('table', { name: '盘点原始数据', exact: true })).toHaveCount(0)
 })
 
-test('手机按物料显示可编辑台账与原始数据卡片，切换桌面保留编辑', async ({ page }, testInfo) => {
+test('手机按物料显示可编辑台账卡片，切换桌面保留编辑', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 })
   await setup(page, { exportRows: 4 })
   await page.goto(ledgerPage)
@@ -996,39 +1172,51 @@ test('手机按物料显示可编辑台账与原始数据卡片，切换桌面�
   const first = cards.getByRole('article').first()
   await expect(first.getByRole('heading')).toHaveText('鸡肉A')
   await expect(first.getByText('M1 · 千克')).toBeVisible()
-  await expect(first.locator('dt')).toHaveCount(16)
+  await expect(first.locator('dt')).toHaveCount(11)
+  await expect(first.locator('dt').last()).toHaveText('备注')
+  const advanced = page.getByRole('button', { name: /^(展开|收起)高级列$/ })
+  await advanced.click()
+  await expect(first.locator('dt')).toHaveCount(17)
+  await expect(first.getByText('调整后现存', { exact: true })).toBeVisible()
+  await advanced.click()
+  await expect(first.locator('dt')).toHaveCount(11)
+  const remark = page.getByRole('textbox', { name: '第1行 鸡肉A 备注', exact: true })
+  await remark.fill('字'.repeat(201))
+  const overflow = page.getByText('备注最多填写 200 字符', { exact: true })
+  await expect(overflow).toBeVisible()
+  await remark.fill('手机端待复核')
+  await expect(overflow).toHaveCount(0)
   const purchase = page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })
   await purchase.fill('12.5')
   await expect(first.locator('[data-result="0-D"]')).toHaveText('112.5')
   const actionBounds = await page.locator('.inventory-actions').getByRole('button').evaluateAll((buttons) =>
     buttons.map((button) => ({ top: button.getBoundingClientRect().top, height: button.getBoundingClientRect().height })))
-  expect(actionBounds).toHaveLength(3)
-  for (const bounds of actionBounds) {
-    expect(bounds.top).toBe(actionBounds[0]!.top)
-    expect(bounds.height).toBeGreaterThanOrEqual(44)
-  }
+  expect(actionBounds).toHaveLength(2)
+  expect(actionBounds[0]!.top).toBe(actionBounds[1]!.top)
+  for (const bounds of actionBounds) expect(bounds.height).toBeGreaterThanOrEqual(44)
+  expect((await advanced.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 })
     expect(await page.evaluate(() => window.document.documentElement.scrollWidth)).toBe(width)
     await expect(purchase).toHaveValue('12.5')
+    await expect(remark).toHaveValue('手机端待复核')
     await first.screenshot({ path: testInfo.outputPath(`ledger-card-${width}.png`) })
   }
   const search = page.getByRole('textbox', { name: '搜索物料' })
   await search.fill('鸡肉A')
   await expect(cards.getByRole('article')).toHaveCount(1)
-  await page.getByRole('button', { name: '盘点原始数据', exact: true }).click()
-  const raw = page.getByRole('region', { name: '盘点原始数据物料' })
-  await expect(raw.getByRole('article')).toHaveCount(1)
-  await expect(raw.getByRole('heading')).toHaveText('鸡肉A')
-  await expect(raw.locator('dt')).toHaveText(['实盘数量', '理论数量', '调整数量', '累计数量'])
+  await expect(page.getByRole('region', { name: '盘点原始数据物料' })).toHaveCount(0)
   await expect(page.getByRole('table', { name: '盘点原始数据', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: /^网页台账/ }).click()
   await expect(purchase).toHaveValue('12.5')
   await page.setViewportSize({ width: 1280, height: 900 })
   await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toBeVisible()
   await expect(cards).toHaveCount(0)
   await expect(purchase).toHaveValue('12.5')
-  await expect(page.getByRole('button', { name: '保存台账', exact: true })).toBeEnabled()
+  await expect(remark).toHaveValue('手机端待复核')
+  await purchase.press('Control+z')
+  await expect(purchase).toHaveValue('')
+  await purchase.press('Control+y')
+  await expect(purchase).toHaveValue('12.5')
 })
 
 test('无效单元格阻止导出并保留输入，修正后可以继续编辑', async ({ page }) => {

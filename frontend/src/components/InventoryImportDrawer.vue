@@ -43,6 +43,10 @@ const MAX_DEMAND_PAGES = 500
 const simpleDates = reactive({ byDay: false, month: defaultDates(props.ledger.period) ? props.ledger.period : null, range: null as DateRange | null })
 const advancedDates = reactive({ byDay: false, month: null as string | null, range: null as DateRange | null })
 const pickerDates = computed(() => advancedPurchase.value ? advancedDates : simpleDates)
+// 选择起始日会使面板重新渲染，复用同一个默认日期，避免将日历跳回初始月份。
+const deliveryDefaultDate = computed(() => pickerDates.value.month
+  ? new Date(pickerDates.value.month + '-01T00:00:00')
+  : undefined)
 const deliveryPickerOpen = ref(false), rangeAnchor = ref<Date | null>(null)
 const deliveryFilter = computed(() => advancedDates.byDay ? advancedDates.range : advancedDates.month)
 const automaticRange = computed(() => simpleDates.byDay ? simpleDates.range : defaultDates(simpleDates.month ?? ''))
@@ -411,7 +415,7 @@ onBeforeUnmount(stop)
   <ElDrawer class="inventory-import-drawer store-operation-drawer" :model-value="true" :title="title" size="80%" direction="rtl" append-to-body :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
     <div ref="content" class="import-content" :aria-busy="reviewResults && calculating">
       <p v-if="scrap" class="import-context">{{ account.storeName || ledger.info.storeName }} · {{ account.username }} · {{ ledger.name }}</p>
-      <ElAlert v-if="scrap" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。导入后请点击“保存台账”。" type="info" :closable="false" show-icon />
+      <ElAlert v-if="scrap" title="按盘点编码匹配完整台账，覆盖匹配行的数量，其他行保留原值。" type="info" :closable="false" show-icon />
       <div v-if="purchase && !calculating && !plan" class="import-mode">
         <ElButton text type="primary" @click="switchPurchaseMode">{{ advancedPurchase ? '返回简洁模式' : '高级' }}</ElButton>
       </div>
@@ -437,7 +441,7 @@ onBeforeUnmount(stop)
                 </div>
                 <p v-if="pickerDates.byDay" class="import-range-limit">最多选择 {{ MAX_DELIVERY_DAYS }} 天（含起止日）</p>
                 <ElDatePickerPanel v-if="pickerDates.byDay" :model-value="pickerDates.range ?? undefined" type="daterange" value-format="YYYY-MM-DD" :border="false"
-                  :default-value="pickerDates.month ? new Date(pickerDates.month + '-01T00:00:00') : undefined"
+                  :default-value="deliveryDefaultDate"
                   :disabled-date="disabledDeliveryDate" @calendar-change="updateRangeAnchor" @update:model-value="setDeliveryRange" />
                 <ElDatePickerPanel v-else :model-value="pickerDates.month ?? undefined" type="month" value-format="YYYY-MM" :border="false"
                   @update:model-value="value => { pickerDates.month = value; deliveryPickerOpen = false }" />

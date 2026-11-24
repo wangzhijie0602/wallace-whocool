@@ -19,7 +19,6 @@
     "src/utils/inventory-calculator.ts",
     "src/utils/exact-quantity.ts",
     "src/utils/inventory-import.ts",
-    "src/utils/ledger-calculator.ts",
     "src/utils/demand.ts",
     "src/utils/demand-price.ts",
     "src/utils/scrap.ts",
