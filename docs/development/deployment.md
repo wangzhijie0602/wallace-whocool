@@ -4,21 +4,21 @@
 
 Compose 只运行两个服务：`backend` 是 Java 21 / Spring Boot，`frontend` 是 Node.js 生产静态服务。**不会创建 Nginx 或 PostgreSQL 容器**，这两项沿用宿主机已有服务。
 
-前端默认监听宿主机 `127.0.0.1:3000`，后端监听 `127.0.0.1:8080`。前端除了提供 Vue 构建产物，还会将 `/api/` 去掉前缀后代理到 `backend:8080`，所以只访问前端端口即可使用完整应用。Vue 历史路由回退、资源缓存、Cookie/CSRF 转发和健康检查均由前端生产服务处理，无需运行 Vite dev/preview。
+前端默认在宿主机发布 `127.0.0.1:3000`，并将 `/api/` 去掉前缀后代理到 Compose 网络内的 `backend:8080`。通过同一个前端端口即可访问页面和 API。前端同时处理 Vue 历史路由回退、资源缓存、Cookie/CSRF 转发和健康检查。
 
 ## 首次启动
 
 ```sh
 cp .env.example .env
 chmod 600 .env
-# 编辑 .env，填写数据库连接信息。
+# 编辑 .env，填写数据库密码，按需覆盖数据库地址和账号。
 docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
 curl --fail http://127.0.0.1:3000/api/actuator/health
 ```
 
-数据库需提前创建，并在 `.env` 中填写数据库连接信息。后端发现数据库中没有超级管理员时，优先使用 `admin`，占用时改用 `admin-1`、`admin-2` 等空闲用户名。用 `docker compose logs backend` 查看新建账号的实际用户名和随机密码。正常启动沿用已有的超级管理员凭据。
+数据库需提前创建。使用默认数据库地址和账号时，`.env` 只需填写 `DATABASE_PASSWORD`。后端发现数据库中没有超级管理员时，优先使用 `admin`，占用时改用 `admin-1`、`admin-2` 等空闲用户名。用 `docker compose logs backend` 查看新建账号的实际用户名和随机密码。正常启动沿用已有的超级管理员凭据。
 
 启动时 Flyway 自动执行未应用的迁移。`frontend` 等待 `backend` 健康后启动。`/healthz` 检查前端服务，`/api/actuator/health` 同时经过前端代理并检查后端与数据库。
 
@@ -55,11 +55,10 @@ Compose 已添加 `host.docker.internal:host-gateway`，容器通过它连接宿
 
 ```dotenv
 FRONTEND_BIND_ADDRESS=0.0.0.0
-FRONTEND_PORT=3000
 SESSION_COOKIE_SECURE=false
 ```
 
-重新创建容器后访问 `http://服务器IP:3000`。浏览器通过该端口请求页面和 `/api`，无需额外配置后端域名或跨域。`FRONTEND_PORT`、`BACKEND_PORT` 仅修改宿主机发布端口；容器内端口固定为 3000 和 8080，代理及健康检查始终保持一致。
+重新创建容器后访问 `http://服务器IP:3000`。浏览器通过该端口请求页面和 `/api`。宿主机的 3000 端口被占用时，可设置 `FRONTEND_PORT` 选择其他端口。
 
 `SESSION_COOKIE_SECURE` 默认 true，必须通过 HTTPS 才能保持登录；HTTP 联调设为 false，正式使用 HTTPS 后恢复 true。
 
@@ -82,9 +81,9 @@ location / {
 
 这里保留完整 `/api` 路径，由前端 Node 服务去掉前缀后转发。宿主机 Nginx 应覆盖 `X-Forwarded-Proto`，后端 prod profile 识别转发协议。若调整 `FRONTEND_PORT`，同步修改宿主机代理地址。检查 `nginx -t` 成功后再按服务器现有方式重载 Nginx。
 
-## 日志与级别
+## 日志
 
-默认将两端日志绑定至项目的 `log` 目录，容器重建和删除后仍保留：
+两端日志保存在项目的 `log` 目录，容器重建和删除后仍保留：
 
 ```text
 log/
@@ -97,25 +96,11 @@ log/
     └── application.log.txt
 ```
 
-`LOG_DIR` 支持相对或绝对路径。两个入口脚本会初始化挂载目录的权限，然后以 UID/GID `10001` 运行 Java/Node 服务，无需手动执行 `chmod 777`。
+入口脚本会初始化挂载目录的权限，然后以 UID/GID `10001` 运行 Java 和 Node 服务。
 
-| 环境变量 | 默认值 | 作用 |
-| --- | --- | --- |
-| `BACKEND_LOG_LEVEL` | `info` | 后端业务日志阈值 |
-| `BACKEND_ROOT_LOG_LEVEL` | `info` | Spring、数据库驱动等框架日志阈值 |
-| `BACKEND_LOG_MAX_FILE_SIZE` | `20MB` | 后端单文件轮转大小 |
-| `BACKEND_LOG_MAX_HISTORY` | `14` | 后端归档保留天数 |
-| `BACKEND_LOG_TOTAL_SIZE_CAP` | `1GB` | 后端归档总量上限 |
-| `FRONTEND_LOG_LEVEL` | `info` | 前端 Node 服务日志阈值 |
-| `FRONTEND_LOG_MAX_SIZE` | `20M` | 前端单文件轮转大小 |
-| `FRONTEND_LOG_MAX_FILES` | `14` | 前端归档保留份数 |
-| `FRONTEND_LOG_TOTAL_SIZE_CAP` | `1G` | 前端归档总量上限 |
+两端默认使用 `info` 级别，按日期和约 20 MB 的单文件大小轮转，每端归档总量上限约为 1 GB。后端保留最近 14 天的归档，前端最多保留 14 份归档。`application.log.txt` 是前端轮转库的归档索引。Docker 控制台日志按每文件 10 MB、最多 3 份轮转。
 
-后端支持 `trace/debug/info/warn/error/off`，前端额外支持 `fatal`，均不区分大小写。例如 `BACKEND_LOG_LEVEL=debug`、`BACKEND_ROOT_LOG_LEVEL=info` 仅增加业务调试日志；两项均设为 warn 时只记录后端警告及错误。
-
-前端日志使用 JSON，记录服务启动/停止、代理错误和访问路径、状态码、耗时。成功请求为 info、4xx 为 warn、5xx 为 error，设置 `FRONTEND_LOG_LEVEL=warn` 就不再记录成功请求；debug 会增加服务配置事件。健康检查不写访问日志，也不会记录请求体、查询参数、Cookie 或 CSRF 请求头。这里的前端日志来自服务器，浏览器的 console、Vue/JavaScript 异常不会自动上传。
-
-后端由 Spring Boot Logback 按日期和大小轮转，详见 [Spring Boot 日志文档](https://docs.spring.io/spring-boot/reference/features/logging.html)。前端按大小及每天轮转，压缩归档，并按保留份数与总量清理；`application.log.txt` 是轮转库管理归档的历史索引，不要手动编辑。归档上限不包含当前活动文件。两端日志同时输出控制台，Docker 控制台日志按每文件 10MB、保留 3 份限制。
+前端服务的 JSON 日志记录启动、停止、代理错误和访问路径、状态码、耗时。成功请求为 `info`，4xx 为 `warn`，5xx 为 `error`。访问日志跳过健康检查，并省略请求体、查询参数、Cookie 和 CSRF 请求头。
 
 ```sh
 tail -F log/backend/application.log log/frontend/application.log
@@ -156,7 +141,9 @@ docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 180
 ```
 
-`IMAGE_TAG` 可设为产品版本或提交编号，区分本机构建镜像；部署仍应对应经过验证的仓库提交。回滚前核对数据库迁移兼容性，不修改已经执行的 Flyway 迁移。
+从旧版升级时，保存原 `.env` 和密钥，可按新示例保留数据库、满意堡和前端入口设置。原先自定义过 `COMPOSE_PROJECT_NAME` 的部署继续沿用原值，以使用同一密钥卷。原先配置过 `LOG_DIR` 的部署可在原路径查看历史日志，新的日志写入项目下的 `log/`。将原先直连宿主机后端端口的探活切换到前端的 `/api/actuator/health`。
+
+回滚前核对数据库迁移兼容性，保留已经执行的 Flyway 迁移。
 
 ```sh
 docker compose ps -a
@@ -176,7 +163,7 @@ docker compose down
 
 镜像以产品版本为标签，OCI 元数据包含源码仓库地址及提交 SHA。工作流使用具有 `packages: write` 权限的内置 `GITHUB_TOKEN` 发布，无需把个人令牌写进项目，认证说明见 [GitHub Container registry 文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。首次发布的包默认是私有包，镜像可见性保持仓库管理员的配置。
 
-服务器可保留 `.env.example` 的 `BACKEND_IMAGE` 与 `FRONTEND_IMAGE`，将 `IMAGE_TAG` 设置为根目录 `VERSION` 中的版本或所需历史版本，再直接拉取镜像，不在服务器编译。示例中的 `local` 仅用于本机构建。私有镜像需先使用具有 `read:packages` 权限的凭据登录：
+Compose 内置这两个 GHCR 镜像地址。在 `.env` 中将 `IMAGE_TAG` 设置为根目录 `VERSION` 中的已发布版本或所需历史版本，再拉取镜像。私有镜像需先使用具有 `read:packages` 权限的凭据登录：
 
 ```sh
 docker login ghcr.io --username wangzhijie0602

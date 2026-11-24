@@ -37,9 +37,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/wallace-whocool-backend
-      FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/wallace-whocool-frontend
-      VCS_REF: ${{ github.sha }}
       TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/wallace_test
       TEST_DATABASE_USERNAME: wallace_test
       TEST_DATABASE_PASSWORD: integration-only-password
@@ -120,7 +117,9 @@ jobs:
           }
           trap cleanup EXIT
           docker compose --env-file .env.example config --quiet
-          docker compose --env-file .env.example up -d --build --wait --wait-timeout 180
+          docker compose --env-file .env.example build \
+            --build-arg APP_VERSION="$IMAGE_TAG" --build-arg VCS_REF="$GITHUB_SHA"
+          docker compose --env-file .env.example up -d --no-build --pull never --wait --wait-timeout 180
           curl --fail --silent --show-error http://127.0.0.1:3000/healthz
           curl --fail --silent --show-error http://127.0.0.1:3000/login | grep -F 'id="app"' >/dev/null
           curl --fail --silent --show-error http://127.0.0.1:3000/api/actuator/health \
@@ -160,11 +159,12 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATABASE_PASSWORD: ${{ env.TEST_DATABASE_PASSWORD }}
         run: |
           version=$(cat VERSION)
           test "$GITHUB_REF_NAME" = "v$version"
           trap 'docker logout ghcr.io' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$BACKEND_IMAGE:$version"
-          docker push "$FRONTEND_IMAGE:$version"
-          printf 'Published `%s:%s` and `%s:%s`.\n' "$BACKEND_IMAGE" "$version" "$FRONTEND_IMAGE" "$version" >> "$GITHUB_STEP_SUMMARY"
+          docker compose --env-file .env.example push
+          docker compose --env-file .env.example config --images \
+            | while IFS= read -r image; do printf 'Published `%s`.\n' "$image"; done >> "$GITHUB_STEP_SUMMARY"

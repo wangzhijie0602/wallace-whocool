@@ -48,7 +48,6 @@ wallace-whocool/
 │   ├── vite.config.ts / tsconfig*.json
 │   ├── index.html
 │   ├── .env.development.example
-│   ├── .env.production.example
 │   └── README.md
 ├── .agents/skills/
 ├── AGENTS.md

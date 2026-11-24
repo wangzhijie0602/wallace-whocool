@@ -37,7 +37,7 @@ Windows 可直接编辑 `VERSION`，使用 `backend\gradlew.bat -p backend build
 
 GitHub Actions 在 main 推送、PR 和手动触发时构建并验证；项目版本标签推送且全部检查通过后，发布前后端镜像到 GHCR。镜像名称不同，版本标签相同。工作流仅在推送版本标签时上传构建附件，附件包含根目录 `VERSION`、前端静态文件和后端 JAR，保留 3 天。不会自动部署服务器或创建 GitHub Release。
 
-`.env.example` 的 `IMAGE_TAG=local` 仅表示本机构建镜像的标签，不维护另一份应用版本号。拉取已发布镜像时，把 `IMAGE_TAG` 设置为目标版本，或在仓库根目录执行：
+Compose 源码构建默认使用镜像标签 `local`。拉取已发布镜像时，在根目录 `.env` 中设置 `IMAGE_TAG` 为目标版本，或在仓库根目录执行：
 
 ```sh
 IMAGE_TAG=$(cat VERSION) docker compose pull

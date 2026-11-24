@@ -1,47 +1,33 @@
-name: ${COMPOSE_PROJECT_NAME:-wallace-whocool}
+name: wallace-whocool
 
-x-container-logging: &container-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 services:
   backend:
-    image: ${BACKEND_IMAGE:-wallace-whocool/backend}:${IMAGE_TAG:-local}
+    <<: *service-defaults
+    image: ghcr.io/wangzhijie0602/wallace-whocool-backend:${IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: backend/Dockerfile
-      args:
-        APP_VERSION: ${IMAGE_TAG:-local}
-        VCS_REF: ${VCS_REF:-unknown}
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
     environment:
-      TZ: ${TZ:-Asia/Shanghai}
-      SPRING_PROFILES_ACTIVE: prod
-      SERVER_PORT: "8080"
-      DATABASE_URL: ${DATABASE_URL:?Please configure DATABASE_URL in .env}
+      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://host.docker.internal:5432/wallace-whocool}
       DATABASE_USERNAME: ${DATABASE_USERNAME:-wallace-whocool}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Please configure DATABASE_PASSWORD in .env}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
       MANYIBAO_ENCRYPTION_KEY: ${MANYIBAO_ENCRYPTION_KEY:-}
-      MANYIBAO_KEY_FILE: /app/data/manyibao-accounts.key
       MANYIBAO_PROXY_API_URL: ${MANYIBAO_PROXY_API_URL:-}
-      BACKEND_LOG_DIR: /app/log
-      BACKEND_LOG_LEVEL: ${BACKEND_LOG_LEVEL:-info}
-      BACKEND_ROOT_LOG_LEVEL: ${BACKEND_ROOT_LOG_LEVEL:-info}
-      BACKEND_LOG_MAX_FILE_SIZE: ${BACKEND_LOG_MAX_FILE_SIZE:-20MB}
-      BACKEND_LOG_MAX_HISTORY: ${BACKEND_LOG_MAX_HISTORY:-14}
-      BACKEND_LOG_TOTAL_SIZE_CAP: ${BACKEND_LOG_TOTAL_SIZE_CAP:-1GB}
-      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=75.0 -Dfile.encoding=UTF-8}
     extra_hosts:
       - host.docker.internal:host-gateway
-    ports:
-      - 127.0.0.1:${BACKEND_PORT:-8080}:8080
     volumes:
-      - ${LOG_DIR:-./log}/backend:/app/log
+      - ./log/backend:/app/log
       - backend-data:/app/data
     healthcheck:
       test: [CMD, curl, --fail, --silent, --max-time, "5", http://127.0.0.1:8080/actuator/health]
@@ -49,43 +35,26 @@ services:
       timeout: 6s
       start_period: 90s
       retries: 5
-    logging: *container-logging
 
   frontend:
-    image: ${FRONTEND_IMAGE:-wallace-whocool/frontend}:${IMAGE_TAG:-local}
+    <<: *service-defaults
+    image: ghcr.io/wangzhijie0602/wallace-whocool-frontend:${IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: frontend/Dockerfile
-      args:
-        APP_VERSION: ${IMAGE_TAG:-local}
-        VCS_REF: ${VCS_REF:-unknown}
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
     depends_on:
       backend:
         condition: service_healthy
-    environment:
-      TZ: ${TZ:-Asia/Shanghai}
-      FRONTEND_HOST: 0.0.0.0
-      FRONTEND_PORT: "3000"
-      BACKEND_URL: http://backend:8080
-      FRONTEND_LOG_DIR: /app/log
-      FRONTEND_LOG_LEVEL: ${FRONTEND_LOG_LEVEL:-info}
-      FRONTEND_LOG_MAX_SIZE: ${FRONTEND_LOG_MAX_SIZE:-20M}
-      FRONTEND_LOG_MAX_FILES: ${FRONTEND_LOG_MAX_FILES:-14}
-      FRONTEND_LOG_TOTAL_SIZE_CAP: ${FRONTEND_LOG_TOTAL_SIZE_CAP:-1G}
     ports:
-      - ${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     volumes:
-      - ${LOG_DIR:-./log}/frontend:/app/log
+      - ./log/frontend:/app/log
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 6s
       start_period: 10s
       retries: 3
-    logging: *container-logging
 
 volumes:
   backend-data:
