@@ -40,7 +40,8 @@ function scrapRows(page: Page) {
   return page.getByRole('table', { name: '报废单据' }).locator('tbody').getByRole('row')
 }
 
-async function setup(page: Page, options: { dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[]; hidePrices?: boolean } = {}) {
+async function setup(page: Page, options: { dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[]; hidePrices?: boolean; debug?: boolean } = {}) {
+  if (options.debug) await page.addInitScript(() => localStorage.setItem('wallace-whocool:show-debug:3', 'true'))
   const calls: { account: number; page: number }[] = [], summaries: { account: number; ids: string[] }[] = []
   const dateQueries: string[] = []
   const records = new Map<number, { info: ScrapSavedRecord; summary: ScrapSummary }[]>()
@@ -48,7 +49,7 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
   const gate = new Promise<void>(resolve => { release = resolve })
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: options.hidePrices ? ['scrap:access'] : ['scrap:access', 'goods:price:view'], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.debug ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.debug ?? false, permissions: options.hidePrices ? ['scrap:access'] : ['scrap:access', 'goods:price:view'], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
     const query = path.match(/^\/manyibao-accounts\/(\d+)\/scrap\/query$/)
@@ -127,6 +128,7 @@ test('我的报废默认打开，可在手机和桌面查看、重命名和删�
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const detail = page.getByRole('dialog', { name: 'BF0 · 报废明细' })
   await expect(detail.getByText('鸡米花')).toBeVisible()
+  await expect(detail.getByRole('tab', { name: '报废明细', exact: true })).toHaveCount(0)
   await detail.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('tab', { name: '我的报废', exact: true }).click()
   const table = history.getByRole('table', { name: '报废记录' })
@@ -278,7 +280,7 @@ test('月内连续加载时切换账号会停止旧账号后续请求', async ({
 })
 
 test('跨筛选保留所选单据，明细支持重试并明确显示缺失金额', async ({ page }) => {
-  const state = await setup(page, { total: 2, summaryFail: true })
+  const state = await setup(page, { total: 2, summaryFail: true, debug: true })
   await page.setViewportSize({ width: 360, height: 800 })
   await page.goto('/scrap?accountId=11&view=fetch')
   const records = page.getByRole('table', { name: '报废单据' })
@@ -386,7 +388,7 @@ test('首屏错误可重新获取', async ({ page }) => {
 })
 
 test('审核中单据列表和明细中的占位零金额及单价显示横线', async ({ page }) => {
-  await setup(page, { pending: true, total: 1 })
+  await setup(page, { pending: true, total: 1, debug: true })
   await page.goto('/scrap?accountId=11&view=fetch')
   const row = page.getByRole('table', { name: '报废单据' }).getByRole('row').nth(1)
   await expect(row.locator('[data-label="单据状态"]')).toHaveText('审核中')
@@ -402,7 +404,7 @@ test('审核中单据列表和明细中的占位零金额及单价显示横线',
 })
 
 test('无查看单价权限时，报废列表、汇总和明细都隐藏价格', async ({ page }) => {
-  await setup(page, { reference: true, total: 1, hidePrices: true })
+  await setup(page, { reference: true, total: 1, hidePrices: true, debug: true })
   await page.goto('/scrap?accountId=11&view=fetch')
   const list = page.getByRole('table', { name: '报废单据' })
   await expect(list.getByRole('columnheader', { name: '报废金额（元）' })).toHaveCount(0)
@@ -417,7 +419,7 @@ test('无查看单价权限时，报废列表、汇总和明细都隐藏价格',
 })
 
 test('已审核单据真实零金额仍显示0.00', async ({ page }) => {
-  await setup(page, { zero: true, total: 1 })
+  await setup(page, { zero: true, total: 1, debug: true })
   await page.goto('/scrap?accountId=11&view=fetch')
   await expect(scrapRows(page).first().locator('[data-label="报废金额（元）"]')).toHaveText('0.00')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
@@ -429,7 +431,7 @@ test('已审核单据真实零金额仍显示0.00', async ({ page }) => {
 })
 
 test('报废缺价时显示物料参考单价和估算金额', async ({ page }) => {
-  await setup(page, { pending: true, reference: true, total: 1 })
+  await setup(page, { pending: true, reference: true, total: 1, debug: true })
   await page.goto('/scrap?accountId=11&view=fetch')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -442,7 +444,7 @@ test('报废缺价时显示物料参考单价和估算金额', async ({ page }) 
 })
 
 test('审核中报废显示全部有价明细合计，搜索与切换页签不改变合计，重新打开按本次单据计算', async ({ page }) => {
-  await setup(page, { pending: true, total: 2, lines: [
+  await setup(page, { pending: true, total: 2, debug: true, lines: [
     pricedLine({ id: '1', name: '补算物料', price: '1.005', quantity: '2' }),
     pricedLine({ id: '2', name: '原价物料', price: '8', amount: '7.99' }),
     pricedLine({ id: '3', name: '缺价物料', price: null, quantity: '5', amount: '999' }),

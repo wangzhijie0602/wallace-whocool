@@ -28,8 +28,9 @@ function delivery(index: number, account = 11): DemandDelivery {
     supplierId: index < 2 || index === 30 ? '1' : '2', supplierName: index < 2 || index === 30 ? '供应商甲' : '供应商乙',
     billType: index < 2 || index === 30 ? 'YQS' : 'DQS' }
 }
-type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean; historyReceipt?: string }
+type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean; historyReceipt?: string; debug?: boolean }
 async function setup(page: Page, options: Options = {}) {
+  if (options.debug) await page.addInitScript(id => localStorage.setItem(`wallace-whocool:show-debug:${id}`, 'true'), user.id)
   let release = () => {}, failed = false, summaryFailed = false, reportFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
   const calls: { account: number; page: number }[] = []
@@ -45,7 +46,10 @@ async function setup(page: Page, options: Options = {}) {
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: options.hidePrices ? { ...user, permissions: ['demand:access'] } : user })
+    if (path === '/auth/me') return route.fulfill({ json: {
+      ...user, roles: options.debug ? ['SUPER_ADMIN'] : user.roles, superAdmin: options.debug ?? false,
+      permissions: options.hidePrices ? ['demand:access'] : user.permissions,
+    } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
     const reportMatch = path.match(/^\/manyibao-accounts\/(\d+)\/demand\/report-unmatched$/)
@@ -203,6 +207,8 @@ test('a queued demand summary is visible in the bell and can be opened after rel
   expect(unread).toBe(true)
   resultUnavailable = false
   await result.getByRole('button', { name: '重新读取', exact: true }).click()
+  await expect(result.getByRole('tab', { name: '货物汇总', exact: true })).toBeVisible()
+  await expect(result.getByRole('tab', { name: '明细', exact: true })).toHaveCount(0)
   await expect(result.getByRole('tab', { name: '货物汇总' })).toBeVisible()
   await result.getByRole('tab', { name: '台账', exact: true }).click()
   await expect(result.getByRole('table', { name: '冻货台账' })).toBeVisible()
@@ -735,7 +741,7 @@ test('重置月份筛选后同一主单保留尚未重新加载的已选子单',
 })
 
 test('summary includes selected bills outside filters and displays goods stock and source details', async ({ page }) => {
-  const { summaries } = await setup(page)
+  const { summaries } = await setup(page, { debug: true })
   await page.goto('/demand?view=fetch')
   await loadTwoPageFixture(page)
   await expect(page.getByRole('button', { name: '汇总所选货单', exact: true })).toBeDisabled()
@@ -794,7 +800,7 @@ test('closing a pending summary and switching accounts discards its late respons
 
 test('summaries automatically handle missing data without a manual report request', async ({ page }) => {
   await page.setViewportSize({ width: 1125, height: 892 })
-  const { reports, summaries } = await setup(page, { unmatched: true })
+  const { reports, summaries } = await setup(page, { unmatched: true, debug: true })
   await page.goto('/demand?view=fetch')
   await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
@@ -829,7 +835,7 @@ test('无查看单价权限时，要货汇总和 Excel 都保留数量并省略�
 
 test('exports complete goods and details despite search and aligns actions to the right', async ({ page }, testInfo) => {
   test.setTimeout(60000)
-  const { calls, summaries } = await setup(page, { unmatched: true })
+  const { calls, summaries } = await setup(page, { unmatched: true, debug: true })
   await page.goto('/demand?view=fetch')
   await loadTwoPageFixture(page)
   await page.getByRole('button', { name: '全选筛选结果', exact: true }).click()
@@ -912,7 +918,7 @@ test('downloads ledgers from one menu as individual workbooks or a ZIP', async (
     dry: [{ ...base, productName: '干货物料', quantity: null, batchNumber: '', storageCondition: '常温' }],
     unclassified: [{ materialId: '22', productName: '待分类物料', count: 2 }],
   }
-  const { ledgers } = await setup(page, { ledger })
+  const { ledgers } = await setup(page, { ledger, debug: true })
   await page.goto('/demand?accountId=11&view=fetch')
   await loadTwoPageFixture(page)
   await page.getByRole('checkbox', { name: '选择货单 YH-MERGED 9000', exact: true }).check()

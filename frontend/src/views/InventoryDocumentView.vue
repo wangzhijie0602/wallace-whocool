@@ -3,12 +3,15 @@ import { computed, shallowRef, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
+import InventoryRawData from '../components/InventoryRawData.vue'
 import { inventoryApi, type InventorySnapshot } from '../api/inventory'
 import { acknowledgeViewed } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import { useInventoryLedgerLaunch } from '../composables/useInventoryLedgerLaunch'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
+const auth = useAuthStore()
 const accountId = computed(() => Number(route.params.accountId))
 const documentId = computed(() => Number(route.params.documentId))
 const noticeId = computed(() => typeof route.query.notice === 'string' && /^[a-f0-9-]{36}$/i.test(route.query.notice)
@@ -56,25 +59,7 @@ watch(() => [accountId.value, documentId.value, noticeId.value, retry.value] as 
         <ElAlert :title="error" type="error" :closable="false" show-icon />
         <ElButton @click="retry++">重新加载</ElButton>
       </div>
-      <p v-else-if="snapshot && !snapshot.rows.length" class="inventory-list-state">该盘点单暂无物料明细。</p>
-      <div v-else-if="snapshot" class="table-scroll mobile-record-scroll">
-        <table class="users-table mobile-record-list" role="table" aria-label="盘点物料">
-          <thead role="rowgroup"><tr role="row">
-            <th role="columnheader" scope="col">物料名称</th>
-            <th role="columnheader" scope="col">编码</th>
-            <th role="columnheader" scope="col">单位</th>
-            <th role="columnheader" scope="col">实盘数量</th>
-          </tr></thead>
-          <tbody role="rowgroup">
-            <tr v-for="row in snapshot.rows" :key="row.index" role="row">
-              <td role="cell" data-mobile="title">{{ row.name }}</td>
-              <td role="cell" data-mobile="field" data-label="编码">{{ row.code }}</td>
-              <td role="cell" data-mobile="field" data-label="单位">{{ row.unit }}</td>
-              <td role="cell" data-mobile="field" data-label="实盘数量">{{ row.factQty ?? '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <InventoryRawData v-else-if="snapshot && auth.showDebugInfo" :rows="snapshot.rows" />
     </section>
   </AppShell>
 </template>

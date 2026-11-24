@@ -3,9 +3,11 @@ import { computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import AppShell from '../layouts/AppShell.vue'
 import { canAccessRoute } from '../router'
+import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 
 const router = useRouter()
+const auth = useAuthStore()
 const stores = useManyibaoStore()
 const groups = [
   {
@@ -70,6 +72,10 @@ const visibleGroups = computed(() => groups.map(group => ({
           <span>个人主页</span>
         </RouterLink>
       </nav>
+      <button v-if="auth.user?.superAdmin === true" type="button" role="switch" class="debug-setting"
+        :aria-checked="auth.showDebugInfo" @click="auth.setShowDebugInfo(!auth.showDebugInfo)">
+        显示调试信息 <span class="debug-indicator" aria-hidden="true"></span>
+      </button>
     </section>
   </AppShell>
 </template>
@@ -168,6 +174,43 @@ const visibleGroups = computed(() => groups.map(group => ({
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.debug-setting {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--directory-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.debug-indicator {
+  display: flex;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 11px;
+  background: #65766c;
+}
+
+.debug-indicator::before {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  content: '';
+}
+
+.debug-setting[aria-checked='true'] .debug-indicator {
+  justify-content: flex-end;
+  background: var(--el-color-primary);
 }
 
 .directory-link:hover,

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import type { SalesRecord, SalesReport } from '../../src/types/sales'
 
-async function setup(page: Page, options: { empty?: boolean; fail?: boolean; delay?: boolean; noAccounts?: boolean; initial?: number; detailDelay?: boolean } = {}) {
+async function setup(page: Page, options: { empty?: boolean; fail?: boolean; delay?: boolean; noAccounts?: boolean; initial?: number; detailDelay?: boolean; superAdmin?: boolean } = {}) {
   const calls: { accountId: string; startDate: string; endDate: string }[] = [], reads: string[] = []
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -21,7 +21,7 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: ['sales:access'], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.superAdmin ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.superAdmin ?? false, permissions: ['sales:access'], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.noAccounts ? [] : [11, 22].map(id => ({ id, username: `store${id}`, remark: `门店${id}`, createdAt: '', updatedAt: '' })), total: options.noAccounts ? 0 : 2 } })
     const listing = path.match(/^\/manyibao-accounts\/(\d+)\/sales$/)
@@ -76,6 +76,9 @@ async function close(page: Page) { await page.getByRole('button', { name: '关�
 
 test('获取后保存记录并自动弹出耗用，保留原始销售且刷新后可重新打开', async ({ page }) => {
   const state = await setup(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '门店工作台' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: '显示调试信息' })).toHaveCount(0)
   await page.goto('/sales?accountId=11'); await expect(storeSelector(page)).toHaveAttribute('data-store-id', '11')
   await setRange(page, '2026年10月01日', '2026年10月19日')
   await page.getByRole('button', { name: '获取销售', exact: true }).click()
@@ -85,8 +88,8 @@ test('获取后保存记录并自动弹出耗用，保留原始销售且刷新�
   await page.screenshot({ path: '../tmp/sales-summary.png', fullPage: true, animations: 'disabled' })
   await page.getByRole('tab', { name: '耗用明细', exact: true }).click()
   await expect(page.getByRole('table', { name: '耗用明细', exact: true })).toContainText('0.12345678')
-  await page.getByRole('tab', { name: '原始数据', exact: true }).click()
-  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('001')
+  await expect(page.getByRole('tab', { name: '原始数据', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('table', { name: '原始销售数据' })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '原始 JSON', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '下载原始 JSON' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toBeVisible()
@@ -95,6 +98,43 @@ test('获取后保存记录并自动弹出耗用，保留原始销售且刷新�
   await page.getByRole('button', { name: '查看销售 11-new-1', exact: true }).click()
   await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toBeVisible()
   expect(state.calls).toHaveLength(1); expect(state.reads).toEqual(['11-new-1'])
+})
+
+test('超级管理员可在手机首页开启和关闭销售调试信息，设置刷新后保留', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 780 })
+  await setup(page, { initial: 1, superAdmin: true })
+  const toggle = page.getByRole('switch', { name: '显示调试信息' })
+  const rawTab = page.getByRole('tab', { name: '原始数据', exact: true })
+  async function openSales() {
+    await page.goto('/sales?accountId=11')
+    await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
+    await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toBeVisible()
+  }
+
+  await openSales()
+  await expect(rawTab).toHaveCount(0)
+  await page.goto('/')
+  await expect(toggle).not.toBeChecked()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await openSales()
+  await rawTab.click()
+  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('001')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  const home = await page.context().newPage()
+  await setup(home, { superAdmin: true })
+  await home.goto('/')
+  const homeToggle = home.getByRole('switch', { name: '显示调试信息' })
+  await expect(homeToggle).toBeChecked()
+  await homeToggle.click()
+  await expect(homeToggle).not.toBeChecked()
+  await expect(rawTab).toHaveCount(0)
+  await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toBeVisible()
+  await home.close()
+  await openSales()
+  await expect(rawTab).toHaveCount(0)
 })
 
 test('重复获取同一范围保留两份记录，更改日期不删除记录且允许同日查询', async ({ page }) => {
@@ -188,8 +228,8 @@ test('标签只显示商品数量，普通商品显示配方耗用，页面按�
   const title = page.locator('.summary-header .sales-summary-name')
   await expect(title).toHaveText('门店11 销售记录 0')
   await page.getByRole('tab', { name: '已下架', exact: true }).click()
-  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('已下架商品')
-  await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('4')
+  await expect(page.getByRole('table', { name: '已下架', exact: true })).toContainText('已下架商品')
+  await expect(page.getByRole('table', { name: '已下架', exact: true })).toContainText('4')
   await expect(page.getByRole('tab', { name: '分类耗用', exact: true })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '分类销售', exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
@@ -286,10 +326,10 @@ test('缺配方商品仍显示标签和分类销售，下载入口位于弹窗�
     await expect(page.locator('.el-dialog__header').getByRole('button', { name: '导出 Excel', exact: true })).toBeVisible()
     expect((await download.boundingBox())!.x).toBeGreaterThan((await page.getByRole('dialog').boundingBox())!.x + 100)
     await page.getByRole('tab', { name: '礼品', exact: true }).click()
-    await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('礼品测试')
-    await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('17')
+    await expect(page.getByRole('table', { name: '礼品', exact: true })).toContainText('礼品测试')
+    await expect(page.getByRole('table', { name: '礼品', exact: true })).toContainText('17')
     await page.getByRole('tab', { name: '料包', exact: true }).click()
-    await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('料包测试')
+    await expect(page.getByRole('table', { name: '料包', exact: true })).toContainText('料包测试')
     await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
     await expect(page.getByRole('table', { name: '未参与耗用的销售' })).not.toContainText('礼品测试')
     await expect(page.getByRole('table', { name: '未参与耗用的销售' })).not.toContainText('料包测试')

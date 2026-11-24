@@ -5,12 +5,14 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { workHoursApi, workHoursRatesPath } from '../api/work-hours'
 import { useDraftAutosave } from '../composables/useDraftAutosave'
 import { useMediaQuery } from '../composables/useMediaQuery'
+import { useAuthStore } from '../stores/auth'
 import { managerWorkHoursPay, normalizeHourlyRate, sumWorkHours, sumWorkHoursWages, workHoursWage } from '../utils/work-hours-pay'
 import { notifyWorkHoursChanged } from '../utils/work-hours-events'
 import type { WorkHoursDetail, WorkHoursPerson, WorkHoursHourlyRates } from '../types/work-hours'
 
 const props = defineProps<{ report: WorkHoursDetail }>()
 const emit = defineEmits<{ 'rates-saved': [value: WorkHoursHourlyRates]; 'total-hours': [value: string]; 'total-subsidy': [value: string | null] }>()
+const auth = useAuthStore()
 type Tab = 'summary' | 'subsidy' | 'night' | 'triple' | 'daily' | 'pairs' | 'anomalies' | 'source'
 type DisplayRow = Record<string, string | number>
 const tab = ref<Tab>('summary'), page = ref(1)
@@ -31,8 +33,15 @@ const tabs = computed(() => [
   { id: 'summary' as Tab, label: '工时汇总' }, { id: 'subsidy' as Tab, label: '高低温补贴' },
   { id: 'night' as Tab, label: '夜宵工时' }, ...(hasTriple.value ? [{ id: 'triple' as Tab, label: '三薪工时' }] : []),
   { id: 'daily' as Tab, label: '每日工时' }, { id: 'pairs' as Tab, label: '配对明细' },
-  { id: 'anomalies' as Tab, label: `异常打卡（${props.report.record.anomalyCount}）` }, { id: 'source' as Tab, label: '原始记录' },
+  { id: 'anomalies' as Tab, label: `异常打卡（${props.report.record.anomalyCount}）` },
+  { id: 'source' as Tab, label: '原始记录' },
 ])
+watch(() => auth.showDebugInfo, enabled => {
+  if (!enabled) {
+    advancedOpen.value = false
+    if (advancedIds.has(tab.value)) tab.value = 'summary'
+  }
+}, { flush: 'sync' })
 const title = computed(() => tabs.value.find(item => item.id === tab.value)?.label || '工时汇总')
 const primaryTabs = computed(() => tabs.value.filter(item => !advancedIds.has(item.id)))
 const advancedTabs = computed(() => tabs.value.filter(item => advancedIds.has(item.id)))
@@ -171,7 +180,7 @@ watch(() => props.report.record.id, () => { tab.value = 'summary'; advancedOpen.
     <div class="hours-result-tabs" role="tablist" aria-label="工时结果分类">
       <button v-for="item in primaryTabs" :id="`hours-tab-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="tab === item.id" aria-controls="hours-result-panel" :class="{ active: tab === item.id }" @click="tab = item.id">{{ item.label }}</button>
     </div>
-    <ElDropdown :key="report.record.id" ref="advancedDropdown" trigger="click" placement="bottom-end" @command="(value: Tab) => tab = value" @visible-change="advancedOpen = $event">
+    <ElDropdown v-if="auth.showDebugInfo" :key="report.record.id" ref="advancedDropdown" trigger="click" placement="bottom-end" @command="(value: Tab) => tab = value" @visible-change="advancedOpen = $event">
       <button type="button" class="hours-advanced-toggle" :class="{ active: advancedIds.has(tab) }" :aria-expanded="advancedOpen" aria-haspopup="menu" @keydown.esc.stop.prevent="advancedDropdown?.handleClose()">高级 <span aria-hidden="true">{{ advancedOpen ? '▴' : '▾' }}</span></button>
       <template #dropdown>
         <ElDropdownMenu aria-label="高级工时分类">

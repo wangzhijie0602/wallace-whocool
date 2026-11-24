@@ -92,7 +92,7 @@ function book(
 }
 async function setup(
   page: Page,
-  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string; hidePrices?: boolean; ledgerNotice?: boolean } = {},
+  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string; hidePrices?: boolean; ledgerNotice?: boolean; superAdmin?: boolean } = {},
 ) {
   const documents = new Map(
     accounts.map((account) => [
@@ -140,7 +140,10 @@ async function setup(
     const url = new URL(route.request().url()),
       path = url.pathname.replace('/api', ''),
       method = route.request().method()
-    if (path === '/auth/me') return route.fulfill({ json: options.hidePrices ? { ...user, permissions: user.permissions.filter(permission => permission !== 'goods:price:view') } : user })
+    if (path === '/auth/me') return route.fulfill({ json: {
+      ...user, roles: options.superAdmin ? ['SUPER_ADMIN'] : user.roles, superAdmin: options.superAdmin ?? false,
+      permissions: options.hidePrices ? user.permissions.filter(permission => permission !== 'goods:price:view') : user.permissions,
+    } })
     if (path === '/auth/csrf')
       return route.fulfill({
         json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' },
@@ -898,7 +901,8 @@ for (const width of [1099, 360]) {
     await expect(page.getByRole('heading', { name: '盘点明细' })).toBeVisible()
     await expect(page.getByRole('link', { name: '返回盘点列表' })).toHaveCount(0)
     await expect(page.getByText(document.billNo, { exact: false })).toHaveCount(0)
-    await expect(page.getByRole('table', { name: '盘点物料' })).toContainText(material(22).name)
+    await expect(page.getByRole('button', { name: '生成台账', exact: true })).toBeEnabled()
+    await expect(page.getByRole('table', { name: '盘点原始数据', exact: true })).toHaveCount(0)
     await expect(page.getByRole('dialog', { name: '获取盘点明细', exact: true })).toHaveCount(0)
     await expect.poll(() => reads).toBe(1)
     expect(fetches).toEqual([])
@@ -982,6 +986,35 @@ test('两个子页的桌面与手机布局均可正常展示', async ({ page }, 
 })
 
 const ledgerPage = '/inventory/accounts/11/ledgers/00000000-0000-4000-8000-000000001100'
+
+for (const width of [1280, 360]) {
+  test(`盘点原始数据在 ${width}px 视口由调试开关控制`, async ({ page }) => {
+    await setup(page, { superAdmin: true })
+    await page.setViewportSize({ width, height: 900 })
+    const rawToggle = page.getByRole('button', { name: '盘点原始数据', exact: true })
+    const rawTable = page.getByRole('table', { name: '盘点原始数据', exact: true })
+    await page.goto(ledgerPage)
+    await expect(page.getByRole('heading', { name: /A台账 01/ })).toBeVisible()
+    await expect(rawToggle).toHaveCount(0)
+
+    await page.goto('/')
+    await page.getByRole('switch', { name: '显示调试信息' }).click()
+    await page.goto(ledgerPage)
+    await rawToggle.click()
+    await expect(rawTable).toContainText('鸡肉A')
+    await expect(rawTable).toContainText('100')
+    expect(await page.evaluate(() => window.document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.getByRole('textbox', { name: '搜索物料' }).fill('不存在')
+    await expect(page.getByText('没有匹配的物料', { exact: true })).toBeVisible()
+    await page.getByRole('textbox', { name: '搜索物料' }).clear()
+    await page.getByRole('button', { name: '返回网页台账', exact: true }).click()
+    await expect(rawTable).toHaveCount(0)
+
+    await page.goto('/inventory/accounts/11/documents/1100')
+    await expect(rawTable).toContainText('鸡肉A')
+  })
+}
+
 test('物料备注始终在最后，限制 200 字符，可撤销、自动保存和清空', async ({ page }) => {
   await page.clock.install()
   const { books } = await setup(page, { exportRows: 2 })

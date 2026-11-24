@@ -14,6 +14,9 @@ const showPrices = computed(() => auth.can(viewUnitPricePermission))
 const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; savedLedger?: DemandLedger | null; ledgerReceipt?: string; fromHistory?: boolean; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources' | 'ledger'>('goods'), search = ref('')
+watch(() => auth.showDebugInfo, enabled => {
+  if (!enabled && tab.value === 'sources') tab.value = 'goods'
+})
 const ledgerVisited = ref(false)
 const ledgerDownloadTarget = ref<HTMLElement | null>(null)
 const page = ref(1)
@@ -66,7 +69,7 @@ watch(() => props.open, () => {
             :aria-selected="tab === 'goods'" :class="{ active: tab === 'goods' }" @click="tab = 'goods'">货物汇总</button>
           <button v-if="accountId" id="demand-ledger-tab" type="button" role="tab" aria-controls="demand-ledger-panel"
             :aria-selected="tab === 'ledger'" :class="{ active: tab === 'ledger' }" @click="showLedger">台账</button>
-          <button id="demand-sources-tab" type="button" role="tab" aria-controls="demand-sources-panel"
+          <button v-if="auth.showDebugInfo" id="demand-sources-tab" type="button" role="tab" aria-controls="demand-sources-panel"
             :aria-selected="tab === 'sources'" :class="{ active: tab === 'sources' }" @click="tab = 'sources'">明细</button>
         </div>
       </div>
@@ -106,7 +109,7 @@ watch(() => props.open, () => {
             </tr>
           </tbody>
         </table>
-        <table role="table" v-else class="summary-table mobile-record-list" aria-label="货物来源明细">
+        <table role="table" v-else-if="auth.showDebugInfo" class="summary-table mobile-record-list" aria-label="货物来源明细">
           <thead role="rowgroup">
             <tr role="row">
               <th role="columnheader" class="textual">货单 / 配送单</th>

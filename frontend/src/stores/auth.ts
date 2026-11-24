@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import axios from 'axios'
 import { authApi } from '../api/auth'
@@ -11,6 +11,36 @@ export const useAuthStore = defineStore('auth', () => {
   const sessionChecked = ref(false)
   const sessionError = ref('')
   const loggedIn = computed(() => user.value !== null)
+  const debugPreferenceKey = computed(() => user.value?.superAdmin === true
+    ? `wallace-whocool:show-debug:${user.value.id}`
+    : null)
+  const debugEnabled = ref(false)
+  /** 仅在当前账号是超级管理员且主动开启调试时显示诊断用明细。 */
+  const showDebugInfo = computed(() => debugPreferenceKey.value !== null && debugEnabled.value)
+  function restoreDebugPreference(key: string | null) {
+    try { debugEnabled.value = key !== null && localStorage.getItem(key) === 'true' }
+    catch { debugEnabled.value = false }
+  }
+  watch(debugPreferenceKey, restoreDebugPreference, { flush: 'sync' })
+
+  // 盘点台账可在新标签页打开，首页关闭调试后也要立即收起已打开的原始数据。
+  function syncDebugPreference(event: StorageEvent) {
+    const key = debugPreferenceKey.value
+    if (key && (event.key === key || event.key === null)) restoreDebugPreference(key)
+  }
+  window.addEventListener('storage', syncDebugPreference)
+  onScopeDispose(() => window.removeEventListener('storage', syncDebugPreference))
+
+  /** 更新当前超级管理员的调试显示偏好，浏览器存储不可用时仍在当前会话生效。 */
+  function setShowDebugInfo(enabled: boolean) {
+    const key = debugPreferenceKey.value
+    if (!key) return
+    debugEnabled.value = enabled
+    try {
+      if (enabled) localStorage.setItem(key, 'true')
+      else localStorage.removeItem(key)
+    } catch { /* 当前会话继续使用内存中的偏好。 */ }
+  }
   const can = (permission: string) =>
     user.value?.permissions.includes(permission) ?? false
 
@@ -77,6 +107,8 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     loggedIn,
+    showDebugInfo,
+    setShowDebugInfo,
     sessionChecked,
     sessionError,
     can,

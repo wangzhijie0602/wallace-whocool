@@ -35,6 +35,7 @@ import { errorMessage } from '../api/errors'
 import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import InventoryLedgerName from './InventoryLedgerName.vue'
 import InventoryLedgerCell from './InventoryLedgerCell.vue'
+import InventoryRawData from './InventoryRawData.vue'
 import { notifyLedgerChanged } from '../utils/inventory-events'
 import { captureLedgerExport, exportLedgerExcel, exportLedgerPdf } from '../utils/inventory-export'
 import InventoryImportDrawer from './InventoryImportDrawer.vue'
@@ -60,6 +61,10 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [ledger: InventoryLedger] }>()
 const account = computed(() => props.account)
 const ledger = ref<InventoryLedger | null>(null)
+const rawDataOpen = ref(false)
+watch(() => auth.showDebugInfo, enabled => {
+  if (!enabled) rawDataOpen.value = false
+})
 const inputs = reactive<Record<string, Record<string, string>>>({})
 const error = ref(''),
   busy = ref<'create' | 'open' | null>(null)
@@ -146,6 +151,7 @@ function renamed(value: LedgerSummary) {
   notifyLedgerChanged(value)
 }
 function applyLedger(value: InventoryLedger) {
+  if (ledger.value?.id !== value.id) rawDataOpen.value = false
   ledger.value = value
   Object.keys(inputs).forEach((key) => delete inputs[key])
   for (const row of value.rows)
@@ -412,6 +418,10 @@ defineExpose({ confirmClose })
         <h2><InventoryLedgerName :ledger="ledger" :disabled="saving" @renamed="renamed" /></h2>
       </div>
       <div class="inventory-actions">
+        <ElButton v-if="auth.showDebugInfo" class="inventory-raw-toggle" :aria-pressed="rawDataOpen"
+          :type="rawDataOpen ? 'primary' : 'default'" @click="rawDataOpen = !rawDataOpen">
+          {{ rawDataOpen ? '返回网页台账' : '盘点原始数据' }}
+        </ElButton>
         <ElDropdown v-if="availableImports.length" trigger="click" :disabled="exporting" @command="openImport">
           <ElButton :disabled="!!busy || exporting" aria-label="导入台账信息">导入 <span aria-hidden="true">▾</span></ElButton>
           <template #dropdown>
@@ -435,13 +445,14 @@ defineExpose({ confirmClose })
         placeholder="查找物料名称或编码"
         clearable
       />
-      <ElButton class="inventory-advanced-button" :type="advancedOpen ? 'primary' : 'default'" plain
+      <ElButton v-if="!rawDataOpen" class="inventory-advanced-button" :type="advancedOpen ? 'primary' : 'default'" plain
         :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
         {{ advancedOpen ? '收起高级列' : '展开高级列' }}
         <span class="inventory-advanced-chevron" aria-hidden="true"></span>
       </ElButton>
     </div>
-    <div v-if="mobileCards" ref="grid" class="inventory-material-cards" role="region" aria-label="盘点台账物料">
+    <InventoryRawData v-if="auth.showDebugInfo && rawDataOpen" :rows="visibleRows.map(row => row.source)" />
+    <div v-else-if="mobileCards" ref="grid" class="inventory-material-cards" role="region" aria-label="盘点台账物料">
       <article v-for="row in visibleRows" :key="row.source.index" class="inventory-material-card">
         <header>
           <h3>{{ row.source.name }}</h3>
@@ -523,3 +534,9 @@ defineExpose({ confirmClose })
   </section>
   <InventoryImportDrawer v-if="ledger && importKind" :key="`${account.id}-${ledger.id}-${importKind}`" :kind="importKind" :account="account" :ledger="ledger" :inputs="inputs" @close="importKind = null" @apply="applyImport" />
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .inventory-raw-toggle { grid-column: 1 / -1; min-height: 44px; }
+}
+</style>

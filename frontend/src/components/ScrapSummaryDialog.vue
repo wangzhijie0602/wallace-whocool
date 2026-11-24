@@ -12,6 +12,9 @@ const showPrices = computed(() => auth.can(viewUnitPricePermission))
 const props = defineProps<{ open: boolean; title: string; summary: ScrapSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
+watch(() => auth.showDebugInfo, enabled => {
+  if (!enabled && tab.value === 'sources') tab.value = 'goods'
+})
 const matching = (values: string[]) => values.join(' ').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())
 const goods = computed(() => props.summary?.goods.filter(row => matching([row.materialId, row.code, row.name])) || [])
 const lines = computed(() => props.summary?.sources.flatMap(source => source.lines.map(line => ({ source, line })))
@@ -28,7 +31,7 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
       <div class="summary-toolbar">
         <div role="tablist" aria-label="报废汇总类型">
           <ElButton role="tab" :aria-selected="tab === 'goods'" :type="tab === 'goods' ? 'primary' : 'default'" @click="tab = 'goods'">品类汇总</ElButton>
-          <ElButton role="tab" :aria-selected="tab === 'sources'" :type="tab === 'sources' ? 'primary' : 'default'" @click="tab = 'sources'">报废明细</ElButton>
+          <ElButton v-if="auth.showDebugInfo" role="tab" :aria-selected="tab === 'sources'" :type="tab === 'sources' ? 'primary' : 'default'" @click="tab = 'sources'">报废明细</ElButton>
         </div>
         <input v-model="search" type="search" aria-label="搜索报废物料" placeholder="搜索品类编号、编码、名称或单号" />
       </div>
@@ -55,7 +58,7 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
             </tr>
           </tbody>
         </table>
-        <table role="table" v-else class="data-table scrap-lines-table mobile-record-list" aria-label="报废来源明细">
+        <table role="table" v-else-if="auth.showDebugInfo" class="data-table scrap-lines-table mobile-record-list" aria-label="报废来源明细">
           <thead role="rowgroup">
             <tr role="row">
               <th role="columnheader">报废单号</th>

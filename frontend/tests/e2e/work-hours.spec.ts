@@ -22,7 +22,7 @@ function report(id = firstId): WorkHoursDetail {
     },
   }
 }
-async function setup(page: Page, count = 0) {
+async function setup(page: Page, count = 0, superAdmin = false) {
   const reports = new Map<string, WorkHoursDetail>()
   const uploads: Buffer[] = []
   for (let n = 0; n < count; n++) {
@@ -31,7 +31,7 @@ async function setup(page: Page, count = 0) {
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method()
-    if (path === '/api/auth/me') return route.fulfill({ json: user })
+    if (path === '/api/auth/me') return route.fulfill({ json: { ...user, roles: [superAdmin ? 'SUPER_ADMIN' : 'USER'], superAdmin } })
     if (path === '/api/manyibao-accounts') return route.fulfill({ json: { items: [], total: 0 } })
     if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'test-hours-token' } })
     if (path === '/api/work-hours' && method === 'POST') {
@@ -127,7 +127,13 @@ test('首页和主导航可进入工时，上传计算后自动保存并可刷�
 })
 
 test('按分类显示补贴、跨夜、三薪、配对、异常和原始记录，并支持员工筛选', async ({ page }) => {
-  await setup(page, 1); await page.goto(`/work-hours/${firstId}`)
+  await setup(page, 1, true)
+  await page.goto(`/work-hours/${firstId}`)
+  await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '高级', exact: true })).toHaveCount(0)
+  await page.goto('/')
+  await page.getByRole('switch', { name: '显示调试信息' }).click()
+  await page.goto(`/work-hours/${firstId}`)
   await page.getByRole('tab', { name: '高低温补贴', exact: true }).click()
   const subsidy = page.getByRole('table', { name: '高低温补贴', exact: true })
   await expect(subsidy.getByRole('columnheader', { name: '补贴日期', exact: true })).toHaveCount(0)
@@ -158,6 +164,12 @@ test('按分类显示补贴、跨夜、三薪、配对、异常和原始记录�
   await page.keyboard.press('Escape')
   await expect(advanced).toHaveAttribute('aria-expanded', 'false')
   await expect(page.getByRole('table', { name: '原始记录', exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 780 })
+  await advanced.click()
+  await page.getByRole('menuitem', { name: '每日工时', exact: true }).click()
+  const daily = page.getByRole('table', { name: '每日工时', exact: true })
+  await expect(daily).toBeVisible()
+  expect(await daily.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await page.getByRole('tab', { name: '工时汇总', exact: true }).click()
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toBeVisible()
 
@@ -550,12 +562,7 @@ test('工时独立页铺满宽度，手机记录和工时结果改用卡片', as
   await expect(summary.getByRole('cell', { name: /^总工资 / })).toHaveCSS('text-align', 'right')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: '../tmp/work-hours-mobile.png', fullPage: true, animations: 'disabled' })
-  await page.getByRole('button', { name: '高级', exact: true }).click()
-  await page.getByRole('menuitem', { name: '每日工时', exact: true }).click()
-  const table = page.getByRole('table', { name: '每日工时', exact: true })
-  await expect(table).toBeVisible()
-  expect(await table.evaluate(element => element.scrollWidth <= element.parentElement!.clientWidth)).toBe(true)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await expect(page.getByRole('button', { name: '高级', exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '高低温补贴', exact: true }).click()
   await page.getByRole('table', { name: '高低温补贴', exact: true }).locator('.hours-subsidy-count').first().click()
   await expect(page.getByRole('tooltip').filter({ hasText: '补贴日期：' })).toBeVisible()

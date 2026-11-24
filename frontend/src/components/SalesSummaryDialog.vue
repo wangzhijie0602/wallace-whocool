@@ -3,9 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
 import SavedRecordName from './SavedRecordName.vue'
 import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
+import { useAuthStore } from '../stores/auth'
 import { exportSalesExcel, exportSalesPdf } from '../utils/sales-export'
 const props = defineProps<{ open: boolean; accountId?: number; report: SalesReport | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: []; renamed: [record: SalesRecord] }>()
+const auth = useAuthStore()
 function renameRecord(id: string, version: number, name: string) {
   return salesApi.rename(props.accountId!, id, version, name)
 }
@@ -13,9 +15,13 @@ const tab = ref('materials'), search = ref('')
 const categories = computed(() => props.report?.usage.categories || [])
 const tabs = computed(() => [{ id: 'materials', name: '原材料耗用' }, { id: 'details', name: '耗用明细' },
   ...categories.value.map((category, index) => ({ id: `category-${index}`, name: category.label })),
-  { id: 'issues', name: '无配方 / 待完善' }, { id: 'rows', name: '原始数据' }])
+  { id: 'issues', name: '无配方 / 待完善' },
+  ...(auth.showDebugInfo ? [{ id: 'rows', name: '原始数据' }] : [])])
 const selectedCategory = computed(() => tab.value.startsWith('category-') ? categories.value[Number(tab.value.slice(9))] : undefined)
 const visibleTab = computed(() => selectedCategory.value ? 'rows' : tab.value)
+watch(() => auth.showDebugInfo, enabled => {
+  if (!enabled && tab.value === 'rows') tab.value = 'materials'
+})
 watch(tab, () => { search.value = '' })
 const matches = (values: string[]) => values.join(' ').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())
 const materials = computed(() => props.report?.usage.materials?.filter(row => matches([row.code, row.name])) || [])
@@ -102,7 +108,7 @@ async function exportFile(format: 'excel' | 'pdf') {
             </tr>
           </tbody>
         </table>
-        <table role="table" v-else-if="visibleTab === 'rows'" class="summary-table mobile-record-list" aria-label="原始销售数据">
+        <table role="table" v-else-if="visibleTab === 'rows' && (selectedCategory || auth.showDebugInfo)" class="summary-table mobile-record-list" :aria-label="selectedCategory?.label ?? '原始销售数据'">
           <thead role="rowgroup">
             <tr role="row">
               <th role="columnheader">菜品编码</th>
