@@ -162,10 +162,10 @@ async function createLedger(document: InventoryDocument) {
   const id = account.value.id, token = generation
   busy.value = 'create'
   try {
-    const { ledger: data, receipt } = await createLedgerFromDocument(id, document, controller.signal)
+    const { ledger: data, noticeId } = await createLedgerFromDocument(id, document, controller.signal)
     if (!current(token, id)) return
     applyLedger(data)
-    if (receipt) acknowledgeViewed(receipt, controller.signal, () => current(token, id) && ledger.value?.id === data.id)
+    acknowledgeViewed(noticeId, controller.signal, () => current(token, id) && ledger.value?.id === data.id)
     await loadHistory(token, id)
   } catch (cause) {
     if (current(token, id)) {

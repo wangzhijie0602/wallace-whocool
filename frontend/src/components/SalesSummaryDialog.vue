@@ -39,7 +39,10 @@ async function exportFile(format: 'excel' | 'pdf') {
   <ElDialog class="sales-summary-dialog store-report-dialog responsive-dialog" :model-value="open" title="销售与原材料耗用" width="min(1260px, 96vw)" top="6vh" :close-on-click-modal="false" :show-close="false" destroy-on-close @update:model-value="value => { if (!value) emit('close') }">
     <template #header>
       <div class="summary-header">
-        <div v-if="report && !loading" class="description sales-summary-name"><SavedRecordName v-if="accountId" :key="`${accountId}-${report.record.id}`" :record="report.record" :rename="renameRecord" @renamed="value => emit('renamed', value)" /><span v-else>{{ report.record.name }}</span><br />{{ report.record.startDate }} 至 {{ report.record.endDate }}</div>
+        <div v-if="report && !loading" class="description sales-summary-name">
+          <SavedRecordName v-if="accountId" :key="`${accountId}-${report.record.id}`" :record="report.record" :rename="renameRecord" @renamed="value => emit('renamed', value)" />
+          <span v-else>{{ report.record.name }}</span>
+        </div>
         <div v-if="report && !loading" class="summary-downloads">
           <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportFile('excel')">导出 Excel</ElButton>
           <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportFile('pdf')">导出 PDF</ElButton>

@@ -130,18 +130,20 @@ public class InventoryService {
     }
 
     public InventoryModels.Ledger createLedger(long owner, long accountId, long documentId) {
-        return createLedger(owner, accountId, documentId, null);
+        return createLedgerWithNotice(owner, accountId, documentId, null).ledger();
     }
 
-    /** 创建台账与记录任务关联在同一事务提交，旧调用可省略任务 ID。 */
-    public InventoryModels.Ledger createLedger(long owner, long accountId, long documentId, UUID taskId) {
+    public record CreatedLedger(InventoryModels.Ledger ledger, String noticeId) {}
+
+    /** 创建台账并返回实际提醒 ID。明细任务未成功关联时，台账自身的 ID 就是提醒 ID。 */
+    public CreatedLedger createLedgerWithNotice(long owner, long accountId, long documentId, UUID taskId) {
         return transactions.execute(status -> {
             var account = account(owner, accountId);
             unchanged(account);
             detail(owner, accountId, documentId);
             var saved = data.createLedger(UUID.randomUUID().toString(), owner, accountId, documentId);
-            if (taskId != null) data.linkLedgerTask(owner, accountId, documentId, taskId, saved.id());
-            return ledgerView(saved);
+            boolean linked = taskId != null && data.linkLedgerTask(owner, accountId, documentId, taskId, saved.id()) == 1;
+            return new CreatedLedger(ledgerView(saved), linked ? taskId.toString() : saved.id());
         });
     }
 

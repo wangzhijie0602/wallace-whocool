@@ -240,7 +240,7 @@ onBeforeUnmount(() => {
           我的账号 <span class="count-label">{{ total }} 个</span>
         </h2>
         <ElButton type="primary" :disabled="busy" @click="openEditor()"
-          >添加满意堡账号</ElButton
+          >添加账号</ElButton
         >
         <form
           class="search-controls manyibao-search"

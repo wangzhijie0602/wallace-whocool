@@ -96,10 +96,10 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   const detail = await openedPage
   await expect(detail).toHaveURL(new RegExp(`/marinade/accounts/11/records/${record.id}$`))
   await expect(detail.getByRole('button', { name: /^当前门店：/ })).toHaveCount(0)
-  await expect(detail.getByRole('link', { name: /我的腌制消耗/ })).toHaveAttribute('href', '/marinade?accountId=11')
+  await expect(detail.getByRole('link', { name: /我的腌制消耗/ })).toHaveCount(0)
   await expect(detail.getByRole('heading', { name: /十月末复核/ })).toBeVisible()
   await expect(detail.getByText('已保存', { exact: true })).toHaveCount(0)
-  await expect(detail.getByText(/2026-10-24 至 2026-10-27 · 保存于/)).toBeVisible()
+  await expect(detail.getByText(/2026-10-24 至 2026-10-27 · 保存于/)).toHaveCount(0)
   await detail.getByRole('button', { name: '重命名腌制消耗 十月末复核', exact: true }).click()
   await detail.getByRole('textbox', { name: '腌制消耗名称', exact: true }).fill('十月末腌制复核')
   await detail.getByRole('button', { name: '保存名称', exact: true }).click()

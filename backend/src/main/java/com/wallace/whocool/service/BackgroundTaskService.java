@@ -46,7 +46,8 @@ public class BackgroundTaskService {
     public record Accepted(UUID taskId) { }
     public record Result(JsonNode value, ApiException failure) { }
     public record Notice(String id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
-                         OffsetDateTime finishedAt, boolean unread, String error, Long documentId, String ledgerId, String ledgerName) { }
+                         OffsetDateTime finishedAt, boolean unread, String error, Long documentId, String ledgerId,
+                         String ledgerName, String storeName) { }
     private record Job(UUID id, long owner, long account, Kind kind, String request, String status,
                        String result, String resultRef, int errorStatus, String errorCode, String errorMessage) { }
     private record Output(Object value, String reference) {
@@ -120,7 +121,7 @@ public class BackgroundTaskService {
         return new Accepted(id);
     }
 
-    /** 获取系统消息。盘点列表不发布提醒，未被明细任务关联的近期台账直接用台账记录生成提醒。 */
+    /** 获取系统消息及任务所属门店的显示名称。未关联明细任务的近期台账直接用台账记录生成提醒。 */
     public List<Notice> notices(long owner) {
         var kinds = visibleKinds(owner);
         if (kinds.isEmpty()) return List.of();
@@ -132,8 +133,8 @@ public class BackgroundTaskService {
         arguments.add(owner);
         arguments.add(NOTICE_LIMIT);
         return jdbc.query("""
-            SELECT * FROM (
-                SELECT id::text AS id, account_id, kind, status, created_at, finished_at, read_at, error_message,
+            WITH entries AS (
+                SELECT id::text AS id, owner_id, account_id, kind, status, created_at, finished_at, read_at, error_message,
                     CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id,
                     ledger_id, ledger.name AS ledger_name
                 FROM background_tasks task
@@ -143,21 +144,33 @@ public class BackgroundTaskService {
                 ) ledger ON true
                 WHERE owner_id=? AND kind <> 'INVENTORY_PAGE' AND kind IN (%s)
                 UNION ALL
-                SELECT id, account_id, 'INVENTORY_LEDGER', 'SUCCEEDED', created_at, created_at, notice_read_at, NULL,
+                SELECT id, owner_id, account_id, 'INVENTORY_LEDGER', 'SUCCEEDED', created_at, created_at, notice_read_at, NULL,
                     document_id, id, %s
                 FROM inventory_ledgers saved
                 WHERE ? AND owner_id=? AND created_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
                     AND NOT EXISTS (SELECT 1 FROM background_tasks task WHERE task.ledger_id=saved.id
                         AND task.owner_id=saved.owner_id AND task.account_id=saved.account_id)
-            ) notice
-            ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') OR read_at IS NULL THEN 0 ELSE 1 END,
-                COALESCE(finished_at, created_at) DESC, id DESC LIMIT ?
+            ), notice AS (
+                SELECT * FROM entries
+                ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') OR read_at IS NULL THEN 0 ELSE 1 END,
+                    COALESCE(finished_at, created_at) DESC, id DESC LIMIT ?
+            )
+            SELECT notice.*, coalesce(nullif(store.store_name, ''), nullif(account.remark, ''), account.username) AS store_name
+            FROM notice
+            JOIN manyibao_accounts account ON account.id=notice.account_id AND account.owner_id=notice.owner_id
+            LEFT JOIN LATERAL (
+                SELECT store_name FROM inventory_documents
+                WHERE account_id=notice.account_id AND owner_id=notice.owner_id
+                ORDER BY fetched_at DESC, id DESC LIMIT 1
+            ) store ON true
+            ORDER BY CASE WHEN notice.status IN ('QUEUED', 'RUNNING') OR notice.read_at IS NULL THEN 0 ELSE 1 END,
+                COALESCE(notice.finished_at, notice.created_at) DESC, notice.id DESC
             """.formatted(InventoryMapper.LEDGER_NAME, placeholders, InventoryMapper.LEDGER_NAME), (rs, row) -> new Notice(rs.getString("id"), rs.getLong("account_id"),
                 Kind.valueOf(rs.getString("kind")), rs.getString("status"),
                 rs.getObject("created_at", OffsetDateTime.class), rs.getObject("finished_at", OffsetDateTime.class),
                 rs.getTimestamp("finished_at") != null && rs.getTimestamp("read_at") == null,
                 rs.getString("error_message"), rs.getObject("document_id", Long.class),
-                rs.getString("ledger_id"), rs.getString("ledger_name")), arguments.toArray());
+                rs.getString("ledger_id"), rs.getString("ledger_name"), rs.getString("store_name")), arguments.toArray());
     }
 
     /** 确认当前用户可查看的已完成任务或台账提醒。已读、不可见和未知 ID 均按成功空操作处理。 */

@@ -150,7 +150,7 @@ async function accountAction(command: string) {
     </header>
     <ManyibaoAccountDialog v-if="!standaloneDetail" v-model="stores.managerOpen" />
     <ChangePasswordDialog v-model="passwordOpen" />
-    <main class="workspace">
+    <main class="workspace" :class="{ 'workspace-detail': standaloneDetail }">
       <ElAlert v-if="!standaloneDetail && stores.error" :title="stores.error" type="error" :closable="false" show-icon class="page-alert">
         <ElButton link type="primary" :loading="stores.loading" @click="stores.refresh">重新加载门店</ElButton>
       </ElAlert>

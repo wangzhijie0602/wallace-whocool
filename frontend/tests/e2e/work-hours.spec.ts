@@ -110,7 +110,8 @@ test('首页和主导航可进入工时，上传计算后自动保存并可刷�
   await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^当前门店：/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '账号菜单' })).toBeVisible()
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await expect(page.getByText('已保存', { exact: true })).toHaveCount(0)
+  await expect(page.getByText(/来源：八月考勤\.xlsx/)).toHaveCount(0)
   await expect(page.getByRole('table', { name: '工时汇总', exact: true }).getByRole('columnheader', { name: 'UserId', exact: true })).toHaveCount(0)
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toContainText('4.5')
   await page.screenshot({ path: '../tmp/work-hours-result.png', fullPage: true, animations: 'disabled' })
@@ -119,7 +120,7 @@ test('首页和主导航可进入工时，上传计算后自动保存并可刷�
   expect(state.uploads[0]!.toString()).toMatch(/name="tripleDates"\r\n\r\n\d{4}-\d{2}-24/)
   await page.reload()
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toContainText('员工甲')
-  await page.getByRole('link', { name: '← 我的工时' }).click()
+  await page.goBack()
   await expect(page.getByRole('table', { name: '我的工时', exact: true })).toContainText('八月考勤 工时')
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
   await expect(page.getByRole('link', { name: '打开工时 八月考勤 工时' })).toHaveAttribute('target', '_blank')
@@ -259,8 +260,8 @@ test('时薪自动保存且工资同步，离开前提交，刷新恢复，清�
   await rate.fill('20.25')
   await expect(table.locator('tbody tr').first().getByRole('cell').nth(4)).toHaveText('91.13')
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('91.13')
-  await page.getByRole('link', { name: '← 我的工时' }).click()
-  await expect(page).toHaveURL('/work-hours')
+  await page.getByRole('link', { name: '首页', exact: true }).click()
+  await expect(page).toHaveURL('/')
   expect(state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('20.25')
   await page.goto(`/work-hours/${firstId}`)
   await expect(rate).toHaveValue('20.25')
@@ -272,7 +273,6 @@ test('时薪自动保存且工资同步，离开前提交，刷新恢复，清�
   await expect(table.locator('tbody tr').first().getByRole('cell').nth(4)).toHaveText('—')
   await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates).toEqual([])
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   await expect(table.locator('tfoot').getByRole('cell', { name: /^总工资 / })).toHaveText('0.00')
 })
 
@@ -338,7 +338,7 @@ test('总工时和总工资跨页汇总，并随部门和员工筛选更新', as
 
 test('无效时薪不自动保存，失败保留输入且可重试', async ({ page }) => {
   await page.clock.install()
-  await setup(page, 1)
+  const state = await setup(page, 1)
   let failed = false
   await page.route('**/api/work-hours/*/hourly-rates', route => {
     if (failed) return route.fallback()
@@ -356,7 +356,8 @@ test('无效时薪不自动保存，失败保留输入且可重试', async ({ pa
   await expect(rate).toHaveValue('12.50')
   await expect(rate).toBeEnabled()
   await page.getByRole('button', { name: '重试自动保存', exact: true }).click()
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('12.5')
+  await expect(page.getByRole('button', { name: '重试自动保存', exact: true })).toHaveCount(0)
 })
 
 test('保存期间继续输入时串行提交，旧响应不覆盖新输入', async ({ page }) => {
@@ -375,7 +376,6 @@ test('保存期间继续输入时串行提交，旧响应不覆盖新输入', as
   await rate.fill('1'); await rate.fill('10')
   await rate.press('Enter')
   await rate.blur()
-  await expect(page.getByText('等待自动保存', { exact: true })).toBeVisible()
   expect(requests).toHaveLength(0)
   await page.clock.fastForward(30_000)
   await expect.poll(() => requests.length).toBe(1)
@@ -385,11 +385,13 @@ test('保存期间继续输入时串行提交，旧响应不覆盖新输入', as
   await page.clock.fastForward(30_000)
   expect(requests).toHaveLength(1)
   release()
-  await expect(page.getByText('等待自动保存', { exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => {
+    const key = Object.keys(localStorage).find(value => value.startsWith('wallace-whocool:draft:'))
+    return key ? JSON.parse(localStorage.getItem(key)!).version : undefined
+  })).toBe(1)
   expect(requests).toHaveLength(1)
   await page.clock.fastForward(30_000)
   await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('20')
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   expect(requests.map(request => request.version)).toEqual([0, 1])
   await expect(rate).toHaveValue('20')
 })
@@ -401,12 +403,10 @@ test('工时关闭页面时提交本机草稿，确认保存后清理草稿', as
   const rate = page.getByRole('textbox', { name: '员工甲时薪', exact: true })
   await rate.fill('19.25')
   await token
-  await expect(page.getByText('等待自动保存', { exact: true })).toBeVisible()
   expect(state.reports.get(firstId)!.hourlyRates).toBeUndefined()
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
-  expect(state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('19.25')
-  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('wallace-whocool:draft:')))).toBe(false)
+  await expect.poll(() => state.reports.get(firstId)!.hourlyRates?.[0]?.rate).toBe('19.25')
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('wallace-whocool:draft:')))).toBe(false)
 })
 
 test('店长按每日4与8小时界限折算，填写日薪自动保存，取消后按时薪计算', async ({ page }) => {
@@ -523,11 +523,14 @@ test('工时独立页铺满宽度，手机记录和工时结果改用卡片', as
   await page.goto(`/work-hours/${firstId}`)
   await expect(page.getByRole('table', { name: '工时汇总', exact: true })).toBeVisible()
   const card = (await page.locator('.hours-detail').boundingBox())!
+  const header = (await page.locator('.app-header').boundingBox())!
   const viewport = await page.evaluate(() => document.documentElement.clientWidth)
+  expect(card.y - header.y - header.height).toBe(24)
   expect(card.x).toBe(24)
   expect(card.width).toBe(viewport - 48)
   await page.screenshot({ path: '../tmp/work-hours-full-width.png', fullPage: true, animations: 'disabled' })
-  await page.getByRole('link', { name: '← 我的工时', exact: true }).click()
+  await expect(page.getByRole('link', { name: '← 我的工时', exact: true })).toHaveCount(0)
+  await page.goBack()
   await expect(page.getByRole('table', { name: '我的工时', exact: true })).toBeVisible()
   expect((await page.locator('.workspace').boundingBox())!.width).toBe(1248)
   await page.setViewportSize({ width: 320, height: 780 })
@@ -536,6 +539,9 @@ test('工时独立页铺满宽度，手机记录和工时结果改用卡片', as
   await page.goto(`/work-hours/${firstId}`)
   const summary = page.getByRole('table', { name: '工时汇总', exact: true })
   await expect(summary).toBeVisible()
+  const mobileCard = (await page.locator('.hours-detail').boundingBox())!
+  const mobileHeader = (await page.locator('.app-header').boundingBox())!
+  expect(mobileCard.y - mobileHeader.y - mobileHeader.height).toBe(20)
   expect(await summary.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   await expect(summary.getByRole('textbox', { name: /时薪/ }).first()).toBeVisible()
   for (const label of ['总工时', '总工资']) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import { errorMessage } from '../api/errors'
 import { acknowledgeViewed } from '../api/background-tasks'
@@ -45,9 +45,6 @@ watch(() => [route.params.accountId, route.params.recordId, retry.value] as cons
 
 <template>
   <AppShell>
-    <div class="marinade-detail-back">
-      <RouterLink class="text-link" :to="{ name: 'marinade', query: { accountId: String(route.params.accountId) } }">← 我的腌制消耗</RouterLink>
-    </div>
     <section class="surface marinade-detail" aria-label="每日腌制消耗" :aria-busy="loading">
       <p v-if="loading" role="status">正在读取已保存的销量…</p>
       <ElAlert v-else-if="error" :title="error" type="error" :closable="false" show-icon>
@@ -63,12 +60,9 @@ watch(() => [route.params.accountId, route.params.recordId, retry.value] as cons
 </template>
 
 <style scoped>
-.marinade-detail-back { display: flex; margin-bottom: 20px; }
 .marinade-detail { min-width: 0; }
 .marinade-detail > p { margin: 0; }
 @media (max-width: 760px) {
   .marinade-detail { padding: 16px; }
-  .marinade-detail-back { margin-bottom: 8px; }
-  .marinade-detail-back .text-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
 </style>

@@ -74,11 +74,14 @@ public class InventoryController {
             @PathVariable @Positive long accountId, @PathVariable @Positive long documentId) {
         return tasks.submit(user.id(), accountId, Kind.INVENTORY_DETAIL, documentId);
     }
+    /** 在保留台账响应体的同时，通过回执头返回该台账对应的消息 ID。 */
     @PostMapping("/{documentId}/ledgers")
-    @ResponseStatus(HttpStatus.CREATED)
-    public InventoryModels.Ledger create(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
+    public ResponseEntity<InventoryModels.Ledger> create(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
             @PathVariable @Positive long documentId, @RequestParam(required = false) UUID taskId) {
-        return inventory.createLedger(user.id(), accountId, documentId, taskId);
+        var created = inventory.createLedgerWithNotice(user.id(), accountId, documentId, taskId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .header(BackgroundTaskService.RECEIPT_HEADER, created.noticeId())
+                .body(created.ledger());
     }
     @GetMapping("/ledgers")
     public PageView<InventoryModels.LedgerSummary> ledgers(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,

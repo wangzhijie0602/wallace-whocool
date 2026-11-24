@@ -15,7 +15,7 @@ export function useInventoryLedgerLaunch(onCreated?: (ledger: LedgerSummary) => 
     if (signal.aborted || creatingId.value !== undefined) return
     creatingId.value = item.id
     try {
-      const { ledger, taskId } = await createLedgerFromDocument(accountId, item, signal, noticeId)
+      const { ledger, noticeId: ledgerNoticeId } = await createLedgerFromDocument(accountId, item, signal, noticeId)
       if (signal.aborted) return
 
       onCreated?.(ledger)
@@ -25,7 +25,7 @@ export function useInventoryLedgerLaunch(onCreated?: (ledger: LedgerSummary) => 
       const location = {
         name: 'inventory-ledger',
         params: { accountId, ledgerId: ledger.id },
-        query: taskId ? { notice: taskId } : undefined,
+        query: ledgerNoticeId ? { notice: ledgerNoticeId } : undefined,
       }
       const tab = window.open(router.resolve(location).href, '_blank')
       if (tab) {

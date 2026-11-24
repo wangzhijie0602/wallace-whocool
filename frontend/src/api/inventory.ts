@@ -15,7 +15,7 @@ const root = (account: number) => `/manyibao-accounts/${account}/inventory`
 export const inventoryLedgerPath = (account: number, id: string) => `${root(account)}/ledgers/${id}`
 const options = (signal?: AbortSignal) => ({ signal, timeout: 90000 })
 
-/** 确保盘点明细已缓存，再生成独立台账。返回明细任务回执供结果展示后确认已读。 */
+/** 确保盘点明细已缓存，再生成独立台账。返回实际台账提醒 ID 供结果展示后确认已读。 */
 export async function createLedgerFromDocument(
   account: number, document: Pick<InventoryDocument, 'id' | 'hasDetails'>, signal: AbortSignal, noticeId?: string,
 ) {
@@ -23,8 +23,9 @@ export async function createLedgerFromDocument(
   const taskId = noticeId ?? (receipt && receiptId(receipt))
   if (signal.aborted) throw signal.reason
   document.hasDetails = true
-  const { data: ledger } = await inventoryApi.createLedger(account, document.id, signal, taskId)
-  return { ledger, receipt, taskId }
+  const response = await inventoryApi.createLedger(account, document.id, signal, taskId)
+  // 旧服务端未返回台账回执时，继续使用获取明细的任务 ID。
+  return { ledger: response.data, noticeId: receiptId(response) ?? taskId }
 }
 /** 台账保存和重命名提交读取时的版本，手填数量和逐行备注一并保存。业务数量保留十进制字符串。 */
 export const inventoryApi = {

@@ -13,8 +13,7 @@ const route = useRoute()
 const account = ref<ManyibaoAccount | null>(null), error = ref(''), loading = ref(false)
 const retry = ref(0)
 const originalTitle = document.title
-const receiptController = new AbortController()
-const openedNotices = new Set<string>()
+const displayedLedgerId = ref<string>()
 
 watch(() => [route.params.accountId, retry.value] as const, async ([accountId], _, onCleanup) => {
   if (route.name !== 'inventory-ledger') return
@@ -33,15 +32,19 @@ watch(() => [route.params.accountId, retry.value] as const, async ([accountId], 
 
 function changed(ledger: InventoryLedger) {
   document.title = ledger.name + ' · 盘点台账'
-  const notice = route.query.notice
-  if (typeof notice !== 'string' || !/^[a-f0-9-]{36}$/i.test(notice) || openedNotices.has(notice)) return
-  openedNotices.add(notice)
-  acknowledgeViewed(notice, receiptController.signal, () => route.params.ledgerId === ledger.id && route.query.notice === notice)
+  displayedLedgerId.value = ledger.id
 }
-onBeforeUnmount(() => {
-  receiptController.abort()
-  document.title = originalTitle
-})
+
+// 在同一个台账页面点击铃铛时，路由可能只更新提醒 ID。
+watch([displayedLedgerId, () => route.params.ledgerId, () => route.query.notice],
+  ([displayed, ledgerId, notice], _, onCleanup) => {
+    if (!displayed || displayed !== ledgerId || typeof notice !== 'string' || !/^[a-f0-9-]{36}$/i.test(notice)) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    acknowledgeViewed(notice, request.signal)
+  }, { flush: 'post' })
+
+onBeforeUnmount(() => { document.title = originalTitle })
 </script>
 
 <template>

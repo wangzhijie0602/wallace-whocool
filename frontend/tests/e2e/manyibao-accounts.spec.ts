@@ -127,10 +127,14 @@ async function setup(
   return { releaseSecret: () => releaseSecret?.() }
 }
 
+const accountManager = (page: Page) => page.getByRole('dialog', { name: '管理满意堡账号', exact: true })
+const addAccountButton = (page: Page) => accountManager(page).locator('.table-toolbar')
+  .getByRole('button', { name: '添加账号', exact: true })
+
 async function openAccountManager(page: Page) {
   await page.goto('/')
   await page.getByRole('button', { name: '满意堡账号', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: '管理满意堡账号', exact: true })).toBeVisible()
+  await expect(accountManager(page)).toBeVisible()
   await expect(page).toHaveURL(url => url.pathname === '/')
 }
 
@@ -143,9 +147,7 @@ test('普通用户可从首页进入，添加多个账号、保留或更新密�
     navigationGroup(page, '网站管理'),
   ).toHaveCount(0)
   for (const name of ['第一门店', '第二门店']) {
-    await page
-      .getByRole('button', { name: '添加满意堡账号', exact: true })
-      .click()
+    await addAccountButton(page).click()
     const dialog = page.getByRole('dialog', { name: '添加满意堡账号' })
     await dialog.getByLabel('满意堡账号', { exact: true }).fill(name)
     await dialog.getByLabel('密码', { exact: true }).fill('Original-secret!')
@@ -196,9 +198,7 @@ test('普通用户可从首页进入，添加多个账号、保留或更新密�
 test('重复账号保留表单并显示错误，取消后清空密码', async ({ page }) => {
   await setup(page, { count: 1 })
   await openAccountManager(page)
-  await page
-    .getByRole('button', { name: '添加满意堡账号', exact: true })
-    .click()
+  await addAccountButton(page).click()
   const dialog = page.getByRole('dialog', { name: '添加满意堡账号' })
   await dialog.getByLabel('满意堡账号', { exact: true }).fill('门店-1')
   await dialog.getByLabel('密码', { exact: true }).fill('duplicate-secret')
@@ -208,9 +208,7 @@ test('重复账号保留表单并显示错误，取消后清空密码', async ({
   await expect(dialog).toContainText('你已添加过这个满意堡账号')
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  await page
-    .getByRole('button', { name: '添加满意堡账号', exact: true })
-    .click()
+  await addAccountButton(page).click()
   await expect(dialog.getByLabel('密码', { exact: true })).toHaveValue('')
 })
 
@@ -285,9 +283,7 @@ test('桌面及手机列表与编辑表单无页面横向溢出', async ({ page 
     path: testInfo.outputPath('manyibao-mobile.png'),
     fullPage: true,
   })
-  await page
-    .getByRole('button', { name: '添加满意堡账号', exact: true })
-    .click()
+  await addAccountButton(page).click()
   await expect(
     page
       .getByRole('dialog', { name: '添加满意堡账号' })
@@ -311,7 +307,7 @@ test('桌面及手机列表与编辑表单无页面横向溢出', async ({ page 
 test('地区必填且平铺搜索，城市保存回显并支持省份和直辖市', async ({ page }) => {
   await setup(page)
   await openAccountManager(page)
-  await page.getByRole('button', { name: '添加满意堡账号', exact: true }).click()
+  await addAccountButton(page).click()
   const dialog = page.getByRole('dialog', { name: '添加满意堡账号' })
   await dialog.getByRole('button', { name: '保存账号' }).click()
   const accountBubble = page.getByRole('tooltip').filter({ hasText: '请填写满意堡账号' })

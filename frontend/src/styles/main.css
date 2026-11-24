@@ -326,6 +326,7 @@ h2 {
   margin: 0 auto;
   padding: 0 var(--workspace-gutter) 60px;
 }
+.workspace-detail { padding-block-start: var(--workspace-gutter); }
 /* 独立打开的台账、工时详情铺满可用宽度，列表页保留统一留白。 */
 .app-frame-full .workspace {
   max-width: none;
@@ -835,6 +836,7 @@ fieldset.checkbox-stack {
   color: #be3939;
 }
 .workspace > .inventory-workbook { padding: 24px; }
+.workspace-detail > .inventory-workbook { margin-block-start: 0; }
 .inventory-workbook .section-toolbar { align-items: flex-start; margin-bottom: 22px; }
 .inventory-workbook .inventory-grid-scroll { margin-top: 20px; }
 .inventory-grid thead th { overflow-wrap: anywhere; }
@@ -1028,7 +1030,6 @@ fieldset.checkbox-stack {
   .inventory-search .inventory-advanced-button { min-height: 44px; }
   .inventory-grid-scroll { max-height: 64vh; }
   .workspace > .inventory-workbook-detail {
-    margin-top: 12px;
     padding: 12px;
   }
   .inventory-workbook-detail .section-toolbar { gap: 12px; margin-bottom: 12px; }

@@ -185,7 +185,8 @@ test('标签只显示商品数量，普通商品显示配方耗用，页面按�
   await expect(page.getByRole('button', { name: '查看销售 11-saved-0' })).toHaveText('查看')
   await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
   await expect(page.getByRole('heading', { name: '销售与原材料耗用' })).toHaveCount(0)
-  await expect(page.locator('.sales-summary-dialog .description')).toContainText('2026-10-01 至 2026-10-19')
+  const title = page.locator('.summary-header .sales-summary-name')
+  await expect(title).toHaveText('门店11 销售记录 0')
   await page.getByRole('tab', { name: '已下架', exact: true }).click()
   await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('已下架商品')
   await expect(page.getByRole('table', { name: '原始销售数据' })).toContainText('4')
@@ -194,10 +195,10 @@ test('标签只显示商品数量，普通商品显示配方耗用，页面按�
   await page.getByRole('tab', { name: '无配方 / 待完善', exact: true }).click()
   await expect(page.getByRole('table', { name: '未参与耗用的销售' })).toContainText('无配方商品')
   await expect(page.getByRole('table', { name: '未参与耗用的销售' }).getByRole('columnheader')).toHaveText(['菜品编码', '菜品名称', '销量'])
-  const dates = await page.locator('.summary-header .description').boundingBox()
+  const titleBox = await title.boundingBox()
   const download = await page.getByRole('button', { name: '导出 Excel', exact: true }).boundingBox()
-  expect(Math.abs(dates!.y + dates!.height / 2 - download!.y - download!.height / 2)).toBeLessThan(2)
-  expect(dates!.x + dates!.width).toBeLessThan(download!.x)
+  expect(Math.abs(titleBox!.y + titleBox!.height / 2 - download!.y - download!.height / 2)).toBeLessThan(2)
+  expect(titleBox!.x + titleBox!.width).toBeLessThan(download!.x)
 })
 
 test('独立按钮导出全部Excel和中文PDF，保留分类与精度且不受搜索页签影响', async ({ page }, testInfo) => {

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElPopover } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { acknowledgeViewed, backgroundTasks, taskChangedEvent, taskLabels, taskReadEvent, type TaskNotice } from '../api/background-tasks'
+import { acknowledgeViewed, backgroundTasks, taskChangedEvent, taskLabels, taskReadChannel, taskReadEvent, type TaskNotice } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import { useManyibaoStore } from '../stores/manyibao'
 
@@ -24,6 +24,7 @@ const storeNames = computed(() => new Map(stores.accounts.map(account =>
 )))
 const controller = new AbortController()
 let stream: EventSource | undefined
+let readChannel: BroadcastChannel | undefined
 let poll: number | undefined
 let refreshAgain = false
 const readDuringRefresh = new Set<string>()
@@ -70,10 +71,13 @@ function syncSubscription() {
   }
 }
 
-function applyRead(event: Event) {
-  const id = (event as CustomEvent<string>).detail
+function applyRead(id: string) {
   if (loading.value) readDuringRefresh.add(id)
   notices.value = notices.value.map(item => item.id === id ? { ...item, unread: false } : item)
+}
+
+function applyLocalRead(event: Event) {
+  applyRead((event as CustomEvent<string>).detail)
 }
 
 function showFailure(item: TaskNotice) {
@@ -102,7 +106,11 @@ onMounted(() => {
   poll = window.setInterval(refreshVisible, 15000)
   document.addEventListener('visibilitychange', syncSubscription)
   window.addEventListener(taskChangedEvent, refresh)
-  window.addEventListener(taskReadEvent, applyRead)
+  window.addEventListener(taskReadEvent, applyLocalRead)
+  if ('BroadcastChannel' in window) {
+    readChannel = new BroadcastChannel(taskReadChannel)
+    readChannel.onmessage = ({ data }) => { if (typeof data === 'string') applyRead(data) }
+  }
 })
 onBeforeUnmount(() => {
   controller.abort()
@@ -110,7 +118,8 @@ onBeforeUnmount(() => {
   window.clearInterval(poll)
   document.removeEventListener('visibilitychange', syncSubscription)
   window.removeEventListener(taskChangedEvent, refresh)
-  window.removeEventListener(taskReadEvent, applyRead)
+  window.removeEventListener(taskReadEvent, applyLocalRead)
+  readChannel?.close()
 })
 </script>
 
@@ -138,7 +147,7 @@ onBeforeUnmount(() => {
             <span :class="{ 'task-failed': item.status === 'FAILED' }">{{ labels[item.status] }}</span>
           </div>
           <div class="task-inbox-line task-inbox-meta">
-            <span>{{ storeNames.get(item.accountId) || `门店 ${item.accountId}` }}</span>
+            <span>{{ item.storeName || storeNames.get(item.accountId) || `门店 ${item.accountId}` }}</span>
             <time :datetime="item.finishedAt || item.createdAt">{{ time.format(new Date(item.finishedAt || item.createdAt)) }}</time>
           </div>
           <ElButton v-if="item.status === 'SUCCEEDED'" type="primary" link @click="openResult(item)">{{ item.ledgerId ? '打开台账' : '查看结果' }}</ElButton>

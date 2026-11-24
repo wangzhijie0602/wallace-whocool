@@ -23,6 +23,7 @@ export interface TaskNotice {
   finishedAt: string | null
   unread: boolean
   error: string | null
+  storeName?: string | null
   documentId?: number
   ledgerId?: string | null
   ledgerName?: string | null
@@ -30,6 +31,7 @@ export interface TaskNotice {
 
 export const taskChangedEvent = 'background-tasks:changed'
 export const taskReadEvent = 'background-tasks:read'
+export const taskReadChannel = 'background-tasks-read'
 const endpoint = '/background-tasks'
 const apiRoot = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
@@ -68,6 +70,12 @@ export function acknowledgeViewed(receipt: TaskReceipt | string | undefined, sig
       await backgroundTasks.read(id, signal)
       if (signal.aborted) return
       window.dispatchEvent(new CustomEvent(taskReadEvent, { detail: id }))
+      // 独立台账可以在另一个标签页打开，已读确认也要更新发起页的徽标。
+      if ('BroadcastChannel' in window) {
+        const channel = new BroadcastChannel(taskReadChannel)
+        channel.postMessage(id)
+        channel.close()
+      }
     } catch {
       // 已读写入失败时保留提醒，用户仍能重新打开结果。
     }

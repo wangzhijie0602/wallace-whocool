@@ -20,7 +20,6 @@ const tabs = computed(() => [
 ] as const)
 const selectedTab = ref<(typeof tabs.value)[number]['id']>('consumption')
 const tabId = useId()
-const savedAt = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' })
 const exporting = ref(false), exportError = ref('')
 let active = true
 onBeforeUnmount(() => { active = false })
@@ -64,12 +63,9 @@ async function exportExcel() {
     <div class="marinade-result-heading">
       <div v-if="fromHistory" class="marinade-history-heading">
         <h1 :aria-label="result.record.name"><slot name="record-title">{{ result.record.name }}</slot></h1>
-        <p>{{ result.record.startDate }} 至 {{ result.record.endDate }} · 保存于
-          <time :datetime="result.record.savedAt">{{ savedAt.format(new Date(result.record.savedAt)) }}</time>
-        </p>
       </div>
       <p v-else class="marinade-record-label">
-        {{ result.record.name }}<br />{{ result.record.startDate }} 至 {{ result.record.endDate }}
+        {{ result.record.name }}
       </p>
       <ElButton :loading="exporting" :disabled="!report.days.length" @click="exportExcel">导出 Excel</ElButton>
     </div>
@@ -155,7 +151,6 @@ async function exportExcel() {
 .marinade-result-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .marinade-history-heading { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .marinade-history-heading h1 { margin: 0; font-size: 22px; line-height: 1.6; }
-.marinade-history-heading p { margin: 10px 0 0; color: #75827b; font-size: 13px; line-height: 1.8; }
 .marinade-result > p, .marinade-record-label { margin: 0; color: #687d70; }
 .marinade-record-label { overflow-wrap: anywhere; font-size: 14px; }
 .marinade-result-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 12px; border-bottom: 1px solid #e0e7df; }

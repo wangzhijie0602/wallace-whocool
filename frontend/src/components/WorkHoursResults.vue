@@ -10,7 +10,7 @@ import { notifyWorkHoursChanged } from '../utils/work-hours-events'
 import type { WorkHoursDetail, WorkHoursPerson, WorkHoursHourlyRates } from '../types/work-hours'
 
 const props = defineProps<{ report: WorkHoursDetail }>()
-const emit = defineEmits<{ 'rate-status': [status: string]; 'rates-saved': [value: WorkHoursHourlyRates]; 'total-hours': [value: string]; 'total-subsidy': [value: string | null] }>()
+const emit = defineEmits<{ 'rates-saved': [value: WorkHoursHourlyRates]; 'total-hours': [value: string]; 'total-subsidy': [value: string | null] }>()
 type Tab = 'summary' | 'subsidy' | 'night' | 'triple' | 'daily' | 'pairs' | 'anomalies' | 'source'
 type DisplayRow = Record<string, string | number>
 const tab = ref<Tab>('summary'), page = ref(1)
@@ -148,7 +148,7 @@ const autosave = useDraftAutosave({
     })
   },
 })
-const { dirty: ratesDirty, saving: ratesSaving, error: ratesError, conflict, storageError, reloadServer } = autosave
+const { saving: ratesSaving, error: ratesError, conflict, storageError, reloadServer } = autosave
 function initializeRates() {
   hourlyRates.value = Object.fromEntries((props.report.hourlyRates || []).map(row => [personKey(row.employee), row.rate]))
   managers.value = Object.fromEntries((props.report.hourlyRates || []).map(row => [personKey(row.employee), !!row.manager]))
@@ -156,7 +156,6 @@ function initializeRates() {
   autosave.open(`work-hours:${props.report.record.id}`, props.report.hourlyRatesVersion || 0)
 }
 watch(() => props.report.record.id, initializeRates, { immediate: true })
-watch([ratesDirty, ratesSaving, ratesError], () => emit('rate-status', ratesSaving.value ? '正在自动保存' : ratesError.value ? '自动保存失败' : ratesDirty.value ? '等待自动保存' : '已保存'), { immediate: true })
 watch(rawRates, autosave.changed)
 onBeforeRouteLeave(autosave.leave)
 onBeforeRouteUpdate((to, from) => {

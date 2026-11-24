@@ -569,7 +569,7 @@ test('account management stays in demand and preserves selection until active ac
   await editor.getByRole('button',{name:'保存账号',exact:true}).click()
   await expect(editor).not.toBeVisible()
   await expect(storeSelector(page)).toHaveText('新备注')
-  await manager.getByRole('button',{name:'添加满意堡账号',exact:true}).click()
+  await manager.locator('.table-toolbar').getByRole('button',{name:'添加账号',exact:true}).click()
   const add=page.getByRole('dialog',{name:'添加满意堡账号',exact:true})
   await add.getByLabel('满意堡账号',{exact:true}).fill('store-new')
   await add.getByLabel('密码',{exact:true}).fill('test-password')

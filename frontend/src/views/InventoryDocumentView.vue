@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import { inventoryApi, type InventorySnapshot } from '../api/inventory'
@@ -13,7 +13,6 @@ const accountId = computed(() => Number(route.params.accountId))
 const documentId = computed(() => Number(route.params.documentId))
 const noticeId = computed(() => typeof route.query.notice === 'string' && /^[a-f0-9-]{36}$/i.test(route.query.notice)
   ? route.query.notice : undefined)
-const back = computed(() => ({ name: 'inventory', query: { accountId: accountId.value, view: 'fetch' } }))
 const snapshot = shallowRef<InventorySnapshot>()
 const loading = ref(false)
 const error = ref('')
@@ -33,9 +32,7 @@ watch(() => [accountId.value, documentId.value, noticeId.value, retry.value] as 
     if (request.signal.aborted) return
     snapshot.value = response.data
     // 消息可能对应同一盘点单的较早任务，展示后确认本次点击的那条。
-    if (notice) {
-      acknowledgeViewed(notice, request.signal, () => Boolean(snapshot.value))
-    }
+    acknowledgeViewed(notice ?? response, request.signal, () => Boolean(snapshot.value))
   } catch (cause) {
     if (!request.signal.aborted) error.value = errorMessage(cause)
   } finally {
@@ -48,13 +45,9 @@ watch(() => [accountId.value, documentId.value, noticeId.value, retry.value] as 
   <AppShell>
     <section class="surface table-surface inventory-list-panel" aria-labelledby="inventory-document-title" :aria-busy="loading">
       <div class="table-toolbar">
-        <div>
-          <h1 id="inventory-document-title">盘点明细</h1>
-          <p v-if="snapshot" class="description">{{ snapshot.info.storeName }} · {{ snapshot.info.busiDate }} · {{ snapshot.info.billNo }}</p>
-        </div>
-        <div class="inventory-row-actions">
-          <RouterLink :to="back">返回盘点列表</RouterLink>
-          <ElButton v-if="snapshot" type="primary" :loading="creatingId !== undefined" :aria-busy="creatingId !== undefined"
+        <h1 id="inventory-document-title">盘点明细</h1>
+        <div v-if="snapshot" class="inventory-row-actions">
+          <ElButton type="primary" :loading="creatingId !== undefined" :aria-busy="creatingId !== undefined"
             @click="openDocument(accountId, { id: documentId, hasDetails: true }, controller.signal, noticeId)">生成台账</ElButton>
         </div>
       </div>
@@ -88,7 +81,5 @@ watch(() => [accountId.value, documentId.value, noticeId.value, retry.value] as 
 
 <style scoped>
 .table-toolbar h1 { margin: 0; font-size: 20px; }
-.table-toolbar .description { margin-block-end: 0; overflow-wrap: anywhere; }
-.table-toolbar .inventory-row-actions { flex-wrap: wrap; }
 .inventory-list-state .el-button { margin-block-start: 12px; }
 </style>

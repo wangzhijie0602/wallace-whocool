@@ -92,7 +92,7 @@ function book(
 }
 async function setup(
   page: Page,
-  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string; hidePrices?: boolean } = {},
+  options: { delayFirstStore?: boolean; failFirstFetch?: boolean; failFirstDelete?: boolean; exportRows?: number; referencePrice?: string; hidePrices?: boolean; ledgerNotice?: boolean } = {},
 ) {
   const documents = new Map(
     accounts.map((account) => [
@@ -253,7 +253,10 @@ async function setup(
         const value = book(account, ++serial, row)
         if (options.referencePrice) value.rows.forEach(item => { item.referencePrice = options.referencePrice })
         books.get(account)!.unshift(value)
-        return route.fulfill({ status: 201, json: value })
+        return route.fulfill({
+          status: 201, json: value,
+          headers: options.ledgerNotice ? { 'X-Background-Task': value.id } : undefined,
+        })
       }
       return route.fulfill({ json: { info: row, rows: [material(account)] } })
     }
@@ -807,39 +810,57 @@ for (const width of [1099, 360]) {
 }
 
 for (const width of [1099, 360]) {
-  test(`缓存明细生成的台账在 ${width}px 视口从系统消息直达`, async ({ page }) => {
+  test(`缓存明细生成的台账在 ${width}px 视口自动已读并显示门店名称`, async ({ page }) => {
     await page.setViewportSize({ width, height: 901 })
-    const { books } = await setup(page)
+    const { books } = await setup(page, { ledgerNotice: true })
     const count = books.get(11)!.length
     let read = false
-    await page.route('**/api/background-tasks', route => {
+    await page.context().route('**/api/background-tasks', route => {
       const ledger = books.get(11)!.length > count ? books.get(11)![0] : undefined
       return route.fulfill({ json: ledger ? [{
         id: ledger.id, accountId: 11, kind: 'INVENTORY_LEDGER', status: 'SUCCEEDED',
         createdAt: ledger.createdAt, finishedAt: ledger.createdAt, unread: !read, error: null,
-        ledgerId: ledger.id, ledgerName: ledger.name,
+        ledgerId: ledger.id, ledgerName: ledger.name, storeName: '门店A',
       }] : [] })
     })
-    await page.route('**/api/background-tasks/*/read', route => {
+    await page.context().route('**/api/background-tasks/*/read', route => {
       expect(route.request().url()).toContain(books.get(11)![0]!.id)
       read = true
       return route.fulfill({ status: 204 })
+    })
+    let releaseLedger = () => {}
+    const ledgerGate = new Promise<void>(resolve => { releaseLedger = resolve })
+    await page.context().route('**/api/manyibao-accounts/11/inventory/ledgers/*', async route => {
+      await ledgerGate
+      await route.fallback()
     })
     await page.goto('/inventory?accountId=11&view=fetch')
     const opened = page.waitForEvent('popup')
     await page.getByRole('button', { name: '生成台账', exact: true }).first().click()
     const ledgerTab = await opened
     const ledger = books.get(11)![0]!
-    await expect(ledgerTab).toHaveURL(url => url.pathname.endsWith('/ledgers/' + ledger.id))
-    await ledgerTab.close()
-    const bell = page.getByRole('button', { name: '系统消息，1 条未读' })
+    await ledgerTab.setViewportSize({ width, height: 901 })
+    try {
+      await expect(ledgerTab).toHaveURL(url =>
+        url.pathname.endsWith('/ledgers/' + ledger.id) && url.searchParams.get('notice') === ledger.id)
+      await expect(page.getByRole('button', { name: '系统消息，1 条未读' })).toBeVisible()
+      expect(read).toBe(false)
+    } finally {
+      releaseLedger()
+    }
+    await expect.poll(() => read).toBe(true)
+    // 原页面无需重开铃铛就会收到另一个标签页的已读确认。
+    const bell = page.getByRole('button', { name: '系统消息', exact: true })
     await expect(bell).toBeVisible()
+    await ledgerTab.getByRole('button', { name: '系统消息', exact: true }).click()
+    const ledgerMessages = ledgerTab.getByRole('region', { name: '系统消息' })
+    await expect(ledgerMessages.getByText('门店A', { exact: true })).toBeVisible()
+    await ledgerTab.close()
     await bell.click()
     const messages = page.getByRole('region', { name: '系统消息' })
     await expect(messages.getByText(ledger.name, { exact: true })).toBeVisible()
     await messages.getByRole('button', { name: '打开台账' }).click()
     await expect(page).toHaveURL(url => url.pathname.endsWith('/ledgers/' + ledger.id))
-    await expect.poll(() => read).toBe(true)
     expect(books.get(11)).toHaveLength(count + 1)
   })
 }
@@ -875,7 +896,8 @@ for (const width of [1099, 360]) {
     await page.getByRole('region', { name: '系统消息' }).getByRole('button', { name: '查看结果' }).click()
     await expect(page).toHaveURL(url => url.pathname === `/inventory/accounts/22/documents/${document.id}`)
     await expect(page.getByRole('heading', { name: '盘点明细' })).toBeVisible()
-    await expect(page.getByText(document.billNo, { exact: false })).toBeVisible()
+    await expect(page.getByRole('link', { name: '返回盘点列表' })).toHaveCount(0)
+    await expect(page.getByText(document.billNo, { exact: false })).toHaveCount(0)
     await expect(page.getByRole('table', { name: '盘点物料' })).toContainText(material(22).name)
     await expect(page.getByRole('dialog', { name: '获取盘点明细', exact: true })).toHaveCount(0)
     await expect.poll(() => reads).toBe(1)
@@ -895,8 +917,8 @@ for (const width of [1099, 360]) {
     } else {
       await ledger.close()
     }
-    await page.getByRole('link', { name: '返回盘点列表' }).click()
-    await expect(page).toHaveURL(url => url.searchParams.get('accountId') === '22' && url.searchParams.get('view') === 'fetch')
+    await page.goBack()
+    await expect(page).toHaveURL('/inventory?accountId=11&view=ledgers')
     await page.getByRole('button', { name: /系统消息/ }).click()
     const messages = page.getByRole('region', { name: '系统消息' })
     await expect(messages.getByText(linked!.name, { exact: true })).toBeVisible()
@@ -1217,6 +1239,9 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
   await expect(page.getByRole('textbox', { name: '搜索物料' })).toBeVisible()
   await expect(page.getByRole('button', { name: /^(网页台账|盘点原始数据)$/ })).toHaveCount(0)
   await page.setViewportSize({ width: 1227, height: 900 })
+  const workbook = (await page.locator('.inventory-workbook').boundingBox())!
+  const header = (await page.locator('.app-header').boundingBox())!
+  expect(workbook.y - header.y - header.height).toBe(24)
   const grid = page.getByRole('table', { name: '盘点台账', exact: true })
   const advanced = page.getByRole('button', { name: /^(展开|收起)高级列$/ })
   await expect(advanced).toHaveAttribute('aria-expanded', 'false')
@@ -1294,6 +1319,9 @@ test('手机按物料显示可编辑台账卡片，切换桌面保留编辑', as
   await page.goto(ledgerPage)
   const cards = page.getByRole('region', { name: '盘点台账物料' })
   await expect(cards.getByRole('article')).toHaveCount(4)
+  const workbook = (await page.locator('.inventory-workbook').boundingBox())!
+  const header = (await page.locator('.app-header').boundingBox())!
+  expect(workbook.y - header.y - header.height).toBe(20)
   await expect(page.getByRole('table', { name: '盘点台账', exact: true })).toHaveCount(0)
   const first = cards.getByRole('article').first()
   await expect(first.getByRole('heading')).toHaveText('鸡肉A')
