@@ -1234,7 +1234,7 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
   for (const width of [2560, 1920, 1440, 1280, 1230, 1024]) {
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(
-      () => page.evaluate(() => document.documentElement.scrollWidth),
+      () => page.evaluate(() => window.document.documentElement.scrollWidth),
       { message: `${width}px 视口下页面应无横向溢出` },
     ).toBeLessThanOrEqual(width)
     const wrapper = page.locator('.inventory-grid-scroll')
