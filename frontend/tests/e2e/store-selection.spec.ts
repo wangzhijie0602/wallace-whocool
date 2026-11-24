@@ -26,7 +26,7 @@ async function setup(page: Page) {
       const items = (stores.get(userId!) || []).map(id => ({ id, username: `store-${id}`, remark: `门店${id}`, createdAt: '', updatedAt: '' }))
       return route.fulfill({ json: { items, total: items.length } })
     }
-    const query = path.match(/^\/manyibao-accounts\/(\d+)\/(inventory\/ledgers|demand\/records|demand\/query|scrap\/query|sales)$/)
+    const query = path.match(/^\/manyibao-accounts\/(\d+)\/(inventory\/ledgers|demand\/(?:records|query)|scrap\/(?:records|query)|sales)$/)
     if (query) {
       calls.push({ module: query[2]!, account: Number(query[1]) })
       return route.fulfill({ json: { items: [], total: 0, page: 1, size: query[2] === 'demand/query' ? 30 : 10 } })
@@ -52,11 +52,15 @@ test('顶部选择在各页面共用，刷新和新标签页恢复同一门店',
   await expect(selector(page)).toHaveAttribute('data-store-id', '11')
   await selectStore(page, '22')
   await test.step('各模块沿用当前门店', async () => {
-    for (const [name, module] of [['要货', 'demand/records'], ['报废', 'scrap/query'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
+    for (const [name, module] of [['要货', 'demand/records'], ['报废', 'scrap/records'], ['销售', 'sales'], ['盘点', 'inventory/ledgers']]) {
       await navigateFromHeader(page, '店铺运营', name)
       await expect(selector(page)).toHaveAttribute('data-store-id', '22')
       await expect.poll(() => fixture.calls.at(-1)).toEqual({ module, account: 22 })
       await expect(page.locator('main select')).toHaveCount(0)
+      if (module === 'scrap/records') {
+        await page.getByRole('tab', { name: '报废', exact: true }).click()
+        await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'scrap/query', account: 22 })
+      }
     }
     expect(fixture.listings()).toBe(1)
     await expect(page.getByRole('menuitem', { name: '请选择门店', exact: true })).toHaveCount(0)

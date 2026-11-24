@@ -1203,6 +1203,8 @@ test('保存为 PDF 下载含中文和全部物料的多页文件，搜索不会
 })
 
 test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸且表格内部滚动', async ({ page }, testInfo) => {
+  // 同一台账连续检查六种桌面视口并截图，单项布局断言仍使用默认等待时限。
+  test.setTimeout(60_000)
   await setup(page, { exportRows: 24 })
   await page.goto(ledgerPage)
   await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
@@ -1231,9 +1233,15 @@ test('独立台账铺满页面，工具栏与表格对齐，桌面宽屏拉伸�
   const cellWidths: Record<number, number> = {}
   for (const width of [2560, 1920, 1440, 1280, 1230, 1024]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect.poll(() => page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expect.poll(
+      () => page.evaluate(() => document.documentElement.scrollWidth),
+      { message: `${width}px 视口下页面应无横向溢出` },
+    ).toBeLessThanOrEqual(width)
     const wrapper = page.locator('.inventory-grid-scroll')
-    await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(width < 1624)
+    await expect.poll(
+      () => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth + 1),
+      { message: `${width}px 视口下台账表格应按可用宽度决定是否内部滚动` },
+    ).toBe(width < 1624)
     const card = (await page.locator('.inventory-workbook').boundingBox())!
     const viewport = await page.evaluate(() => window.document.documentElement.clientWidth)
     const gutter = 24
