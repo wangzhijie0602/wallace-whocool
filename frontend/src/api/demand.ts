@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import { http } from './http'
 import { backgroundPost } from './background-tasks'
 import type { DemandLedger, DemandPage, DemandSavedRecord, DemandSnapshot, DemandSummary } from '../types/demand'
@@ -23,6 +24,23 @@ export const demandApi = {
     )
     if ('summary' in response.data) return { ...response, data: response.data.summary, ledger: response.data.ledger }
     return { ...response, data: response.data, ledger: null }
+  },
+  /** 下载单张司机货单的原始 PDF。二进制响应模式下仍保留服务端的 JSON 错误文案。 */
+  downloadDriverPdf: async (account: number, deliveryId: string, signal?: AbortSignal) => {
+    try {
+      return await http.post<Blob>(`/manyibao-accounts/${account}/demand/deliveries/${encodeURIComponent(deliveryId)}/pdf`,
+        null, { responseType: 'blob', signal, timeout: 90000 })
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.data instanceof Blob && error.response.data.type.includes('json')) {
+        const body = await error.response.data.text()
+        try {
+          error.response.data = JSON.parse(body)
+        } catch {
+          // 无法解析时由调用方按通用接口错误展示。
+        }
+      }
+      throw error
+    }
   },
   query: (account: number, page: number, signal?: AbortSignal, month?: string | null, dateRange?: [string, string] | null) =>
     http.post<DemandPage>(`/manyibao-accounts/${account}/demand/query`, null, {

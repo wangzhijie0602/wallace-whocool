@@ -46,6 +46,9 @@ public final class ScrapModels {
     public record Goods(String materialId, String code, String name, String unit,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal quantity,
             @JsonSerialize(using=PlainDecimalSerializer.class) BigDecimal amount, int missingAmountLines) { }
+    public record SavedRecord(long id, String name, long version, OffsetDateTime savedAt, LocalDate startDate,
+            LocalDate endDate, int orderCount, int lineCount, List<String> billDates) { }
+
     public record Summary(int billCount, int lineCount, int cachedCount, int fetchedCount,
             List<Goods> goods, List<Source> sources) { }
 }

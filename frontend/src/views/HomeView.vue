@@ -3,8 +3,10 @@ import { computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import AppShell from '../layouts/AppShell.vue'
 import { canAccessRoute } from '../router'
+import { useManyibaoStore } from '../stores/manyibao'
 
 const router = useRouter()
+const stores = useManyibaoStore()
 const groups = [
   {
     label: '店铺运营',
@@ -38,10 +40,6 @@ const visibleGroups = computed(() => groups.map(group => ({
   items: group.items.filter(item => canAccessRoute(router.resolve({ name: item.name }).meta)),
 })).filter(group => group.items.length > 0))
 
-const accountLinks = [
-  { label: '满意堡账号', name: 'manyibao-accounts', icon: 'M3 9l2-5h14l2 5v2a2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0M5 13v7h14v-7m-9 7v-4h4v4' },
-  { label: '个人主页', name: 'profile', icon: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm4 13v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2' },
-]
 </script>
 
 <template>
@@ -63,9 +61,13 @@ const accountLinks = [
         </section>
       </div>
       <nav class="account-links" aria-label="账号快捷入口">
-        <RouterLink v-for="item in accountLinks" :key="item.name" :to="{ name: item.name }">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
-          <span>{{ item.label }}</span>
+        <button type="button" aria-haspopup="dialog" @click="stores.managerOpen = true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l2-5h14l2 5v2a2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0M5 13v7h14v-7m-9 7v-4h4v4" /></svg>
+          <span>满意堡账号</span>
+        </button>
+        <RouterLink :to="{ name: 'profile' }">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm4 13v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /></svg>
+          <span>个人主页</span>
         </RouterLink>
       </nav>
     </section>
@@ -152,11 +154,20 @@ const accountLinks = [
   font-size: 14px;
 }
 
-.account-links a {
+.account-links :is(a, button) {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
   gap: 6px;
+}
+
+.account-links button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .directory-link:hover,
@@ -165,13 +176,12 @@ const accountLinks = [
   background: #e7f0e8;
 }
 
-.account-links a:hover,
-.account-links a:focus-visible,
+.account-links :is(a, button):is(:hover, :focus-visible),
 .directory-link:is(:hover, :focus-visible) .link-arrow {
   color: var(--el-color-primary);
 }
 
-.home-directory a:focus-visible {
+.home-directory :is(a, button):focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;
 }

@@ -5,14 +5,12 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
-  ElDrawer,
   ElMessage,
   ElMessageBox,
   ElPagination,
   ElTooltip,
 } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
-import InventoryEditor from '../components/InventoryEditor.vue'
 import InventoryLedgerName from '../components/InventoryLedgerName.vue'
 import NewTabIcon from '../components/NewTabIcon.vue'
 import { inventoryChannel, notifyLedgerChanged } from '../utils/inventory-events'
@@ -20,12 +18,12 @@ import { useManyibaoStore } from '../stores/manyibao'
 import {
   inventoryApi,
   type InventoryDocument,
-  type InventoryLedger,
   type LedgerSummary,
 } from '../api/inventory'
 import { errorMessage } from '../api/errors'
 import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
 import { useMediaQuery } from '../composables/useMediaQuery'
+import { useInventoryLedgerLaunch } from '../composables/useInventoryLedgerLaunch'
 
 const tapTooltips = useMediaQuery('(max-width: 760px), (hover: none)')
 type Panel = 'ledgers' | 'fetch'
@@ -42,9 +40,7 @@ const histories = ref<LedgerSummary[]>([]),
   historyTotal = ref(0),
   historyPage = ref(1)
 const deletingId = ref('')
-const editorVisible = ref(false),
-  editor = ref<InstanceType<typeof InventoryEditor> | null>(null)
-const editorDocument = ref<InventoryDocument>()
+const { creatingId, openDocument } = useInventoryLedgerLaunch(updateLedgerName)
 let generation = 0
 let disposed = false
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel(inventoryChannel) : null
@@ -64,14 +60,6 @@ function resetRequests() {
   historyTotal.value = 0
   error.value = ''
 }
-async function confirmClose() {
-  return (
-    !editorVisible.value || !editor.value || (await editor.value.confirmClose())
-  )
-}
-async function beforeClose(done: () => void) {
-  if (await confirmClose()) done()
-}
 async function updateLocation() {
   await router.replace({
     query: {
@@ -81,8 +69,7 @@ async function updateLocation() {
   })
 }
 async function selectPanel(value: Panel) {
-  if (panel.value === value || !(await confirmClose())) return
-  editorVisible.value = false
+  if (panel.value === value) return
   resetRequests()
   panel.value = value
   documentPage.value = 1
@@ -140,10 +127,6 @@ async function loadPanel() {
     if (current(token, id, selectedPanel)) loading.value = false
   }
 }
-function openDocument(document: InventoryDocument) {
-  editorDocument.value = document
-  editorVisible.value = true
-}
 function ledgerLocation(summary: Pick<LedgerSummary, 'id' | 'accountId'>) {
   return { name: 'inventory-ledger', params: { accountId: summary.accountId, ledgerId: summary.id } }
 }
@@ -192,21 +175,7 @@ async function deleteLedger(item: LedgerSummary) {
     }
   } finally { deletingId.value = '' }
 }
-async function editorChanged(value: InventoryLedger) {
-  if (account.value?.id !== value.accountId) return
-  const document = documents.value.find((item) => item.id === value.documentId)
-  if (document && !document.ledgers.some((item) => item.id === value.id))
-    document.ledgers.unshift({ id: value.id, name: value.name })
-  if (panel.value === 'ledgers') await loadPanel()
-}
-function clearEditor() {
-  editorDocument.value = undefined
-}
-async function closeEditor() {
-  if (await confirmClose()) editorVisible.value = false
-}
 watch(() => account.value?.id, async id => {
-  editorVisible.value = false
   resetRequests()
   const token = generation
   documentPage.value = 1
@@ -233,7 +202,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppShell :before-store-change="confirmClose">
+  <AppShell>
     <div class="inventory-subnav" role="tablist" aria-label="盘点子页面">
       <ElButton
         role="tab"
@@ -414,7 +383,10 @@ onBeforeUnmount(() => {
                   <ElButton
                     text
                     type="primary"
-                    @click="openDocument(item)"
+                    :loading="creatingId === item.id"
+                    :aria-busy="creatingId === item.id"
+                    :disabled="creatingId !== undefined && creatingId !== item.id"
+                    @click="openDocument(account.id, item, controller.signal)"
                     >生成台账</ElButton
                   >
                 </div>
@@ -434,27 +406,5 @@ onBeforeUnmount(() => {
         />
       </div>
     </section>
-    <ElDrawer
-      v-model="editorVisible"
-      class="store-operation-drawer"
-      title="盘点操作"
-      size="min(1400px, 96vw)"
-      destroy-on-close
-      :close-on-click-modal="false"
-      :before-close="beforeClose"
-      @closed="clearEditor"
-    >
-      <InventoryEditor
-        v-if="editorVisible && account && editorDocument"
-        ref="editor"
-        :key="`${account.id}-${editorDocument.id}`"
-        :account="account"
-        :document="editorDocument"
-        @changed="editorChanged"
-      />
-      <template #footer
-        ><ElButton @click="closeEditor">关闭</ElButton></template
-      >
-    </ElDrawer>
   </AppShell>
 </template>

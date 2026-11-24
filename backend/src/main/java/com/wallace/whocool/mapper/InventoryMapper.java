@@ -43,6 +43,16 @@ public interface InventoryMapper {
     @Select(value = "INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,raw_source_json,source_store_id,source_remote_id,source_store_name,inventory_date) SELECT #{id},#{owner},#{account},#{document},raw_detail_json,store_id,remote_id,store_name,busi_date FROM inventory_documents WHERE id=#{document} AND owner_id=#{owner} AND account_id=#{account} RETURNING " + LEDGER, affectData = true)
     InventoryLedger createLedger(@Param("id") String id, @Param("owner") long owner, @Param("account") long account,
             @Param("document") long document);
+    /** 只关联本账号、同一盘点单的成功任务。重复生成时保留首次关联。 */
+    @Update("""
+        UPDATE background_tasks SET ledger_id=#{ledger}
+        WHERE id=#{task} AND owner_id=#{owner} AND account_id=#{account}
+            AND kind='INVENTORY_DETAIL' AND status='SUCCEEDED' AND ledger_id IS NULL
+            AND request=to_jsonb(CAST(#{document} AS bigint))
+        """)
+    int linkLedgerTask(@Param("owner") long owner, @Param("account") long account,
+            @Param("document") long document, @Param("task") java.util.UUID task, @Param("ledger") String ledger);
+
     @Select("SELECT " + LEDGER + " FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
     InventoryLedger ledger(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);
     @Select("SELECT id,account_id,document_id,version,created_at,updated_at," + LEDGER_METADATA + " FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} ORDER BY updated_at DESC,id LIMIT #{size} OFFSET #{offset}")

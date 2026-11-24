@@ -10,6 +10,7 @@ export const taskLabels = {
   INVENTORY_PAGE: '获取盘点单',
   INVENTORY_SYNC: '同步盘点单',
   INVENTORY_DETAIL: '获取盘点明细',
+  INVENTORY_LEDGER: '生成台账',
   SCRAP_SUMMARY: '报废汇总',
 } as const
 
@@ -23,6 +24,8 @@ export interface TaskNotice {
   unread: boolean
   error: string | null
   documentId?: number
+  ledgerId?: string | null
+  ledgerName?: string | null
 }
 
 export const taskChangedEvent = 'background-tasks:changed'

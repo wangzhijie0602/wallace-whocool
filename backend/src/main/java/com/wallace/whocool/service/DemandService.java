@@ -41,6 +41,22 @@ public class DemandService {
             return result;
         });
     }
+    /** PDF 只允许下载本账号已查询的司机货单，返回前再次确认账号凭据仍有效。 */
+    public DriverPdf downloadDriverPdf(long owner, long accountId, String deliveryId) {
+        var account = accounts.find(owner, accountId);
+        if (account == null) throw missing();
+        var document = documents.document(owner, accountId, deliveryId);
+        if (document == null || !document.info().usesDriverDetails()) throw missing();
+        String password = cipher.decrypt(owner, account.username(), account.passwordCiphertext());
+        byte[] bytes = gateway.driverPdf(account, password, document.info());
+        unchanged(account, accounts.find(owner, accountId));
+        String orderNo = document.billNo().replaceAll("[^\\p{L}\\p{N}._-]", "_");
+        return new DriverPdf("门店送货单_" + orderNo + ".pdf", bytes);
+    }
+
+    /** 已校验的原始 PDF 响应字节和供浏览器使用的文件名。 */
+    public record DriverPdf(String filename, byte[] bytes) { }
+
     static void unchanged(ManyibaoAccount before,ManyibaoAccount current) {
         if (current==null) throw missing();
         if (!current.username().equals(before.username()) || !current.passwordCiphertext().equals(before.passwordCiphertext()))

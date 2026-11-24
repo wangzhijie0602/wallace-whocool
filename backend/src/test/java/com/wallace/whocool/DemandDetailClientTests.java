@@ -2,7 +2,15 @@ package com.wallace.whocool;
 
 import com.sun.net.httpserver.HttpServer;
 import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.controller.DemandController;
+import com.wallace.whocool.entity.DemandDocument;
 import com.wallace.whocool.entity.ManyibaoAccount;
+import com.wallace.whocool.mapper.DemandMapper;
+import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.security.SessionPrincipal;
+import com.wallace.whocool.service.DemandGateway;
+import com.wallace.whocool.service.DemandService;
+import com.wallace.whocool.service.ManyibaoPasswordCipher;
 import com.wallace.whocool.service.ManyibaoClient;
 import com.wallace.whocool.service.ManyibaoResponseParser;
 import com.wallace.whocool.vo.DemandModels;
@@ -14,8 +22,11 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.MediaType;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class DemandDetailClientTests {
     final JsonMapper json=JsonMapper.builder().build();
@@ -146,10 +157,75 @@ class DemandDetailClientTests {
         }
     }
 
+    @Test
+    void downloadsDriverPdfAsBinaryOnEveryRequestAndChecksStore() throws Exception {
+        try (var upstream = new Upstream()) {
+            var client = upstream.client();
+            var requested = new DemandModels.Delivery("driver:2657136", "101", "门店", "YS1001", "YS1001",
+                    LocalDate.of(2026, 10, 30), "", "", "delivery_driver_order");
+            var foreign = new DemandModels.Delivery(requested.id(), "999", requested.storeName(),
+                    requested.billNo(), requested.upBillNo(), requested.deliverDate(), "", "", requested.billType());
+            assertThatThrownBy(() -> client.driverPdf(account(), "password", foreign)).isInstanceOf(ApiException.class);
+            assertThat(upstream.paths).doesNotContain(ManyibaoClient.DRIVER_PDF);
+
+            upstream.pdfFailure = "expired";
+            assertThat(client.driverPdf(account(), "password", requested)).isEqualTo(upstream.pdf);
+            assertThat(client.driverPdf(account(), "password", requested)).isEqualTo(upstream.pdf);
+            assertThat(upstream.detailBodies).containsExactly("{\"id\":2657136}", "{\"id\":2657136}", "{\"id\":2657136}");
+            assertThat(upstream.paths).containsExactly(ManyibaoClient.LOGIN, ManyibaoClient.PROFILE,
+                    ManyibaoClient.DRIVER_PDF, ManyibaoClient.LOGIN, ManyibaoClient.PROFILE,
+                    ManyibaoClient.DRIVER_PDF, ManyibaoClient.DRIVER_PDF);
+
+            upstream.pdfFailure = "invalid";
+            assertThatExceptionOfType(ApiException.class).isThrownBy(() -> client.driverPdf(account(), "password", requested))
+                    .satisfies(error -> assertThat(error.code()).isEqualTo("MANYIBAO_INVALID_DRIVER_PDF"));
+        }
+    }
+
+    @Test
+    void downloadRequiresAListedOrderAndReturnsAnUncachedAttachment() {
+        var accounts = mock(ManyibaoAccountMapper.class);
+        var documents = mock(DemandMapper.class);
+        var cipher = mock(ManyibaoPasswordCipher.class);
+        var gateway = mock(DemandGateway.class);
+        var transactions = mock(TransactionTemplate.class);
+        var service = new DemandService(accounts, cipher, gateway, documents, transactions);
+        var controller = new DemandController(service, null, null, null, null);
+        var account = account();
+        var user = new SessionPrincipal(1, "fixture", 1);
+        var document = new DemandDocument(1, 1, "driver:101", "101", "门店", "YS101", "YS101",
+                LocalDate.of(2026, 10, 30), "", "", "delivery_driver_order", null, null);
+        when(accounts.find(1, 1)).thenReturn(account);
+
+        assertThatThrownBy(() -> controller.downloadDriverPdf(user, 1, document.remoteId()))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.downloadDriverPdf(2, 1, document.remoteId()))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(gateway, cipher);
+
+        byte[] original = "%PDF-1.7".getBytes(StandardCharsets.US_ASCII);
+        when(documents.document(1, 1, document.remoteId())).thenReturn(document);
+        when(cipher.decrypt(1, account.username(), account.passwordCiphertext())).thenReturn("password");
+        when(gateway.driverPdf(account, "password", document.info())).thenReturn(original);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var response = controller.downloadDriverPdf(user, 1, document.remoteId());
+            assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PDF);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+            assertThat(response.getHeaders().getContentDisposition().getFilename()).isEqualTo("门店送货单_YS101.pdf");
+            assertThat(response.getBody()).isEqualTo(original);
+        }
+        verify(gateway, times(2)).driverPdf(account, "password", document.info());
+        verify(documents, times(3)).document(1, 1, document.remoteId());
+        verifyNoMoreInteractions(documents);
+        verifyNoInteractions(transactions);
+    }
+
     class Upstream implements AutoCloseable{
         final HttpServer server;final List<String> paths=new ArrayList<>(),detailBodies=new ArrayList<>();
         final List<Map<String,String>> detailHeaders=new ArrayList<>();
         String failure="",rawBusinessResponse="",orderNo="YH001";boolean single,fallback;BigDecimal numericQuantity;
+        String pdfFailure = "";
+        final byte[] pdf = "%PDF-1.7\n%âãÏÓ\n%%EOF\n".getBytes(StandardCharsets.ISO_8859_1);
         Upstream()throws Exception{
             server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
             server.createContext("/",exchange->{
@@ -165,6 +241,28 @@ class DemandDetailClientTests {
                     data=Map.of("token","synthetic-token");
                 }
                 else if(path.equals(ManyibaoClient.PROFILE))data=Map.of("loginUser",Map.of("sysUser",Map.of("id",1,"username","fixture","storeId","101")));
+                else if (path.equals(ManyibaoClient.DRIVER_PDF)) {
+                    assertThat(exchange.getRequestMethod()).isEqualTo("POST");
+                    assertThat(exchange.getRequestHeaders().getFirst("Referer")).endsWith("/380/page-frame.html");
+                    assertThat(exchange.getRequestHeaders().getFirst("User-Agent")).contains("XWEB/25799");
+                    assertThat(exchange.getRequestHeaders().getFirst("x-token")).isEqualTo("synthetic-token");
+                    detailBodies.add(body);
+                    byte[] response = pdf;
+                    String contentType = "application/pdf";
+                    if (pdfFailure.equals("expired")) {
+                        pdfFailure = "";
+                        contentType = "application/json; charset=utf-8";
+                        response = "{\"code\":401}".getBytes(StandardCharsets.UTF_8);
+                    } else if (pdfFailure.equals("invalid")) {
+                        response = "not a PDF".getBytes(StandardCharsets.UTF_8);
+                    }
+                    exchange.getResponseHeaders().set("Content-Type", contentType);
+                    exchange.sendResponseHeaders(200, response.length);
+                    try (var output = exchange.getResponseBody()) {
+                        output.write(response);
+                    }
+                    return;
+                }
                 else if (path.equals(ManyibaoClient.DRIVER_LIST)) {
                     assertThat(exchange.getRequestMethod()).isEqualTo("POST");
                     detailBodies.add(body);

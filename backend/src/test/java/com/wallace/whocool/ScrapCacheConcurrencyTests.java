@@ -31,7 +31,7 @@ class ScrapCacheConcurrencyTests {
     };
     private final ScrapService service=new ScrapService(accounts,documents,cipher,gateway,transactions,prices,
         new ManyibaoResponseParser(JsonMapper.builder().build()),listings,
-        mock(ManyibaoClient.class),mock(ManyibaoBusinessCache.class));
+        mock(ManyibaoClient.class),mock(ManyibaoBusinessCache.class),mock(ScrapRecordService.class));
     private ScrapModels.Bill bill(String status) {
         return bill("1001", status);
     }
@@ -60,8 +60,8 @@ class ScrapCacheConcurrencyTests {
     }
     @Test void aPendingListRefreshCannotBeOverwrittenByAnEarlierDetailRequest() throws Exception {
         prepare();var approved=bill("approved");var pending=bill("approving");
-        when(gateway.page(any(),anyString(),anyInt())).thenReturn(new PageView<>(List.of(approved),1,1,10,"{}"));
-        service.query(1,11,1);
+        when(gateway.page(any(), anyString(), anyInt(), isNull(), isNull())).thenReturn(new PageView<>(List.of(approved),1,1,10,"{}"));
+        service.query(1, 11, 1, null, null);
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var refreshStarted=new CountDownLatch(1);
         var original=NativeReplies.scrap(approved,List.of(new ScrapModels.Line("1","110","M1","物料","个",BigDecimal.ONE,BigDecimal.TEN,BigDecimal.TEN)),null);
         when(gateway.detail(any(),anyString(),any())).thenAnswer(call->{
@@ -71,8 +71,8 @@ class ScrapCacheConcurrencyTests {
         try {
             var detail=executor.submit(()->service.summarize(1,11,List.of("1001")));
             assertThat(entered.await(5,TimeUnit.SECONDS)).isTrue();
-            when(gateway.page(any(),anyString(),anyInt())).thenReturn(new PageView<>(List.of(pending),1,1,10,"{}"));
-            var refresh=executor.submit(()->{refreshStarted.countDown();return service.query(1,11,1);});
+            when(gateway.page(any(), anyString(), anyInt(), isNull(), isNull())).thenReturn(new PageView<>(List.of(pending),1,1,10,"{}"));
+            var refresh=executor.submit(()->{refreshStarted.countDown();return service.query(1, 11, 1, null, null);});
             assertThat(refreshStarted.await(5,TimeUnit.SECONDS)).isTrue();
             // 旧实现会先完成刷新并删缓存，随后较早发出的明细又将旧响应写回。
             try {refresh.get(500,TimeUnit.MILLISECONDS);} catch(TimeoutException expected) { }
@@ -87,13 +87,13 @@ class ScrapCacheConcurrencyTests {
         var original=NativeReplies.scrap(approved,List.of(new ScrapModels.Line("1","110","M1","物料","个",BigDecimal.ONE,BigDecimal.TEN,BigDecimal.TEN)),null);
         stored.set(cached(approved,original.rawResponseJson()));
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
-        when(gateway.page(any(),anyString(),anyInt())).thenAnswer(call->{
+        when(gateway.page(any(), anyString(), anyInt(), isNull(), isNull())).thenAnswer(call->{
             entered.countDown();if(!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("等待放行列表请求超时");
             return new PageView<>(List.of(approved),1,1,10,"{}");
         });
         var executor=Executors.newFixedThreadPool(2);
         try {
-            var refresh=executor.submit(()->service.query(1,11,1));
+            var refresh=executor.submit(()->service.query(1, 11, 1, null, null));
             assertThat(entered.await(5,TimeUnit.SECONDS)).isTrue();
             var local=executor.submit(()->service.summarize(1,11,List.of("1001")));
             assertThat(local.get(2,TimeUnit.SECONDS).cachedCount()).isEqualTo(1);

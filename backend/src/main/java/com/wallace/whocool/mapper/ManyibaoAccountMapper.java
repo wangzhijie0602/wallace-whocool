@@ -42,7 +42,13 @@ public interface ManyibaoAccountMapper {
     @Select("SELECT EXISTS (SELECT 1 FROM demand_documents WHERE owner_id = #{owner} AND account_id = #{id})")
     boolean hasDemand(@Param("owner") long owner, @Param("id") long id);
 
-    @Select("SELECT EXISTS (SELECT 1 FROM scrap_documents WHERE owner_id = #{owner} AND account_id = #{id})")
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM scrap_documents WHERE owner_id = #{owner} AND account_id = #{id}
+            UNION ALL
+            SELECT 1 FROM scrap_records WHERE owner_id = #{owner} AND account_id = #{id}
+        )
+        """)
     boolean hasScrap(@Param("owner") long owner, @Param("id") long id);
 
     @Select("""

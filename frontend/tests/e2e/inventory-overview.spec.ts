@@ -736,58 +736,176 @@ test('编辑页重命名保留未保存的单元格，并同步原标签页的�
   await popup.close()
 })
 
-test('从盘点生成台账后，当前盘点数量与我的台账列表同步更新', async ({
-  page,
-}) => {
-  const { documents } = await setup(page)
-  const document = documents.get(11)![0]!
-  document.hasDetails = false
-  await page.goto('/inventory?view=fetch')
-  const row = page
-    .getByRole('table', { name: '盘点列表' })
-    .getByRole('row')
-    .nth(1)
-  const fetched = page.waitForResponse(response => response.url().endsWith(`/inventory/${document.id}/fetch`)
-    && response.request().method() === 'POST')
-  await row.getByRole('button', { name: '生成台账', exact: true }).click()
-  expect((await fetched).ok()).toBe(true)
-  const dialog = page.getByRole('dialog', { name: '盘点操作', exact: true })
-  await expect(dialog.getByRole('table', { name: '盘点台账' })).toBeVisible()
-  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(dialog).not.toBeVisible()
-  await expect(
-    row.getByRole('button', { name: '查看 3 份关联台账名称' }),
-  ).toHaveText('3')
-  await page.getByRole('tab', { name: '我的台账', exact: true }).click()
-  await expect(
-    page
-      .getByRole('table', { name: '我的台账列表' })
-      .getByText('A台账 52', { exact: true }),
-  ).toBeVisible()
-})
+for (const width of [1099, 360]) {
+  test(`盘点在 ${width}px 视口生成并打开独立台账，原列表同步更新`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 901 })
+    const { books, documents } = await setup(page)
+    const initialCount = books.get(11)!.length
+    const document = documents.get(11)![0]!
+    document.hasDetails = false
+    let releaseDetail = () => {}
+    const detailGate = new Promise<void>(resolve => { releaseDetail = resolve })
+    await page.route('**/inventory/' + document.id + '/fetch', async route => {
+      await detailGate
+      await route.fallback()
+    })
+    let releaseCreation = () => {}
+    const creationGate = new Promise<void>(resolve => { releaseCreation = resolve })
+    await page.route(`**/api/manyibao-accounts/11/inventory/${document.id}/ledgers**`, async route => {
+      await creationGate
+      await route.fallback()
+    })
+    await page.goto('/inventory?view=fetch')
+    const row = page
+      .getByRole('table', { name: '盘点列表' })
+      .getByRole('row')
+      .nth(1)
+    const fetched = page.waitForResponse(response => response.url().endsWith(`/inventory/${document.id}/fetch`)
+      && response.request().method() === 'POST')
+    const creating = page.waitForRequest(request => new URL(request.url()).pathname.endsWith(`/inventory/${document.id}/ledgers`)
+      && request.method() === 'POST')
+    const opened = page.waitForEvent('popup')
+    const generate = row.getByRole('button', { name: '生成台账', exact: true })
+    await generate.click()
+    try {
+      await expect(generate).toHaveAttribute('aria-busy', 'true')
+      await expect(generate.locator('.is-loading')).toBeVisible()
+      expect(page.context().pages()).toEqual([page])
+      releaseDetail()
+      expect((await fetched).ok()).toBe(true)
+      await creating
+      await expect(generate).toHaveAttribute('aria-busy', 'true')
+      expect(page.context().pages()).toEqual([page])
+      expect(books.get(11)).toHaveLength(initialCount)
+    } finally {
+      releaseDetail()
+      releaseCreation()
+    }
+    const ledger = await opened
+    await ledger.setViewportSize({ width, height: 901 })
+    await expect(ledger).toHaveURL(/\/inventory\/accounts\/11\/ledgers\/[a-f0-9-]{36}$/)
+    const workbook = width <= 760 ? ledger.getByRole('region', { name: '盘点台账物料' })
+      : ledger.getByRole('table', { name: '盘点台账' })
+    await expect(workbook).toBeVisible()
+    await expect(page).toHaveURL(/view=fetch/)
+    await expect(page.getByRole('dialog', { name: '盘点操作', exact: true })).toHaveCount(0)
+    await ledger.reload()
+    await expect(workbook).toBeVisible()
+    expect(books.get(11)).toHaveLength(initialCount + 1)
+    await ledger.close()
+    await expect(
+      row.getByRole('button', { name: '查看 3 份关联台账名称' }),
+    ).toHaveText('3')
+    await page.getByRole('tab', { name: '我的台账', exact: true }).click()
+    await expect(
+      page
+        .getByRole('table', { name: '我的台账列表' })
+        .getByText('A台账 52', { exact: true }),
+    ).toBeVisible()
+  })
 
-test('盘点明细任务显示摘要，点击生成后才创建台账', async ({ page }) => {
-  const { books, documents } = await setup(page)
-  const document = documents.get(11)![0]!
-  const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
-  const createdAt = '2026-10-25T04:00:00Z'
-  await page.route('**/api/background-tasks', route => route.fulfill({ json: [{
-    id: taskId, kind: 'INVENTORY_DETAIL', accountId: 11, documentId: document.id,
-    status: 'SUCCEEDED', createdAt, finishedAt: createdAt, unread: false, error: null,
-  }] }))
-  await page.route(`**/api/background-tasks/${taskId}/result`, route =>
-    route.fulfill({ json: { info: document, rows: [material(11)] } }))
-  await page.goto('/inventory')
-  await page.getByRole('button', { name: /系统消息/ }).click()
-  await page.getByRole('region', { name: '系统消息' }).getByRole('button', { name: '查看结果' }).click()
-  const dialog = page.getByRole('dialog', { name: '获取盘点明细', exact: true })
-  await expect(dialog.getByText(document.billNo, { exact: false })).toBeVisible()
-  await expect(dialog.getByRole('table')).toHaveCount(0)
-  const count = books.get(11)!.length
-  await dialog.getByRole('button', { name: '生成台账', exact: true }).click()
-  await expect(dialog.getByRole('table', { name: '盘点台账' })).toBeVisible()
-  expect(books.get(11)).toHaveLength(count + 1)
-})
+}
+
+for (const width of [1099, 360]) {
+  test(`缓存明细生成的台账在 ${width}px 视口从系统消息直达`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 901 })
+    const { books } = await setup(page)
+    const count = books.get(11)!.length
+    let read = false
+    await page.route('**/api/background-tasks', route => {
+      const ledger = books.get(11)!.length > count ? books.get(11)![0] : undefined
+      return route.fulfill({ json: ledger ? [{
+        id: ledger.id, accountId: 11, kind: 'INVENTORY_LEDGER', status: 'SUCCEEDED',
+        createdAt: ledger.createdAt, finishedAt: ledger.createdAt, unread: !read, error: null,
+        ledgerId: ledger.id, ledgerName: ledger.name,
+      }] : [] })
+    })
+    await page.route('**/api/background-tasks/*/read', route => {
+      expect(route.request().url()).toContain(books.get(11)![0]!.id)
+      read = true
+      return route.fulfill({ status: 204 })
+    })
+    await page.goto('/inventory?accountId=11&view=fetch')
+    const opened = page.waitForEvent('popup')
+    await page.getByRole('button', { name: '生成台账', exact: true }).first().click()
+    const ledgerTab = await opened
+    const ledger = books.get(11)![0]!
+    await expect(ledgerTab).toHaveURL(url => url.pathname.endsWith('/ledgers/' + ledger.id))
+    await ledgerTab.close()
+    const bell = page.getByRole('button', { name: '系统消息，1 条未读' })
+    await expect(bell).toBeVisible()
+    await bell.click()
+    const messages = page.getByRole('region', { name: '系统消息' })
+    await expect(messages.getByText(ledger.name, { exact: true })).toBeVisible()
+    await messages.getByRole('button', { name: '打开台账' }).click()
+    await expect(page).toHaveURL(url => url.pathname.endsWith('/ledgers/' + ledger.id))
+    await expect.poll(() => read).toBe(true)
+    expect(books.get(11)).toHaveLength(count + 1)
+  })
+}
+
+for (const width of [1099, 360]) {
+  test(`盘点明细提醒在 ${width}px 视口直达另一门店的旧盘点单`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 901 })
+    const { books, documents, fetches } = await setup(page)
+    const document = documents.get(22)![15]!
+    const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
+    const createdAt = '2026-10-25T04:00:00Z'
+    let reads = 0
+    let linked: InventoryLedger | undefined
+    await page.route(`**/api/manyibao-accounts/22/inventory/${document.id}/ledgers?*`, async route => {
+      expect(new URL(route.request().url()).searchParams.get('taskId')).toBe(taskId)
+      linked = book(22, 2900, document)
+      linked.name = '门店22 2026-09 盘点台账 · b9a1efe3'
+      books.get(22)!.unshift(linked)
+      return route.fulfill({ status: 201, json: linked })
+    })
+    await page.route('**/api/background-tasks', route => route.fulfill({ json: [{
+      id: taskId, kind: 'INVENTORY_DETAIL', accountId: 22, documentId: document.id,
+      ledgerId: linked?.id, ledgerName: linked?.name,
+      status: 'SUCCEEDED', createdAt, finishedAt: createdAt, unread: reads === 0, error: null,
+    }] }))
+    await page.route(`**/api/background-tasks/${taskId}/read`, route => {
+      reads++
+      return route.fulfill({ status: 204 })
+    })
+    if (width === 360) await page.addInitScript(() => { window.open = () => null })
+    await page.goto('/inventory?accountId=11')
+    await page.getByRole('button', { name: /系统消息/ }).click()
+    await page.getByRole('region', { name: '系统消息' }).getByRole('button', { name: '查看结果' }).click()
+    await expect(page).toHaveURL(url => url.pathname === `/inventory/accounts/22/documents/${document.id}`)
+    await expect(page.getByRole('heading', { name: '盘点明细' })).toBeVisible()
+    await expect(page.getByText(document.billNo, { exact: false })).toBeVisible()
+    await expect(page.getByRole('table', { name: '盘点物料' })).toContainText(material(22).name)
+    await expect(page.getByRole('dialog', { name: '获取盘点明细', exact: true })).toHaveCount(0)
+    await expect.poll(() => reads).toBe(1)
+    expect(fetches).toEqual([])
+    expect(await page.evaluate(() => window.document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+    const count = books.get(22)!.length
+    const opened = width === 360 ? Promise.resolve(page) : page.waitForEvent('popup')
+    await page.getByRole('button', { name: '生成台账', exact: true }).click()
+    const ledger = await opened
+    await expect(ledger).toHaveURL(/\/inventory\/accounts\/22\/ledgers\//)
+    expect(books.get(22)).toHaveLength(count + 1)
+    if (ledger === page) {
+      await expect(page.getByRole('region', { name: '盘点台账物料' })).toBeVisible()
+      expect(page.context().pages()).toEqual([page])
+      await page.goBack()
+    } else {
+      await ledger.close()
+    }
+    await page.getByRole('link', { name: '返回盘点列表' }).click()
+    await expect(page).toHaveURL(url => url.searchParams.get('accountId') === '22' && url.searchParams.get('view') === 'fetch')
+    await page.getByRole('button', { name: /系统消息/ }).click()
+    const messages = page.getByRole('region', { name: '系统消息' })
+    await expect(messages.getByText(linked!.name, { exact: true })).toBeVisible()
+    await messages.getByRole('button', { name: '打开台账' }).click()
+    await expect(page).toHaveURL(url => url.pathname === `/inventory/accounts/22/ledgers/${linked!.id}`)
+    await expect(page.getByRole('button', { name: '生成台账', exact: true })).toHaveCount(0)
+    expect(books.get(22)).toHaveLength(count + 1)
+  })
+}
 
 test('两个子页的桌面与手机布局均可正常展示', async ({ page }, testInfo) => {
   await setup(page)

@@ -15,6 +15,7 @@ import {
 import type { ManyibaoAccount } from '../api/manyibao'
 import {
   inventoryApi,
+  createLedgerFromDocument,
   inventoryLedgerPath,
   type InventoryDocument,
   type InventoryLedger,
@@ -161,18 +162,10 @@ async function createLedger(document: InventoryDocument) {
   const id = account.value.id, token = generation
   busy.value = 'create'
   try {
-    // 生成台账依赖服务器缓存的盘点明细，已有明细可直接使用。
-    const response = document.hasDetails ? undefined : await inventoryApi.fetchDetail(id, document.id, controller.signal)
-    if (!current(token, id)) return
-    document.hasDetails = true
-    const { data } = await inventoryApi.createLedger(
-      id,
-      document.id,
-      controller.signal,
-    )
+    const { ledger: data, receipt } = await createLedgerFromDocument(id, document, controller.signal)
     if (!current(token, id)) return
     applyLedger(data)
-    if (response) acknowledgeViewed(response, controller.signal, () => current(token, id) && ledger.value?.id === data.id)
+    if (receipt) acknowledgeViewed(receipt, controller.signal, () => current(token, id) && ledger.value?.id === data.id)
     await loadHistory(token, id)
   } catch (cause) {
     if (current(token, id)) {

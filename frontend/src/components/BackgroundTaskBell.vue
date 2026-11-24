@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElPopover } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { acknowledgeViewed, backgroundTasks, taskChangedEvent, taskLabels, taskReadEvent, type TaskNotice } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import { useManyibaoStore } from '../stores/manyibao'
 
 const BackgroundTaskResult = defineAsyncComponent(() => import('./BackgroundTaskResult.vue'))
 const stores = useManyibaoStore()
+const router = useRouter()
 const title = '系统消息'
 const labels = { QUEUED: '排队中', RUNNING: '处理中', SUCCEEDED: '已完成', FAILED: '失败' }
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
@@ -81,8 +83,18 @@ function showFailure(item: TaskNotice) {
 }
 
 function openResult(item: TaskNotice) {
-  selected.value = item
   open.value = false
+  if (item.ledgerId || (item.kind === 'INVENTORY_DETAIL' && item.documentId != null)) {
+    selected.value = undefined
+    const query = { notice: item.id }
+    void router.push(item.ledgerId ? {
+      name: 'inventory-ledger', params: { accountId: item.accountId, ledgerId: item.ledgerId }, query,
+    } : {
+      name: 'inventory-document', params: { accountId: item.accountId, documentId: item.documentId }, query,
+    })
+    return
+  }
+  selected.value = item
 }
 
 onMounted(() => {
@@ -122,14 +134,14 @@ onBeforeUnmount(() => {
       <ul v-if="notices.length" class="task-inbox-list">
         <li v-for="item in notices" :key="item.id" :class="{ unread: item.unread }">
           <div class="task-inbox-line">
-            <strong>{{ taskLabels[item.kind] }}</strong>
+            <strong>{{ item.ledgerName || taskLabels[item.kind] }}</strong>
             <span :class="{ 'task-failed': item.status === 'FAILED' }">{{ labels[item.status] }}</span>
           </div>
           <div class="task-inbox-line task-inbox-meta">
             <span>{{ storeNames.get(item.accountId) || `门店 ${item.accountId}` }}</span>
             <time :datetime="item.finishedAt || item.createdAt">{{ time.format(new Date(item.finishedAt || item.createdAt)) }}</time>
           </div>
-          <ElButton v-if="item.status === 'SUCCEEDED'" type="primary" link @click="openResult(item)">查看结果</ElButton>
+          <ElButton v-if="item.status === 'SUCCEEDED'" type="primary" link @click="openResult(item)">{{ item.ledgerId ? '打开台账' : '查看结果' }}</ElButton>
           <ElButton v-else-if="item.status === 'FAILED'" link :aria-expanded="expandedFailure === item.id"
             @click="showFailure(item)">查看失败原因</ElButton>
           <p v-if="expandedFailure === item.id" class="task-failed">{{ item.error }}</p>

@@ -8,6 +8,7 @@ import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.ScrapModels;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,13 +35,15 @@ public class ScrapService {
     private final MaterialPriceService prices;
     private final ManyibaoResponseParser parser;
     private final ScrapListings listings;
+    private final ScrapRecordService records;
     private final Object[] locks = IntStream.range(0, FETCH_LOCK_COUNT).mapToObj(ignored -> new Object()).toArray();
     public ScrapService(ManyibaoAccountMapper accounts,ScrapMapper documents,ManyibaoPasswordCipher cipher,
             ScrapGateway gateway,TransactionTemplate transactions,MaterialPriceService prices,
             ManyibaoResponseParser parser,ScrapListings listings,
-            ManyibaoClient client,ManyibaoBusinessCache sharedCache) {
+            ManyibaoClient client,ManyibaoBusinessCache sharedCache,ScrapRecordService records) {
         this.client=client;
         this.sharedCache=sharedCache;
+        this.records=records;
         this.accounts=accounts;this.documents=documents;this.cipher=cipher;this.gateway=gateway;
         this.transactions=transactions;this.prices=prices;this.parser=parser;this.listings=listings;
     }
@@ -52,13 +55,14 @@ public class ScrapService {
     private Object lock(ManyibaoAccount account) {
         return locks[Math.floorMod(account.username().hashCode(),locks.length)];
     }
-    public PageView<ScrapModels.Bill> query(long owner,long accountId,int page) {
+    /** 发布本页单据身份供明细和汇总使用。起止日均为 {@code null} 时查询全部记录。 */
+    public PageView<ScrapModels.Bill> query(long owner, long accountId, int page, LocalDate startDate, LocalDate endDate) {
         var account=account(owner,accountId);
         // 列表状态发布和明细获取使用同一账号锁，防止旧明细在审核中清理之后回写。
         synchronized(lock(account)) {
             DemandService.unchanged(account,accounts.find(owner,accountId));
             String password=cipher.decrypt(owner,account.username(),account.passwordCiphertext());
-            var result=gateway.page(account,password,page);
+            var result=gateway.page(account, password, page, startDate, endDate);
             var identity=result.items().stream().filter(ScrapModels.Bill::awaitingAmounts).findFirst()
                 .map(bill->client.cacheIdentity(account,password,bill.storeId())).orElse(null);
             transactions.executeWithoutResult(status->{
@@ -77,6 +81,17 @@ public class ScrapService {
     }
     /** 汇总已在本账号获取的单据。价格学习使用原件，展示补充字段只用于本次结果。 */
     public ScrapModels.Summary summarize(long owner,long accountId,List<String> requested) {
+        return summarize(owner, accountId, requested, false).summary();
+    }
+
+    record SavedSummary(ScrapModels.Summary summary, Long recordId) { }
+
+    /** 查看或汇总成功后按报废状态选择是否保存历史，原有单据缓存规则仍由汇总流程处理。 */
+    public ScrapModels.Summary summarizeAndSave(long owner, long accountId, List<String> requested) {
+        return summarize(owner, accountId, requested, true).summary();
+    }
+
+    SavedSummary summarize(long owner, long accountId, List<String> requested, boolean save) {
         if(requested==null || requested.isEmpty() || requested.size()>15000
                 || requested.stream().anyMatch(id->id==null || !id.matches("[0-9]{1,32}"))
                 || new HashSet<>(requested).size()!=requested.size())
@@ -105,7 +120,19 @@ public class ScrapService {
             // 目录补齐的编码和单位只用于展示，不能用来建立正式物料单价。
             prices.observeScrap(originalSources);
         });
-        return summarizeSources(prices.fillScrap(sources));
+        var summary = summarizeSources(prices.fillScrap(sources));
+        Long recordId = null;
+        if (save) {
+            // 与列表发布共用账号锁，防止将已经标为审核中的单据写入历史。
+            synchronized (lock(account)) {
+                boolean pending = summary.sources().stream().anyMatch(source -> {
+                    var latest = listings.get(account, source.info().id());
+                    return latest != null && latest.awaitingAmounts();
+                });
+                if (!pending) recordId = records.save(account, summary);
+            }
+        }
+        return new SavedSummary(summary, recordId);
     }
 
     private static boolean needsCatalog(ScrapModels.Source source) {

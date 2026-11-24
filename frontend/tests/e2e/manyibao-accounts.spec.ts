@@ -48,6 +48,7 @@ async function setup(
     const path = url.pathname.replace('/api', '')
     const method = route.request().method()
     if (path === '/auth/me') return route.fulfill({ json: currentUser })
+    if (path === '/background-tasks') return route.fulfill({ json: [] })
     if (path === '/auth/csrf')
       return route.fulfill({
         json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' },
@@ -126,15 +127,18 @@ async function setup(
   return { releaseSecret: () => releaseSecret?.() }
 }
 
+async function openAccountManager(page: Page) {
+  await page.goto('/')
+  await page.getByRole('button', { name: '满意堡账号', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '管理满意堡账号', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(url => url.pathname === '/')
+}
+
 test('普通用户可从首页进入，添加多个账号、保留或更新密码并删除', async ({
   page,
 }) => {
   await setup(page)
-  await page.goto('/')
-  await page.getByRole('link', { name: '满意堡账号', exact: true }).click()
-  await expect(
-    page.getByRole('heading', { name: '满意堡账号', exact: true }),
-  ).toBeVisible()
+  await openAccountManager(page)
   await expect(
     navigationGroup(page, '网站管理'),
   ).toHaveCount(0)
@@ -191,7 +195,7 @@ test('普通用户可从首页进入，添加多个账号、保留或更新密�
 
 test('重复账号保留表单并显示错误，取消后清空密码', async ({ page }) => {
   await setup(page, { count: 1 })
-  await page.goto('/manyibao-accounts')
+  await openAccountManager(page)
   await page
     .getByRole('button', { name: '添加满意堡账号', exact: true })
     .click()
@@ -212,7 +216,7 @@ test('重复账号保留表单并显示错误，取消后清空密码', async ({
 
 test('支持备注搜索、分页及加载失败重试', async ({ page }) => {
   await setup(page, { count: 21, failList: true })
-  await page.goto('/manyibao-accounts')
+  await openAccountManager(page)
   await expect(page.getByText('账号列表加载失败，请重试。')).toBeVisible()
   await page.getByRole('button', { name: '重新加载', exact: true }).click()
   await expect(page.getByRole('row')).toHaveCount(21)
@@ -231,7 +235,7 @@ test('支持备注搜索、分页及加载失败重试', async ({ page }) => {
 
 test('关闭密码弹窗会取消请求并清除显示状态', async ({ page }) => {
   const fixture = await setup(page, { count: 1, delaySecret: true })
-  await page.goto('/manyibao-accounts')
+  await openAccountManager(page)
   const pending = page.waitForRequest('**/api/manyibao-accounts/1/password')
   await page.getByRole('button', { name: '查看密码' }).click()
   const request = await pending
@@ -245,13 +249,13 @@ test('关闭密码弹窗会取消请求并清除显示状态', async ({ page }) 
     fixture.releaseSecret()
   }
   await expect(secret).not.toBeVisible()
-  await expect(page.getByLabel('保存的密码')).toHaveValue('')
+  await expect(page.getByLabel('保存的密码')).toBeHidden()
 })
 
 test('密码在30秒后自动隐藏', async ({ page }) => {
   await page.clock.install()
   await setup(page, { count: 1 })
-  await page.goto('/manyibao-accounts')
+  await openAccountManager(page)
   await page.getByRole('button', { name: '查看密码' }).click()
   const secret = page.getByRole('dialog', { name: '查看满意堡密码' })
   await expect(secret.getByLabel('保存的密码')).toHaveValue(
@@ -263,7 +267,7 @@ test('密码在30秒后自动隐藏', async ({ page }) => {
 
 test('桌面及手机列表与编辑表单无页面横向溢出', async ({ page }, testInfo) => {
   await setup(page, { count: 2 })
-  await page.goto('/manyibao-accounts')
+  await openAccountManager(page)
   await expect(page.getByRole('row')).toHaveCount(3)
   await page.screenshot({
     path: testInfo.outputPath('manyibao-desktop.png'),
@@ -306,7 +310,7 @@ test('桌面及手机列表与编辑表单无页面横向溢出', async ({ page 
 
 test('地区必填且平铺搜索，城市保存回显并支持省份和直辖市', async ({ page }) => {
   await setup(page)
-  await page.goto('/manyibao-accounts')
+  await openAccountManager(page)
   await page.getByRole('button', { name: '添加满意堡账号', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加满意堡账号' })
   await dialog.getByRole('button', { name: '保存账号' }).click()

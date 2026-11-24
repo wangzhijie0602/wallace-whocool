@@ -27,6 +27,18 @@ export interface ScrapGoods {
   amount: string | null
   missingAmountLines: number
 }
+export interface ScrapSavedRecord {
+  id: number
+  name: string
+  version: number
+  savedAt: string
+  startDate: string
+  endDate: string
+  orderCount: number
+  lineCount: number
+  billDates: string[]
+}
+
 export interface ScrapSummary {
   billCount: number
   lineCount: number

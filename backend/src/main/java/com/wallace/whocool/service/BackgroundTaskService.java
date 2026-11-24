@@ -1,8 +1,10 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.dto.SummarizeScrapRequest;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.mapper.InventoryMapper;
 import com.wallace.whocool.vo.DemandModels;
 import jakarta.annotation.PreDestroy;
 import java.time.LocalDate;
@@ -32,7 +34,7 @@ public class BackgroundTaskService {
     public static final String LEDGER_RECEIPT_HEADER = "X-Background-Ledger-Task";
     public enum Kind {
         DEMAND_SUMMARY("demand"), DEMAND_LEDGER("demand"), SALES("sales"), MARINADE("marinade"),
-        INVENTORY_PAGE("inventory"), INVENTORY_SYNC("inventory"), INVENTORY_DETAIL("inventory"),
+        INVENTORY_PAGE("inventory"), INVENTORY_SYNC("inventory"), INVENTORY_DETAIL("inventory"), INVENTORY_LEDGER("inventory"),
         SCRAP_SUMMARY("scrap");
 
         private final String permission;
@@ -43,10 +45,10 @@ public class BackgroundTaskService {
     public record DateRange(LocalDate startDate, LocalDate endDate) { }
     public record Accepted(UUID taskId) { }
     public record Result(JsonNode value, ApiException failure) { }
-    public record Notice(UUID id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
-                         OffsetDateTime finishedAt, boolean unread, String error, Long documentId) { }
+    public record Notice(String id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
+                         OffsetDateTime finishedAt, boolean unread, String error, Long documentId, String ledgerId, String ledgerName) { }
     private record Job(UUID id, long owner, long account, Kind kind, String request, String status,
-                       String result, int errorStatus, String errorCode, String errorMessage) { }
+                       String result, String resultRef, int errorStatus, String errorCode, String errorMessage) { }
     private record Output(Object value, String reference) {
         Output(Object value) { this(value, null); }
     }
@@ -60,6 +62,9 @@ public class BackgroundTaskService {
     private final AccessMapper access;
     private final ManyibaoAccountMapper accounts;
     private final DemandSummaryService demand;
+    private final DemandRecordService demandRecords;
+    private final ScrapRecordService scrapRecords;
+    private final SalesRecordService salesRecords;
     private final SalesService sales;
     private final MarinadeService marinade;
     private final InventoryService inventory;
@@ -71,13 +76,17 @@ public class BackgroundTaskService {
 
     public BackgroundTaskService(JdbcTemplate jdbc, JsonMapper json, AccessService users, AccessMapper access,
             ManyibaoAccountMapper accounts, DemandSummaryService demand, SalesService sales,
-            MarinadeService marinade, InventoryService inventory, ScrapService scrap, BackgroundTaskEvents events) {
+            MarinadeService marinade, InventoryService inventory, ScrapService scrap, BackgroundTaskEvents events,
+            DemandRecordService demandRecords, ScrapRecordService scrapRecords, SalesRecordService salesRecords) {
         this.jdbc = jdbc;
         this.json = json;
         this.users = users;
         this.access = access;
         this.accounts = accounts;
         this.demand = demand;
+        this.demandRecords = demandRecords;
+        this.scrapRecords = scrapRecords;
+        this.salesRecords = salesRecords;
         this.sales = sales;
         this.marinade = marinade;
         this.inventory = inventory;
@@ -111,6 +120,7 @@ public class BackgroundTaskService {
         return new Accepted(id);
     }
 
+    /** 获取系统消息。盘点列表不发布提醒，未被明细任务关联的近期台账直接用台账记录生成提醒。 */
     public List<Notice> notices(long owner) {
         var kinds = visibleKinds(owner);
         if (kinds.isEmpty()) return List.of();
@@ -118,21 +128,39 @@ public class BackgroundTaskService {
         var arguments = new ArrayList<Object>();
         arguments.add(owner);
         arguments.addAll(kinds);
+        arguments.add(kinds.contains(Kind.INVENTORY_LEDGER.name()));
+        arguments.add(owner);
         arguments.add(NOTICE_LIMIT);
         return jdbc.query("""
-            SELECT id, account_id, kind, status, created_at, finished_at, read_at, error_message,
-                CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id
-            FROM background_tasks WHERE owner_id=? AND kind IN (%s)
+            SELECT * FROM (
+                SELECT id::text AS id, account_id, kind, status, created_at, finished_at, read_at, error_message,
+                    CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id,
+                    ledger_id, ledger.name AS ledger_name
+                FROM background_tasks task
+                LEFT JOIN LATERAL (
+                    SELECT %s AS name FROM inventory_ledgers
+                    WHERE id=task.ledger_id AND owner_id=task.owner_id AND account_id=task.account_id
+                ) ledger ON true
+                WHERE owner_id=? AND kind <> 'INVENTORY_PAGE' AND kind IN (%s)
+                UNION ALL
+                SELECT id, account_id, 'INVENTORY_LEDGER', 'SUCCEEDED', created_at, created_at, notice_read_at, NULL,
+                    document_id, id, %s
+                FROM inventory_ledgers saved
+                WHERE ? AND owner_id=? AND created_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
+                    AND NOT EXISTS (SELECT 1 FROM background_tasks task WHERE task.ledger_id=saved.id
+                        AND task.owner_id=saved.owner_id AND task.account_id=saved.account_id)
+            ) notice
             ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') OR read_at IS NULL THEN 0 ELSE 1 END,
                 COALESCE(finished_at, created_at) DESC, id DESC LIMIT ?
-            """.formatted(placeholders), (rs, row) -> new Notice(rs.getObject("id", UUID.class), rs.getLong("account_id"),
+            """.formatted(InventoryMapper.LEDGER_NAME, placeholders, InventoryMapper.LEDGER_NAME), (rs, row) -> new Notice(rs.getString("id"), rs.getLong("account_id"),
                 Kind.valueOf(rs.getString("kind")), rs.getString("status"),
                 rs.getObject("created_at", OffsetDateTime.class), rs.getObject("finished_at", OffsetDateTime.class),
                 rs.getTimestamp("finished_at") != null && rs.getTimestamp("read_at") == null,
-                rs.getString("error_message"), rs.getObject("document_id", Long.class)), arguments.toArray());
+                rs.getString("error_message"), rs.getObject("document_id", Long.class),
+                rs.getString("ledger_id"), rs.getString("ledger_name")), arguments.toArray());
     }
 
-    /** 只确认当前用户有权查看的已完成任务。已读、不可见和未知任务均按成功空操作处理。 */
+    /** 确认当前用户可查看的已完成任务或台账提醒。已读、不可见和未知 ID 均按成功空操作处理。 */
     public void markRead(long owner, UUID id) {
         var kinds = visibleKinds(owner);
         if (kinds.isEmpty()) {
@@ -147,6 +175,13 @@ public class BackgroundTaskService {
             UPDATE background_tasks SET read_at=CURRENT_TIMESTAMP
             WHERE id=? AND owner_id=? AND finished_at IS NOT NULL AND read_at IS NULL AND kind IN (%s)
             """.formatted(placeholders), arguments.toArray());
+        if (changed == 0 && kinds.contains(Kind.INVENTORY_LEDGER.name())) {
+            // 台账提醒使用台账主键，已读时间也随原台账保存。
+            changed = jdbc.update("""
+                UPDATE inventory_ledgers SET notice_read_at=CURRENT_TIMESTAMP
+                WHERE id=? AND owner_id=? AND notice_read_at IS NULL
+                """, id.toString(), owner);
+        }
         if (changed > 0) {
             events.changed(owner);
         }
@@ -184,7 +219,7 @@ public class BackgroundTaskService {
         var latest = jdbc.query("""
             SELECT id, read_at FROM background_tasks
             WHERE owner_id=? AND account_id=? AND kind=? AND status='SUCCEEDED' AND result_ref=?
-                AND (CAST(? AS jsonb) IS NULL OR result=CAST(? AS jsonb))
+                AND (result IS NULL OR CAST(? AS jsonb) IS NULL OR result=CAST(? AS jsonb))
             ORDER BY finished_at DESC, id DESC LIMIT 1
             """, (rs, row) -> rs.getTimestamp("read_at") == null ? rs.getString("id") : "",
             owner, account, kind.name(), reference, snapshot, snapshot);
@@ -197,10 +232,26 @@ public class BackgroundTaskService {
         Job task = rows.getFirst();
         checkPermission(task);
         return switch (task.status()) {
-            case "SUCCEEDED" -> new Result(json.readTree(task.result()), null);
+            case "SUCCEEDED" -> new Result(task.result() == null ? linkedResult(task) : json.readTree(task.result()), null);
             case "FAILED" -> new Result(null, new ApiException(HttpStatus.valueOf(task.errorStatus()), task.errorCode(), task.errorMessage()));
             default -> new Result(null, null);
         };
+    }
+
+    /** 有独立业务记录时，任务结果按原账号和记录 ID 读取，保留轮询响应格式。 */
+    private JsonNode linkedResult(Job task) {
+        String id = task.resultRef();
+        if (id == null) throw missing();
+        long owner = task.owner(), account = task.account();
+        var record = switch (task.kind()) {
+            case DEMAND_SUMMARY -> demandRecords.get(owner, account, Long.parseLong(id));
+            case SCRAP_SUMMARY -> scrapRecords.get(owner, account, Long.parseLong(id));
+            case INVENTORY_DETAIL -> inventory.detail(owner, account, Long.parseLong(id));
+            case SALES -> salesRecords.get(owner, account, id);
+            case MARINADE -> marinade.get(owner, account, UUID.fromString(id));
+            default -> throw missing();
+        };
+        return json.valueToTree(record);
     }
 
     @Scheduled(fixedDelay = 1000)
@@ -242,7 +293,7 @@ public class BackgroundTaskService {
         try {
             checkPermission(task);
             Output output = execute(task);
-            String result = json.writeValueAsString(output.value());
+            String result = output.reference() == null ? json.writeValueAsString(output.value()) : null;
             jdbc.update("""
                 UPDATE background_tasks SET status='SUCCEEDED', finished_at=CURRENT_TIMESTAMP,
                     lease_until=NULL, result=CAST(? AS jsonb), result_ref=?
@@ -292,7 +343,15 @@ public class BackgroundTaskService {
                 yield new Output(saved.snapshot(), saved.recordId().toString());
             }
             case DEMAND_LEDGER -> new Output(demand.ledger(owner, account, ids(task)));
-            case SCRAP_SUMMARY -> new Output(scrap.summarize(owner, account, ids(task)));
+            case SCRAP_SUMMARY -> {
+                // 旧任务和导入任务仍使用数组，历史保存请求使用带 billIds 的对象。
+                if (json.readTree(task.request()).isArray()) {
+                    yield new Output(scrap.summarize(owner, account, ids(task)));
+                }
+                var request = json.readValue(task.request(), SummarizeScrapRequest.class);
+                var saved = scrap.summarize(owner, account, request.billIds(), true);
+                yield new Output(saved.summary(), saved.recordId() == null ? null : saved.recordId().toString());
+            }
             case SALES -> {
                 var dates = json.readValue(task.request(), DateRange.class);
                 var report = sales.query(owner, account, dates.startDate(), dates.endDate());
@@ -309,6 +368,7 @@ public class BackgroundTaskService {
                 long document = json.readValue(task.request(), Long.class);
                 yield new Output(inventory.fetchDetail(owner, account, document), Long.toString(document));
             }
+            case INVENTORY_LEDGER -> throw new IllegalStateException("台账提醒由台账记录生成");
         };
     }
 
@@ -323,7 +383,7 @@ public class BackgroundTaskService {
 
     private Job job(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
         return new Job(rs.getObject("id", UUID.class), rs.getLong("owner_id"), rs.getLong("account_id"),
-            Kind.valueOf(rs.getString("kind")), rs.getString("request"), rs.getString("status"), rs.getString("result"),
+            Kind.valueOf(rs.getString("kind")), rs.getString("request"), rs.getString("status"), rs.getString("result"), rs.getString("result_ref"),
             rs.getInt("error_status"), rs.getString("error_code"), rs.getString("error_message"));
     }
 

@@ -10,7 +10,7 @@ export interface DemandGroup {
   info: DemandDelivery
   children: DemandDelivery[]
 }
-/** 合并所选主单的已知子单。月份重载时当前页可能只含其中一部分。 */
+/** 合并所选主单的已知子单。日期筛选重新分页时，当前页可能只含其中一部分。 */
 export function selectedDemandGroups(groups: DemandGroup[], retained: DemandGroup[], selected: Set<string>) {
   const selections = new Map(retained.filter(group => selected.has(group.key)).map(group => [group.key, group]))
   for (const group of groups) {

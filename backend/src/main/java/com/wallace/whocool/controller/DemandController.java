@@ -16,11 +16,16 @@ import com.wallace.whocool.vo.PageView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Pattern;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -95,6 +100,21 @@ public class DemandController {
     public void deleteRecord(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @PathVariable @Positive long recordId) {
         records.delete(user.id(),accountId,recordId);
+    }
+
+    /** 转发单张司机货单的 PDF 原件，响应只能作为附件下载且禁止缓存。 */
+    @PostMapping("/deliveries/{deliveryId}/pdf")
+    public ResponseEntity<byte[]> downloadDriverPdf(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId,
+            @PathVariable @Pattern(regexp = DemandModels.DRIVER_PREFIX + "[0-9]{1,32}") String deliveryId) {
+        var pdf = demand.downloadDriverPdf(user.id(), accountId, deliveryId);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_PDF)
+                .contentLength(pdf.bytes().length)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(pdf.filename(), StandardCharsets.UTF_8).build().toString())
+                .body(pdf.bytes());
     }
 
     @PostMapping("/query")

@@ -14,6 +14,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -76,7 +77,9 @@ public class InventoryController {
     @PostMapping("/{documentId}/ledgers")
     @ResponseStatus(HttpStatus.CREATED)
     public InventoryModels.Ledger create(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
-            @PathVariable @Positive long documentId) { return inventory.createLedger(user.id(), accountId, documentId); }
+            @PathVariable @Positive long documentId, @RequestParam(required = false) UUID taskId) {
+        return inventory.createLedger(user.id(), accountId, documentId, taskId);
+    }
     @GetMapping("/ledgers")
     public PageView<InventoryModels.LedgerSummary> ledgers(@AuthenticationPrincipal SessionPrincipal user, @PathVariable @Positive long accountId,
             @RequestParam(defaultValue="1") @Min(1) int page, @RequestParam(defaultValue="10") @Min(1) @Max(100) int size) {

@@ -95,16 +95,16 @@ const router = createRouter({
       meta: { requiresAuth: true, permission: 'inventory:access', permissionLabel: '盘点', fullWidth: true, standaloneDetail: true },
     },
     {
+      path: '/inventory/accounts/:accountId(\\d+)/documents/:documentId(\\d+)',
+      name: 'inventory-document',
+      component: () => import('../views/InventoryDocumentView.vue'),
+      meta: { requiresAuth: true, permission: 'inventory:access', permissionLabel: '盘点', standaloneDetail: true },
+    },
+    {
       path: '/inventory',
       name: 'inventory',
       component: () => import('../views/InventoryOverviewView.vue'),
       meta: { requiresAuth: true, permission: 'inventory:access', permissionLabel: '盘点' },
-    },
-    {
-      path: '/manyibao-accounts',
-      name: 'manyibao-accounts',
-      component: () => import('../views/ManyibaoAccountsView.vue'),
-      meta: { requiresAuth: true },
     },
     {
       path: '/login',

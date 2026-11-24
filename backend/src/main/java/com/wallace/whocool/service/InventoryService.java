@@ -130,11 +130,17 @@ public class InventoryService {
     }
 
     public InventoryModels.Ledger createLedger(long owner, long accountId, long documentId) {
+        return createLedger(owner, accountId, documentId, null);
+    }
+
+    /** 创建台账与记录任务关联在同一事务提交，旧调用可省略任务 ID。 */
+    public InventoryModels.Ledger createLedger(long owner, long accountId, long documentId, UUID taskId) {
         return transactions.execute(status -> {
             var account = account(owner, accountId);
             unchanged(account);
             detail(owner, accountId, documentId);
             var saved = data.createLedger(UUID.randomUUID().toString(), owner, accountId, documentId);
+            if (taskId != null) data.linkLedgerTask(owner, accountId, documentId, taskId, saved.id());
             return ledgerView(saved);
         });
     }

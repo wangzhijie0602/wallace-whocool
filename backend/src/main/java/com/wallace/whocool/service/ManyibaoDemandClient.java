@@ -11,6 +11,11 @@ import org.springframework.stereotype.Component;
 public class ManyibaoDemandClient implements DemandGateway {
     private final ManyibaoClient client;
     public ManyibaoDemandClient(ManyibaoClient client) { this.client = client; }
+    @Override
+    public byte[] driverPdf(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
+        return client.driverPdf(account, password, requested);
+    }
+
     @Override public List<DemandModels.Detail> demandDetails(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
         return client.demandDetails(account,password,requested);
     }

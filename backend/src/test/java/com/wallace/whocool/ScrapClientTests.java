@@ -8,6 +8,7 @@ import com.wallace.whocool.vo.ScrapModels;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ class ScrapClientTests {
     @Test void nativeContractsMatchAndCompleteRepliesRemainInternal() throws Exception {
         try(var upstream=new Upstream()) {
             var client=upstream.client();
-            var page=client.scrapPage(account(),"password",1);
+            var page=client.scrapPage(account(), "password", 1, null, null);
             var catalog=client.scrapCatalog(account(),"password");
             var detail=client.scrapDetail(account(),"password",page.items().getFirst());
             var contract=json.readTree(Objects.requireNonNull(getClass().getResourceAsStream("/manyibao/native-scrap-contract.json")).readAllBytes());
@@ -40,11 +41,26 @@ class ScrapClientTests {
             assertThat(json.writeValueAsString(detail)).doesNotContain("rawResponseJson","opaque").contains("\"quantity\":\"0.12345678\"");
         }
     }
+    @Test void dateFilterUsesNativeFieldsAndRejectsRecordsOutsideTheRange() throws Exception {
+        try (var upstream = new Upstream()) {
+            var client = upstream.client();
+            LocalDate day = LocalDate.of(2026, 10, 29);
+            var page = client.scrapPage(account(), "password", 1, day, day);
+            assertThat(page.items()).extracting(ScrapModels.Bill::billDate).containsExactly(day);
+            assertThat(upstream.bodies.get(ManyibaoClient.SCRAP_LIST)).isEqualTo(
+                    "{\"page\":{\"pageSize\":10,\"currentPage\":1},\"auditStatusName\":\"单据状态\",\"scrapType\":1,"
+                            + "\"billDate\":\"2026-10-29\",\"billDate2\":\"2026-10-29\"}");
+            assertThatThrownBy(() -> client.scrapPage(account(), "password", 1, day.plusDays(1), day.plusDays(2)))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("MANYIBAO_INVALID_SCRAP_DATA"));
+        }
+    }
+
     @Test void invalidPagesAndForeignOrDuplicateBillsAreRejected() throws Exception {
         for(String failure:List.of("foreign-store","duplicate-bill","wrong-page","invalid-date","wrong-type","missing-total")) {
             try(var upstream=new Upstream()) {
                 upstream.failure=failure;
-                assertThatThrownBy(()->upstream.client().scrapPage(account(),"password",1)).isInstanceOf(ApiException.class)
+                assertThatThrownBy(()->upstream.client().scrapPage(account(), "password", 1, null, null)).isInstanceOf(ApiException.class)
                     .satisfies(error->assertThat(((ApiException)error).code()).isEqualTo("MANYIBAO_INVALID_SCRAP_DATA"));
             }
         }
@@ -53,7 +69,7 @@ class ScrapClientTests {
         for(String failure:List.of("foreign-store","wrong-id","wrong-number","invalid-date","foreign-line","duplicate-line","missing-quantity","invalid-money","empty-lines")) {
             try(var upstream=new Upstream()) {
                 var client=upstream.client();
-                var bill=client.scrapPage(account(),"password",1).items().getFirst();
+                var bill=client.scrapPage(account(), "password", 1, null, null).items().getFirst();
                 upstream.failure=failure;
                 assertThatThrownBy(()->client.scrapDetail(account(),"password",bill)).isInstanceOf(ApiException.class)
                     .satisfies(error->assertThat(((ApiException)error).code()).isEqualTo("MANYIBAO_INVALID_SCRAP_DATA"));
@@ -71,7 +87,7 @@ class ScrapClientTests {
     @Test void emptyAccountReturnsAnEmptyPageWithoutReadingDetailsOrCatalog() throws Exception {
         try(var upstream=new Upstream()) {
             upstream.failure="empty";
-            assertThat(upstream.client().scrapPage(account(),"password",1).items()).isEmpty();
+            assertThat(upstream.client().scrapPage(account(), "password", 1, null, null).items()).isEmpty();
             assertThat(upstream.bodies).doesNotContainKeys(ManyibaoClient.SCRAP_DETAIL,ManyibaoClient.SCRAP_CATALOG);
         }
     }
@@ -79,7 +95,7 @@ class ScrapClientTests {
         try(var upstream=new Upstream()) {
             upstream.failure="pending";
             var client=upstream.client();
-            var bill=client.scrapPage(account(),"password",1).items().getFirst();
+            var bill=client.scrapPage(account(), "password", 1, null, null).items().getFirst();
             assertThat(bill.status()).isEqualTo("审核中");
             assertThat(bill.amount()).isNull();
             var detail=client.scrapDetail(account(),"password",bill);

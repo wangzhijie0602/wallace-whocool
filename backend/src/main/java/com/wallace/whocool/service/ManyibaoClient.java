@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -23,6 +24,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 import javax.crypto.Mac;
@@ -53,11 +56,12 @@ public class ManyibaoClient {
     public static final String DEMAND_SINGLE = "/pss/applets/business/deliver/get_one";
     public static final String DRIVER_LIST = "/pss/applets/business/deliverOrder/getList";
     public static final String DRIVER_DETAIL = "/pss/applets/business/deliverOrder/getOne";
+    public static final String DRIVER_PDF = "/pss/applets/business/deliverOrder/exportPdf";
     public static final String SCRAP_LIST = "/pss/applets/business/inventory/store/scrap/get_list";
     public static final String SCRAP_DETAIL = "/pss/applets/business/inventory/store/scrap/get_one";
     public static final String SCRAP_CATALOG = "/pss/applets/business/inventory/store/scrap/get_scrap_material";
     private static final Set<String> ALLOWED = Set.of(SALES_MODULES, LOGIN, PROFILE, LIST, DETAIL, DEMAND_LIST, DEMAND_MERGED, DEMAND_SINGLE,
-            DRIVER_LIST, DRIVER_DETAIL, SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
+            DRIVER_LIST, DRIVER_DETAIL, DRIVER_PDF, SCRAP_LIST, SCRAP_DETAIL, SCRAP_CATALOG);
     private final HttpClient testHttp;
     private final ManyibaoProxyPool proxies;
     private final SecureRandom random = new SecureRandom();
@@ -229,6 +233,20 @@ public class ManyibaoClient {
         });
     }
 
+    /** 实时获取单张司机货单的原件，登录门店须与已查询的货单一致。 */
+    public synchronized byte[] driverPdf(ManyibaoAccount account, String password, DemandModels.Delivery requested) {
+        if (!requested.id().matches(DemandModels.DRIVER_PREFIX + "[0-9]{1,32}")) throw malformedDemand();
+        var id = new BigInteger(requested.id().substring(DemandModels.DRIVER_PREFIX.length()));
+        // 原生 PDF 接口要求 JSON 数字 ID，与明细接口的字符串 ID 不同。
+        var body = ordered("id", id);
+        return withProxy(account, () -> {
+            Session original = session(account, password);
+            if (!original.storeId().equals(requested.storeId())) throw malformedDemand();
+            return authenticatedRequest(account, original, password,
+                    token -> requestNative(account.id(), DRIVER_PDF, body, token, SALES_USER_AGENT, this::readDriverPdf));
+        });
+    }
+
     private List<DemandModels.Detail> fetchDriverDetails(ManyibaoAccount account,String password,DemandModels.Delivery requested) {
         String id = requested.id().substring(DemandModels.DRIVER_PREFIX.length());
         if (!id.matches("[0-9]{1,32}")) throw malformedDemand();
@@ -263,15 +281,27 @@ public class ManyibaoClient {
     private ApiException malformedDemand() {
         return new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_INVALID_DEMAND_DATA", "满意堡返回的要货数据不完整或门店不匹配，请刷新后重试");
     }
-    public synchronized PageView<ScrapModels.Bill> scrapPage(ManyibaoAccount account, String password, int page) {
-        return withProxy(account, () -> fetchScrapPage(account,password,page));
-    }
-    private PageView<ScrapModels.Bill> fetchScrapPage(ManyibaoAccount account,String password,int page) {
+    /** 起止日均包含在查询范围内，两个参数均为 {@code null} 时沿用无日期的请求正文。 */
+    public synchronized PageView<ScrapModels.Bill> scrapPage(ManyibaoAccount account, String password, int page,
+            LocalDate startDate, LocalDate endDate) {
         if (page < 1 || page > 1500) throw new IllegalArgumentException("报废查询页码无效");
-        Session session = session(account,password);
-        Reply reply = authenticatedReply(account, session, password, SCRAP_LIST,
-                ordered("page", ordered("pageSize", 10, "currentPage", page),
-                        "auditStatusName", "单据状态", "scrapType", 1));
+        if ((startDate == null) != (endDate == null) || (startDate != null && startDate.isAfter(endDate))) {
+            throw new IllegalArgumentException("报废查询日期范围无效");
+        }
+        return withProxy(account, () -> fetchScrapPage(account, password, page, startDate, endDate));
+    }
+
+    private PageView<ScrapModels.Bill> fetchScrapPage(ManyibaoAccount account, String password, int page,
+            LocalDate startDate, LocalDate endDate) {
+        Session session = session(account, password);
+        var body = ordered("page", ordered("pageSize", 10, "currentPage", page),
+                "auditStatusName", "单据状态", "scrapType", 1);
+        // 小程序仅在选定日期时加入这两个字段，并按原生顺序生成签名。
+        if (startDate != null) {
+            body.put("billDate", startDate.toString());
+            body.put("billDate2", endDate.toString());
+        }
+        Reply reply = authenticatedReply(account, session, password, SCRAP_LIST, body);
         JsonNode data = reply.node().path("data");
         try {
             JsonNode records=data.path("records");
@@ -283,7 +313,10 @@ public class ManyibaoClient {
             var ids=new HashSet<String>();
             for (JsonNode row:records) {
                 var bill=parser.scrapBill(row,session.storeId());
-                if (!ids.add(bill.id())) throw malformedScrap();
+                if (!ids.add(bill.id()) || (startDate != null
+                        && (bill.billDate().isBefore(startDate) || bill.billDate().isAfter(endDate)))) {
+                    throw malformedScrap();
+                }
                 items.add(bill);
             }
             return new PageView<>(items, total, page, 10, reply.rawJson());
@@ -529,13 +562,18 @@ public class ManyibaoClient {
                 driverPath(path) ? SALES_USER_AGENT : USER_AGENT);
     }
     private Reply authenticatedReply(ManyibaoAccount account,Session original,String password,String path,Object body,String userAgent) {
+        return authenticatedRequest(account, original, password,
+                token -> requestReply(account.id(), path, body, token, userAgent));
+    }
+
+    private <T> T authenticatedRequest(ManyibaoAccount account, Session original, String password, Function<String, T> request) {
         Session active=session(account,password);
         for(int attempt=0; ;attempt++) {
             if(!original.storeId().equals(active.storeId()) || !original.userId().equals(active.userId())) {
                 forgetSession(account.id());
                 throw new ApiException(HttpStatus.CONFLICT,"MANYIBAO_STORE_CHANGED","满意堡账号所属门店已变化，请重新获取");
             }
-            try { return requestReply(account.id(),path,body,active.token(),userAgent); }
+            try { return request.apply(active.token()); }
             catch(ApiException error) {
                 if(!error.code().equals("MANYIBAO_SESSION_EXPIRED")) throw error;
                 forgetSession(account.id());
@@ -551,13 +589,18 @@ public class ManyibaoClient {
     private static final String SALES_USER_AGENT = USER_AGENT.replace("0xf2541d41","0xf2541f38").replace("XWEB/25560","XWEB/25799");
     private static final String REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/376/page-frame.html";
     private static final String DRIVER_REFERER = "https://servicewechat.com/wxa143c11ac11ddcf1/380/page-frame.html";
-    private static boolean driverPath(String path) { return path.equals(DRIVER_LIST) || path.equals(DRIVER_DETAIL); }
+    private static boolean driverPath(String path) { return path.equals(DRIVER_LIST) || path.equals(DRIVER_DETAIL) || path.equals(DRIVER_PDF); }
 
     private JsonNode request(long accountId,String path,Object body,String token) {return requestReply(accountId,path,body,token).node();}
     private Reply requestReply(long accountId,String path, Object body, String token) {
         return requestReply(accountId,path,body,token,USER_AGENT);
     }
     private Reply requestReply(long accountId,String path, Object body, String token,String userAgent) {
+        return requestNative(accountId, path, body, token, userAgent, (mediaType, bytes) -> readReply(path, bytes));
+    }
+
+    private <T> T requestNative(long accountId, String path, Object body, String token, String userAgent,
+            BiFunction<String, byte[], T> read) {
         if (!ALLOWED.contains(path)) throw new IllegalArgumentException("不支持该满意堡接口");
         rejectDuringCooldown("满意堡");
         try {
@@ -584,16 +627,9 @@ public class ManyibaoClient {
             if (status != 200) throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_UNAVAILABLE", "满意堡服务暂不可用，请稍后重试");
             int limit = path.equals(LOGIN) ? 2 * 1024 * 1024 : 32 * 1024 * 1024;
             byte[] bytes = decode(response.body(), response.headers().firstValue("Content-Encoding").orElse(""), limit);
-            JsonNode decoded = json.readTree(bytes);
-            if (!decoded.isObject()) throw malformed();
-            String code=decoded.path("code").asString("");
-            if (code.equals("401")) throw expired(path);
-            if (code.equals("403")) throw new ApiException(HttpStatus.FORBIDDEN,"MANYIBAO_FORBIDDEN","当前账号无权访问该满意堡功能，请确认权限");
-            if (!code.equals("200")) {
-                if(path.equals(LOGIN)) throw rejected(path);
-                throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_BUSINESS_REJECTED","满意堡业务请求未通过，请检查权限或稍后重试");
-            }
-            return new Reply(decoded,new String(bytes,StandardCharsets.UTF_8));
+            String contentType = response.headers().firstValue("Content-Type").orElse("");
+            String mediaType = contentType.split(";", 2)[0].strip();
+            return read.apply(mediaType, bytes);
         } catch (ApiException error) { throw error; }
         catch (InterruptedException error) {
             Thread.currentThread().interrupt();
@@ -605,6 +641,29 @@ public class ManyibaoClient {
             long quietMillis = quietIntervalMillis();
             nextRequestAt = Math.max(nextRequestAt, System.currentTimeMillis() + quietMillis);
         }
+    }
+
+    private Reply readReply(String path, byte[] bytes) {
+        JsonNode decoded = json.readTree(bytes);
+        if (!decoded.isObject()) throw malformed();
+        String code = decoded.path("code").asString("");
+        if (code.equals("401")) throw expired(path);
+        if (code.equals("403")) throw new ApiException(HttpStatus.FORBIDDEN, "MANYIBAO_FORBIDDEN", "当前账号无权访问该满意堡功能，请确认权限");
+        if (!code.equals("200")) {
+            if (path.equals(LOGIN)) throw rejected(path);
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_BUSINESS_REJECTED", "满意堡业务请求未通过，请检查权限或稍后重试");
+        }
+        return new Reply(decoded, new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private byte[] readDriverPdf(String mediaType, byte[] bytes) {
+        // PDF 接口也可能返回 JSON 业务错误，沿用普通请求的鉴权与重试语义。
+        if ("application/json".equalsIgnoreCase(mediaType)) readReply(DRIVER_PDF, bytes);
+        String signature = new String(bytes, 0, Math.min(5, bytes.length), StandardCharsets.US_ASCII);
+        if (!"application/pdf".equalsIgnoreCase(mediaType) || !"%PDF-".equals(signature)) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_INVALID_DRIVER_PDF", "满意堡未返回有效的货单 PDF，请稍后重试");
+        }
+        return bytes;
     }
 
     private ApiException startCooldown(String service, HttpResponse<?> response) {
