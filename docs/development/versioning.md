@@ -35,7 +35,9 @@ Windows 可直接编辑 `VERSION`，使用 `backend\gradlew.bat -p backend build
 
 ## 构建与部署
 
-GitHub Actions 在 main 推送、PR 和手动触发时构建并验证；项目版本标签推送且全部检查通过后，发布前后端镜像到 GHCR。镜像名称不同，版本标签相同。工作流仅在推送版本标签时上传构建附件，附件包含根目录 `VERSION`、前端静态文件和后端 JAR，保留 3 天。不会自动部署服务器或创建 GitHub Release。
+GitHub Actions 在版本标签推送、指向 `main` 的 PR 和手动运行时构建并验证。发布时同时推送 `main` 和版本标签，仅版本标签触发构建。检查通过后，工作流将前后端版本镜像发布到 GHCR，再将各自的 `main` 镜像标签指向相同的摘要。补跑旧版本时，只有与主分支 `VERSION` 一致的版本才能更新 `main` 镜像标签。
+
+可在 `main` 分支手动运行工作流并启用 `sync_main_image_tag`，将已发布的当前版本同步到 `main` 镜像标签，无需重建。工作流仅在推送版本标签时上传构建附件，包含根目录 `VERSION`、前端静态文件和后端 JAR，保留 3 天。工作流不会自动部署服务器或创建 GitHub Release。
 
 Compose 源码构建默认使用镜像标签 `local`。拉取已发布镜像时，在根目录 `.env` 中设置 `IMAGE_TAG` 为目标版本，或在仓库根目录执行：
 
