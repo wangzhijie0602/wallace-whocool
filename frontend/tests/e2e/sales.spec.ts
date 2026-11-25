@@ -1,4 +1,5 @@
 import { storeSelector, selectStore } from './helpers/store-selection'
+import { calendarDay, dateTrigger, openCalendar } from './helpers/calendar-date-picker'
 import ExcelJS from 'exceljs'
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
@@ -67,12 +68,11 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
   })
   return { calls, reads, release, reports, records }
 }
-async function setRange(page: Page, start: string, end: string) {
-  await page.getByPlaceholder('开始日期').fill(start); await page.getByPlaceholder('结束日期').fill(end)
-  await page.getByPlaceholder('结束日期').press('Enter'); await page.getByText('销售日期', { exact: true }).click()
-  await expect(page.locator('.el-picker__popper:visible')).toHaveCount(0)
-}
 async function close(page: Page) { await page.getByRole('button', { name: '关闭', exact: true }).click(); await expect(page.getByRole('dialog')).toBeHidden() }
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'))
+})
 
 test('获取后保存记录并自动弹出耗用，保留原始销售且刷新后可重新打开', async ({ page }) => {
   const state = await setup(page)
@@ -80,7 +80,11 @@ test('获取后保存记录并自动弹出耗用，保留原始销售且刷新�
   await expect(page.getByRole('heading', { name: '门店工作台' })).toBeVisible()
   await expect(page.getByRole('switch', { name: '显示调试信息' })).toHaveCount(0)
   await page.goto('/sales?accountId=11'); await expect(storeSelector(page)).toHaveAttribute('data-store-id', '11')
-  await setRange(page, '2026年10月01日', '2026年10月19日')
+  const picker = await openCalendar(page, '销售日期')
+  const month = picker.getByRole('grid').first()
+  await calendarDay(month, '2026-10-01').click()
+  await calendarDay(month, '2026-10-19').click()
+  await expect(picker).toBeHidden()
   await page.getByRole('button', { name: '获取销售', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '销售与原材料耗用' })).toBeVisible()
   await expect(page.getByRole('table', { name: '原材料耗用', exact: true })).toContainText('0.30864195')
@@ -141,7 +145,11 @@ test('重复获取同一范围保留两份记录，更改日期不删除记录�
   const state = await setup(page)
   await page.goto('/sales?accountId=11'); await page.getByRole('button', { name: '获取销售' }).click()
   await expect(page.getByRole('dialog', { name: '销售与原材料耗用', exact: true })).toBeVisible(); await close(page)
-  await setRange(page, '2026年10月19日', '2026年10月19日')
+  const picker = await openCalendar(page, '销售日期')
+  const day = calendarDay(picker.getByRole('grid').first(), '2026-10-19')
+  await day.click()
+  await day.click()
+  await expect(picker).toBeHidden()
   await expect(page.getByRole('button', { name: '查看销售 11-new-1', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '获取销售' }).click(); await expect(page.getByRole('dialog', { name: '销售与原材料耗用', exact: true })).toBeVisible(); await close(page)
   await expect(page.getByRole('table', { name: '我的销售', exact: true }).getByRole('row')).toHaveCount(3)
@@ -188,6 +196,23 @@ test('我的销售分页读取历史记录，不请求满意堡', async ({ page 
   expect(state.calls).toHaveLength(0)
 })
 
+test('销售日期按日优先，按月提交完整月的起止日期', async ({ page }) => {
+  const state = await setup(page)
+  await page.goto('/sales?accountId=11')
+  const picker = await openCalendar(page, '销售日期')
+  const modes = picker.getByRole('group', { name: '销售日期筛选方式' })
+  await expect(modes.getByRole('button')).toHaveText(['按日', '按月', '清除日期'])
+  await expect(modes.getByRole('button', { name: '按日', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(picker.getByRole('textbox')).toHaveCount(0)
+  await expect(picker.getByRole('button', { name: '应用日期', exact: true })).toHaveCount(0)
+  await modes.getByRole('button', { name: '按月', exact: true }).click()
+  await picker.getByText('九月', { exact: true }).click()
+  await expect(dateTrigger(page, '销售日期')).toHaveText('2026年09月')
+  await page.getByRole('button', { name: '获取销售', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '销售与原材料耗用' })).toBeVisible()
+  await expect.poll(() => state.calls).toEqual([{ accountId: '11', startDate: '2026-09-01', endDate: '2026-09-30' }])
+})
+
 test('窄屏的记录列表与耗用弹窗不撑宽页面', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 780 })
   await setup(page, { initial: 1 })
@@ -196,13 +221,17 @@ test('窄屏的记录列表与耗用弹窗不撑宽页面', async ({ page }) => 
   await expect(records).toBeVisible()
   expect(await records.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
   expect(await records.evaluate(table => table.querySelector('tbody td')!.getBoundingClientRect().width)).toBeGreaterThan(180)
-  await page.getByPlaceholder('开始日期').click()
+  const picker = await openCalendar(page, '销售日期')
   const calendar = page.locator('.responsive-date-range-popper:visible')
   await expect(calendar).toBeVisible()
   const bounds = (await calendar.boundingBox())!
   expect(bounds.x).toBeGreaterThanOrEqual(0)
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(321)
-  await page.getByPlaceholder('开始日期').press('Escape')
+  const month = picker.getByRole('grid').first()
+  await calendarDay(month, '2026-10-02').click()
+  await calendarDay(month, '2026-10-10').click()
+  await expect(picker).toBeHidden()
+  await expect(dateTrigger(page, '销售日期')).toHaveText('2026-10-02 至 2026-10-10')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: '../tmp/sales-records-mobile.png', fullPage: true, animations: 'disabled' })
   await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()

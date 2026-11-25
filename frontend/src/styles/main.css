@@ -264,11 +264,10 @@ h2 {
 .main-nav-trigger:focus-visible { outline: 2px solid #589d7b; outline-offset: -3px; }
 .main-nav-trigger[aria-expanded='true'] .main-nav-chevron { transform: rotate(180deg); }
 .sales-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
-.sales-range { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
+.sales-range { display: grid; gap: 8px; min-width: 0; width: 350px; max-width: 100%; }
 .sales-range > span { font-size: 14px; }
 @media (max-width: 600px) {
   .sales-range { width: 100%; }
-  .sales-range .el-date-editor { width: 100%; box-sizing: border-box; }
 }
 .main-nav > a.active, .main-nav-trigger.active {
   color: #25675a;

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { RouterLink } from 'vue-router'
-import { ElAlert, ElButton, ElDatePicker, ElDialog, ElMessage, ElMessageBox, ElPagination } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElMessage, ElMessageBox, ElPagination } from 'element-plus'
+import CalendarDatePicker, { type OrderDateFilter } from '../components/CalendarDatePicker.vue'
+import { resolveOrderDateRange } from '../utils/order-date-query'
 import AppShell from '../layouts/AppShell.vue'
 import MarinadeReport from '../components/MarinadeReport.vue'
 import NewTabIcon from '../components/NewTabIcon.vue'
@@ -17,7 +19,8 @@ import { useManyibaoStore } from '../stores/manyibao'
 
 const { accounts, selectedId: accountId, loading: accountLoading, error: accountError, managerOpen } = storeToRefs(useManyibaoStore())
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-const range = ref<[string, string] | null>([today, today])
+const salesDate = ref<OrderDateFilter>([today, today])
+const range = computed(() => resolveOrderDateRange(salesDate.value))
 const loading = ref(false), error = ref(''), result = ref<SavedMarinadeReport | null>(null)
 const dialogOpen = ref(false)
 let controller: AbortController | undefined
@@ -133,11 +136,7 @@ async function fetchConsumption() {
   <AppShell>
     <section class="surface demand-panel marinade-panel" :aria-busy="loading" aria-label="腌制消耗">
       <div class="sales-controls">
-        <div class="sales-range"><span id="marinade-range-label">销售日期</span>
-          <ElDatePicker v-model="range" type="daterange" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" range-separator="至"
-            start-placeholder="开始日期" end-placeholder="结束日期" aria-labelledby="marinade-range-label" popper-class="responsive-date-range-popper"
-            :disabled-date="(date: Date) => date.getFullYear() < 2000 || date.getFullYear() > 2099" />
-        </div>
+        <CalendarDatePicker v-model="salesDate" class="sales-range" label="销售日期" range-first required-date manual min="2000-01-01" max="2099-12-31" />
         <ElButton type="primary" :loading="loading" :disabled="!accountId || accountLoading || !range || loading || !!deletingId" @click="fetchConsumption">获取腌制消耗</ElButton>
       </div>
       <ElAlert v-if="error && !dialogOpen" :title="error" type="error" :closable="false" show-icon />
@@ -206,8 +205,6 @@ async function fetchConsumption() {
   .sales-controls { gap: 12px; }
   .sales-controls > .el-button { width: 100%; min-height: 44px; }
   .sales-range { width: 100%; }
-  .sales-range :deep(.el-date-editor) { width: 100%; min-height: 44px; }
-  .sales-range :deep(.el-range-input) { min-width: 0; }
   .marinade-dialog-report { max-height: none; overflow: visible; }
 }
 </style>

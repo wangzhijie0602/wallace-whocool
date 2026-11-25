@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElCheckbox, ElDatePicker, ElMessage, ElMessageBox, ElPagination } from 'element-plus'
+import { ElAlert, ElButton, ElCheckbox, ElMessage, ElMessageBox, ElPagination } from 'element-plus'
+import CalendarDatePicker from '../components/CalendarDatePicker.vue'
 import AppShell from '../layouts/AppShell.vue'
 import WorkHoursRecordName from '../components/WorkHoursRecordName.vue'
 import NewTabIcon from '../components/NewTabIcon.vue'
@@ -132,7 +133,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
       </div>
       <div class="hours-triple-controls">
         <ElCheckbox v-model="tripleEnabled" :disabled="calculating">三薪计算</ElCheckbox>
-        <label v-if="tripleEnabled" class="hours-triple-dates"><span>三薪日期</span><ElDatePicker v-model="tripleDates" type="dates" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="选择日期，可跨月多选" popper-class="responsive-date-popper" aria-label="三薪日期" :disabled="calculating" /></label>
+        <CalendarDatePicker v-if="tripleEnabled" v-model="tripleDates" class="hours-triple-dates" label="三薪日期" selection="dates" :disabled="calculating" />
         <p v-if="tripleEnabled" class="muted">按所选自然日统计实际工时，包含前一天跨夜进入的时段，工时不乘以 3。</p>
       </div>
       <ElAlert v-if="uploadError" :title="uploadError" type="error" :closable="false" show-icon class="hours-upload-error" />
@@ -167,7 +168,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
 .hours-file-chosen { font-size: 14px; overflow-wrap: anywhere; }
 .hours-upload-box .muted { margin: 18px 0 0; line-height: 1.8; }
 .hours-triple-controls { margin: 22px 0; }
-.hours-triple-dates { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 14px; }
+.hours-triple-dates { max-width: 320px; margin-top: 12px; }
 .hours-triple-controls .muted { line-height: 1.8; }
 .hours-calculate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
 .hours-upload-error { white-space: pre-line; }
@@ -176,8 +177,7 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); unlist
   .hours-file-label { margin-bottom: 12px; }
   .hours-upload-box input::file-selector-button { min-height: 44px; }
   .hours-triple-controls :deep(.el-checkbox) { min-height: 44px; }
-  .hours-triple-dates { display: grid; gap: 8px; }
-  .hours-triple-dates :deep(.el-date-editor) { width: 100%; min-height: 44px; }
+  .hours-triple-dates { max-width: none; }
   .hours-calculate-actions > .el-button { width: 100%; min-height: 44px; }
   .hours-records-table :deep(.inventory-name-with-edit) { white-space: normal; overflow-wrap: anywhere; }
 }

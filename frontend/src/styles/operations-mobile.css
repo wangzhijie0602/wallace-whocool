@@ -115,16 +115,6 @@
     font-size: 16px;
   }
 
-  .store-order-panel .demand-filters {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    padding: 16px;
-  }
-
-  .store-order-panel .demand-selection {
-    padding: 12px 16px;
-  }
-
   .store-order-panel .demand-selection > span,
   .store-order-panel .demand-selection > .el-button--primary {
     width: 100%;
@@ -249,7 +239,7 @@
     padding: 12px 16px;
   }
 
-  :is(.store-month-popper, .responsive-date-popper) .el-date-picker {
+  .store-month-popper .el-date-picker {
     width: min(322px, calc(100vw - 24px));
   }
 
@@ -273,4 +263,32 @@
     border-right: 0;
     border-bottom: 1px solid #e4ece6;
   }
+}
+.store-order-panel .demand-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) auto;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px;
+}
+.store-order-panel .demand-filters > .el-button { height: 42px; }
+.store-order-panel .demand-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 24px;
+  border-top: 1px solid #e2e9e4;
+  background: #f5f8f5;
+  font-size: 14px;
+}
+.store-order-panel .demand-selection > span { margin-inline-end: auto; }
+.store-order-panel .demand-selection > .el-button { margin-inline-start: 0; }
+.store-order-panel .order-simple-form { padding: 24px; }
+@media (max-width: 760px) {
+  .store-order-panel .demand-filters { grid-template-columns: minmax(0, 1fr) auto; padding: 16px; }
+  .store-order-panel .demand-filters .order-date-trigger { white-space: normal; }
+  .store-order-panel .demand-selection { padding: 12px 16px; }
+  .store-order-panel .order-simple-form { padding: 16px 14px; }
 }

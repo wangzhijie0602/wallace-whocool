@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ElAlert, ElButton, ElDatePicker, ElPagination, ElMessage, ElMessageBox } from 'element-plus'
+import { ElAlert, ElButton, ElPagination, ElMessage, ElMessageBox } from 'element-plus'
+import CalendarDatePicker, { type OrderDateFilter } from '../components/CalendarDatePicker.vue'
+import { resolveOrderDateRange } from '../utils/order-date-query'
 import AppShell from '../layouts/AppShell.vue'
 import SavedRecordName from '../components/SavedRecordName.vue'
 import SalesSummaryDialog from '../components/SalesSummaryDialog.vue'
@@ -84,7 +86,8 @@ async function openRecord(id: string) {
   finally { if (alive && token === detailGeneration) detailLoading.value = false }
 }
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-const range = ref<[string, string] | null>([today.slice(0, 7) + '-01', today])
+const salesDate = ref<OrderDateFilter>([today.slice(0, 7) + '-01', today])
+const range = computed(() => resolveOrderDateRange(salesDate.value))
 let controller: AbortController | undefined, generation = 0, alive = true
 function clearResult() {
   generation++; controller?.abort(); loading.value = false; error.value = ''; closeDialog()
@@ -130,11 +133,7 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
   <AppShell>
     <section class="surface demand-panel sales-panel" :aria-busy="loading">
       <div class="sales-controls">
-        <div class="sales-range"><span id="sales-range-label">销售日期</span>
-          <ElDatePicker v-model="range" type="daterange" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" range-separator="至"
-            start-placeholder="开始日期" end-placeholder="结束日期"
-            popper-class="responsive-date-range-popper" aria-labelledby="sales-range-label" :disabled-date="(date: Date) => date.getFullYear() < 2000 || date.getFullYear() > 2099" />
-        </div>
+        <CalendarDatePicker v-model="salesDate" class="sales-range" label="销售日期" range-first required-date min="2000-01-01" max="2099-12-31" />
         <ElButton type="primary" :loading="loading" :disabled="!accountId || accountLoading || !range" @click="fetchSales">获取销售</ElButton>
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
@@ -196,7 +195,5 @@ onBeforeUnmount(() => { alive = false; deleteGeneration++; clearResult(); listGe
   .sales-panel { gap: 16px; padding: 16px; }
   .sales-controls { gap: 12px; }
   .sales-controls > .el-button { width: 100%; }
-  .sales-range :deep(.el-date-editor) { width: 100%; min-height: 44px; }
-  .sales-range :deep(.el-range-input) { min-width: 0; }
 }
 </style>

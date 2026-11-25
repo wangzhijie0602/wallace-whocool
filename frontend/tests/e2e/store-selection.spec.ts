@@ -59,6 +59,7 @@ test('顶部选择在各页面共用，刷新和新标签页恢复同一门店',
       await expect(page.locator('main select')).toHaveCount(0)
       if (module === 'scrap/records') {
         await page.getByRole('tab', { name: '报废', exact: true }).click()
+        await page.getByRole('button', { name: '高级模式', exact: true }).click()
         await expect.poll(() => fixture.calls.at(-1)).toEqual({ module: 'scrap/query', account: 22 })
       }
     }

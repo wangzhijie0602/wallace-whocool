@@ -1,3 +1,4 @@
+import { dateTrigger, enterCalendarDay } from './helpers/calendar-date-picker'
 import { expect, test } from '@playwright/test'
 import { navigateFromHeader } from './helpers/main-navigation'
 import { setup, summarize, planId, employeeId, dayId, nightId } from './helpers/schedule-fixture'
@@ -9,8 +10,8 @@ test('从导航创建排班、添加员工、安排班次，刷新后可继续�
   await page.getByRole('button', { name: '创建第一张排班表' }).click()
   const dialog = page.getByRole('dialog', { name: '新建排班', exact: true })
   await dialog.getByLabel('排班名称', { exact: true }).fill('十一月排班')
-  await dialog.getByLabel('开始日期', { exact: true }).fill('2026-11-02')
-  await dialog.getByLabel('结束日期', { exact: true }).fill('2026-11-08')
+  await enterCalendarDay(page, '开始日期', '2026-11-02')
+  await enterCalendarDay(page, '结束日期', '2026-11-08')
   await dialog.getByRole('button', { name: '创建排班', exact: true }).click()
   await expect(page.getByRole('heading', { name: '十一月排班', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '添加员工', exact: true }).click()
@@ -100,7 +101,7 @@ test('班次与员工可编辑，复制到下周保留员工、班次与平移�
   await people.getByRole('button', { name: '保存员工', exact: true }).click()
   await page.getByRole('button', { name: '复制排班', exact: true }).click()
   const copy = page.getByRole('dialog', { name: '复制排班', exact: true })
-  await expect(copy.getByLabel('开始日期', { exact: true })).toHaveValue('2026-11-09')
+  await expect(dateTrigger(copy, '开始日期')).toHaveText('2026-11-09')
   await copy.getByRole('button', { name: '创建副本', exact: true }).click()
   await expect(page.getByRole('button', { name: '编辑排班 张晓 2026-11-09', exact: true })).toContainText('早班')
   await expect(page.getByRole('table', { name: '员工排班表', exact: true })).toContainText('李小明')

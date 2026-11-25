@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useNextPageScroll } from '../composables/useNextPageScroll'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton } from 'element-plus'
-import OrderDateFilter, { type OrderDateFilter as DateFilter } from '../components/OrderDateFilter.vue'
+import OrderDateFilter, { type OrderDateFilter as DateFilter } from '../components/CalendarDatePicker.vue'
+import SimpleOrderQuery from '../components/SimpleOrderQuery.vue'
+import { fetchOrderIds, matchesOrderPage, OrderPageError, type OrderDateRange } from '../utils/order-date-query'
 import AppShell from '../layouts/AppShell.vue'
 import OrderHistoryPanel from '../components/OrderHistoryPanel.vue'
 import ScrapSummaryDialog from '../components/ScrapSummaryDialog.vue'
@@ -19,6 +22,11 @@ import { errorMessage } from '../api/errors'
 
 const route = useRoute(), router = useRouter()
 const showOrders = computed(() => route.query.view === 'fetch')
+const showAdvanced = computed(() => showOrders.value && route.query.mode === 'advanced')
+const simpleDate = ref<DateFilter>(null)
+function toggleOrderMode() {
+  void router.replace({ query: { ...route.query, mode: showAdvanced.value ? undefined : 'advanced' } })
+}
 function selectPanel(orders: boolean) {
   if (showOrders.value !== orders) {
     void router.replace({ query: { ...route.query, view: orders ? 'fetch' : undefined } })
@@ -33,7 +41,6 @@ const needsRefresh = ref(false)
 const pendingPage = ref(0)
 const initialReady = ref(false)
 const monthStart = ref('')
-let lastTouchY = 0, touchStartedAtBottom = false, lastWheelAt = -Infinity
 const dateFilter = ref<DateFilter>(null)
 
 const selected = ref(new Map<string, ScrapBill>())
@@ -41,22 +48,33 @@ const summaryVisible = ref(false), summaryLoading = ref(false), summaryError = r
 const summary = ref<ScrapSummary | null>(null)
 const activeRecord = ref<ScrapSavedRecord>()
 let summaryController = new AbortController(), summaryGeneration = 0, summaryIds: string[] = []
+let summaryRange: OrderDateRange | undefined
 function closeSummary() {
   summaryVisible.value = false; summaryController.abort(); summaryGeneration++
   summaryLoading.value = false; summaryError.value = ''; summary.value = null
   activeRecord.value = undefined
 }
-async function summarize(ids: string[], title = '报废汇总', record?: ScrapSavedRecord) {
+async function summarize(ids: string[], title = '报废汇总', record?: ScrapSavedRecord, range?: OrderDateRange) {
   const id = accountId.value
-  if (!id || (!ids.length && !record)) return
+  if (!id || (!ids.length && !record && !range)) return
   closeSummary()
   summaryController = new AbortController()
   const token = ++summaryGeneration
+  summaryRange = range
   summaryIds = [...new Set(ids)]; summaryTitle.value = title
   activeRecord.value = record
   summaryVisible.value = true; summaryLoading.value = true
   const signal = summaryController.signal
   try {
+    if (range) {
+      const matchingIds = await fetchOrderIds('scrap', id, range, signal)
+      if (!alive || token !== summaryGeneration || signal.aborted || accountId.value !== id) return
+      if (!matchingIds.length) {
+        summaryError.value = '所选日期内没有报废单。'
+        return
+      }
+      summaryIds = matchingIds
+    }
     const response = record ? await scrapApi.record(id, record.id, signal)
       : await scrapApi.summary(id, summaryIds, signal, true)
     if (alive && token === summaryGeneration && accountId.value === id) {
@@ -65,7 +83,7 @@ async function summarize(ids: string[], title = '报废汇总', record?: ScrapSa
     }
   } catch (cause) {
     if (alive && token === summaryGeneration) {
-      summaryError.value = errorMessage(cause)
+      summaryError.value = cause instanceof OrderPageError ? cause.message : errorMessage(cause)
       acknowledgeTaskError(cause, signal)
     }
   } finally {
@@ -76,7 +94,8 @@ function summarizeSelected() {
   void summarize([...selected.value.values()].sort(compareBills).map(bill => bill.id))
 }
 function openRecord(record: ScrapSavedRecord) { void summarize([], record.name, record) }
-function retrySummary() { void summarize(summaryIds, summaryTitle.value, activeRecord.value) }
+function retrySummary() { void summarize(summaryIds, summaryTitle.value, activeRecord.value, summaryRange) }
+function summarizeByDate(range: OrderDateRange) { void summarize([], '报废汇总', undefined, range) }
 
 let generation = 0, alive = true, controller = new AbortController()
 function compareBills(a: ScrapBill, b: ScrapBill) {
@@ -114,7 +133,7 @@ function retryQuery() {
 }
 async function fetchPage(refresh = false) {
   const id = accountId.value
-  if (!id || (!refresh && (loading.value || needsRefresh.value || !hasMore.value))) return
+  if (!id || !showAdvanced.value || (!refresh && (loading.value || needsRefresh.value || !hasMore.value))) return
   controller.abort()
   controller = new AbortController()
   const signal = controller.signal, token = ++generation
@@ -142,10 +161,7 @@ async function fetchPage(refresh = false) {
       const { data } = await scrapApi.query(id, page, signal, requestMonth, requestRange)
       if (!alive || token !== generation || signal.aborted || accountId.value !== id) return
       const known = new Set(rows.value.map(row => row.id))
-      if (data.page !== page || data.size !== 10 || data.total < 0
-        || data.items.length !== Math.min(10, Math.max(0, data.total - (page - 1) * 10))
-        || (loadedPage.value > 0 && total.value !== data.total)
-        || data.items.some(row => { if (known.has(row.id)) return true; known.add(row.id); return false })) {
+      if (!matchesOrderPage(data, page, 10, loadedPage.value ? total.value : undefined, known)) {
         needsRefresh.value = true
         throw new Error('报废单列表发生变化或分页不完整，请刷新后重新选择。')
       }
@@ -165,32 +181,10 @@ async function fetchPage(refresh = false) {
     }
   }
 }
-function isAtBottom() {
-  return window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
-}
-function loadAtBottom() {
-  if (!showOrders.value || accountManagerOpen.value || hasDateFilter.value || summaryVisible.value || !initialReady.value || loading.value || error.value || needsRefresh.value || !hasMore.value
-    || document.visibilityState !== 'visible') return
-  if (isAtBottom()) void fetchPage()
-}
-function onWheel(event: WheelEvent) {
-  const now = performance.now(), newGesture = now - lastWheelAt > 200
-  lastWheelAt = now
-  // 一次滚动及其惯性只算一个手势；必须在底部开始新的向下滚动。
-  if (newGesture && event.deltaY > 0) loadAtBottom()
-}
-function onTouchStart(event: TouchEvent) {
-  lastTouchY = event.touches[0]?.clientY ?? 0
-  touchStartedAtBottom = isAtBottom()
-}
-function onTouchMove(event: TouchEvent) {
-  const position = event.touches[0]?.clientY ?? lastTouchY
-  if (position < lastTouchY && touchStartedAtBottom) {
-    touchStartedAtBottom = false
-    loadAtBottom()
-  }
-  lastTouchY = position
-}
+useNextPageScroll(() => window, () => {
+  if (!showAdvanced.value || accountManagerOpen.value || summaryVisible.value || !initialReady.value || error.value) return
+  void fetchPage()
+})
 function changeAccount(id?: number) {
   closeSummary()
   controller.abort(); generation++
@@ -198,15 +192,16 @@ function changeAccount(id?: number) {
   selected.value = new Map(); loading.value = false; error.value = ''; needsRefresh.value = false
   initialReady.value = false; pendingPage.value = 0
   dateFilter.value = null
+  simpleDate.value = null
   if (id) {
     void router.replace({ query: { ...route.query, accountId: id } })
-    if (showOrders.value) void fetchPage(true)
+    if (showAdvanced.value) void fetchPage(true)
   }
 }
 watch(accountId, changeAccount, { immediate: true })
-watch(showOrders, orders => {
+watch(showAdvanced, advanced => {
   closeSummary()
-  if (orders) {
+  if (advanced) {
     if (accountId.value && !loadedPage.value && !error.value) void fetchPage(true)
     return
   }
@@ -217,11 +212,7 @@ watch(showOrders, orders => {
   pendingPage.value = 0
   initialReady.value = loadedPage.value > 0
 })
-onMounted(() => {
-  window.addEventListener('wheel', onWheel, { passive: true })
-  window.addEventListener('touchstart', onTouchStart, { passive: true })
-  window.addEventListener('touchmove', onTouchMove, { passive: true })
-})
+watch(showOrders, () => closeSummary())
 onBeforeRouteLeave(() => {
   closeSummary()
   // 在下一页组件尚未加载完成前就取消，防止旧页面继续预取第二页。
@@ -231,9 +222,6 @@ onBeforeRouteLeave(() => {
 onBeforeUnmount(() => {
   closeSummary()
   alive = false; generation++; controller.abort()
-  window.removeEventListener('wheel', onWheel)
-  window.removeEventListener('touchstart', onTouchStart)
-  window.removeEventListener('touchmove', onTouchMove)
 })
 </script>
 
@@ -245,7 +233,7 @@ onBeforeUnmount(() => {
       <ElButton id="fetch-scrap-tab" role="tab" aria-controls="fetch-scrap-panel" :aria-selected="showOrders"
         :type="showOrders ? 'primary' : 'default'" @click="selectPanel(true)">报废</ElButton>
     </div>
-    <ElAlert v-if="showOrders && error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
+    <ElAlert v-if="showAdvanced && error" :title="error" type="error" :closable="false" show-icon class="page-alert" />
     <section v-if="!accountLoading && !accounts.length && !error && !accountError" class="surface demand-empty">
       请先添加满意堡账号，再获取报废单。
       <ElButton link type="primary" @click="accountManagerOpen = true">添加账号 →</ElButton>
@@ -254,8 +242,16 @@ onBeforeUnmount(() => {
       kind="报废" :account-id="accountId" :api="scrapApi" @fetch-orders="selectPanel(true)" @open-record="openRecord" />
     <section v-else-if="accountId" id="fetch-scrap-panel" role="tabpanel" aria-labelledby="fetch-scrap-tab"
       class="surface demand-panel store-order-panel" :aria-busy="loading">
+      <SimpleOrderQuery v-if="!showAdvanced" v-model="simpleDate" class="order-simple-form" label="报废日期"
+        :loading="summaryLoading" @confirm="summarizeByDate">
+        <template #secondary-action>
+          <ElButton native-type="button" text type="primary" @click="toggleOrderMode">高级模式</ElButton>
+        </template>
+      </SimpleOrderQuery>
+      <template v-else>
       <div class="demand-filters">
         <OrderDateFilter :key="accountId" label="报废日期" :model-value="dateFilter" @update:model-value="applyDateFilter" />
+        <ElButton text type="primary" @click="toggleOrderMode">返回简单模式</ElButton>
       </div>
       <div class="demand-selection" aria-live="polite">
         <span>已选 <strong>{{ selected.size }}</strong> 张报废单<span v-if="selected.size > visibleSelected">（{{ selected.size - visibleSelected }} 张在当前筛选外）</span></span>
@@ -297,11 +293,11 @@ onBeforeUnmount(() => {
         <template v-else-if="needsRefresh">报废单列表发生变化，请重新获取后继续。</template>
         <template v-else-if="error">加载已暂停，请重试。</template>
         <template v-else-if="loadedPage && !hasMore">已到底部</template>
-        <template v-else-if="loadedPage && !hasDateFilter">向下滚动加载下一页</template>
-        <ElButton v-if="hasDateFilter && loadedPage && hasMore && !error && !needsRefresh" :disabled="loading || summaryVisible" @click="fetchPage()">加载下一页</ElButton>
+        <template v-else-if="loadedPage">向下滚动加载下一页</template>
         <ElButton v-if="!loading && (error || needsRefresh) && (!loadedPage || needsRefresh)" @click="retryQuery">重新获取报废单</ElButton>
         <ElButton v-if="error && loadedPage && hasMore && !needsRefresh" :loading="loading" @click="fetchPage()">重试加载</ElButton>
       </div>
+      </template>
     </section>
     <ScrapSummaryDialog :open="summaryVisible" :title="summaryTitle" :summary="summary" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
   </AppShell>
@@ -310,9 +306,6 @@ onBeforeUnmount(() => {
 <style scoped>
 input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-offset: 2px; }
 .demand-panel { overflow: hidden; padding: 0; }
-.demand-filters { display:grid; grid-template-columns:minmax(0, 280px); padding:24px; }
-.demand-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 24px; border-top: 1px solid #e2e9e4; background: #f5f8f5; font-size: 14px; }
-.demand-selection > span { margin-right: auto; }
 .table-wrap { overflow: auto; }
 .demand-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .scrap-select-column { width: 52px; }
@@ -328,7 +321,6 @@ input:focus-visible, button:focus-visible { outline: 2px solid #589d7b; outline-
 .demand-table :is(th, td):last-child { text-align: right; padding-right: 24px; }
 .demand-table th { white-space: nowrap; }
 .demand-table :is(.scrap-date, td:last-child) { white-space: nowrap; }
-.demand-selection > .el-button { margin-left: 0; }
 input[type='checkbox'] { width: 17px; height: 17px; accent-color: #2f7357; cursor: pointer; }
 .demand-selected { background: #edf6ef; }
 .demand-order, .scrap-reason { overflow-wrap: anywhere; }

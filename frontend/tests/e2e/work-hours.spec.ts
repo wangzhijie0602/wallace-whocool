@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { openNavigationMenu } from './helpers/main-navigation'
+import { calendarDay, dateTrigger, openCalendar } from './helpers/calendar-date-picker'
 import ExcelJS from 'exceljs'
 import { managerWorkHoursPay, normalizeHourlyRate, sumWorkHours, sumWorkHoursWages, workHoursWage } from '../../src/utils/work-hours-pay'
 import type { WorkHoursDetail } from '../../src/types/work-hours'
@@ -99,10 +100,10 @@ test('首页和主导航可进入工时，上传计算后自动保存并可刷�
   await expect(page.getByRole('checkbox', { name: '三薪计算' })).toBeChecked()
   await page.getByRole('button', { name: '计算并保存工时', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('至少选择一个三薪日期')
-  await page.getByPlaceholder('选择日期，可跨月多选').click()
-  await page.locator('.el-picker-panel').getByText('24', { exact: true }).click()
-  await page.getByRole('heading', { name: '工时计算', exact: true }).click()
-  await expect(page.locator('.el-picker-panel')).toBeHidden()
+  const triplePicker = await openCalendar(page, '三薪日期')
+  await calendarDay(triplePicker, '24').click()
+  await triplePicker.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(triplePicker).toBeHidden()
   await expect(page.getByRole('tabpanel', { name: '工时计算', exact: true }).getByRole('alert')).toHaveCount(0)
   await page.screenshot({ path: '../tmp/work-hours-upload.png', fullPage: true, animations: 'disabled' })
   await page.getByRole('button', { name: '计算并保存工时', exact: true }).click()
@@ -524,6 +525,26 @@ test('页码有效但结果为空时保留该页，不重复请求同一页', as
   expect(requests).toBe(1)
   await page.getByRole('button', { name: '上一页' }).click()
   await expect(page.getByRole('table', { name: '我的工时', exact: true }).getByRole('row')).toHaveCount(11)
+})
+
+test('手机三薪日期可在同一个日历中跨月多选', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.clock.setFixedTime(new Date('2026-11-25T04:00:00Z'))
+  await setup(page)
+  await page.goto('/work-hours')
+  await page.getByRole('button', { name: '开始计算', exact: true }).click()
+  await page.locator('label.el-checkbox').filter({ hasText: '三薪计算' }).click()
+  const picker = await openCalendar(page, '三薪日期')
+  await calendarDay(picker, '2026-11-24').click()
+  await picker.getByRole('button', { name: '下个月', exact: true }).click()
+  await calendarDay(picker, '2026-12-05').click()
+  await expect(picker.getByRole('button', { name: '12 月', exact: true })).toBeVisible()
+  await calendarDay(picker, '2026-12-12').click()
+  const bounds = (await picker.boundingBox())!
+  expect(bounds.x).toBeGreaterThanOrEqual(0)
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(321)
+  await picker.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(dateTrigger(page, '三薪日期')).toHaveText('已选 3 天')
 })
 
 test('工时独立页铺满宽度，手机记录和工时结果改用卡片', async ({ page }) => {

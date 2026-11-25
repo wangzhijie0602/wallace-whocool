@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { enterCalendarRange } from './helpers/calendar-date-picker'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { readFile } from 'node:fs/promises'
@@ -67,10 +68,7 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   })
   await page.goto('/marinade')
   await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toHaveCount(0)
-  await page.getByPlaceholder('开始日期').fill('2026年10月24日')
-  await page.getByPlaceholder('结束日期').fill('2026年10月27日')
-  await page.getByPlaceholder('结束日期').press('Enter')
-  await page.getByText('销售日期', { exact: true }).click()
+  await enterCalendarRange(page, '销售日期', '2026-10-24', '2026-10-27')
   await page.getByRole('button', { name: '获取腌制消耗', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '每日腌制消耗', exact: true })
   await expect(dialog.getByRole('table', { name: '腌制消耗 2026-10-19 至 2026-10-25' })).toBeVisible()

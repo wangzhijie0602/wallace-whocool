@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { selectStore, storeSelector } from './helpers/store-selection'
+import { dateTrigger, enterCalendarRange, openCalendar } from './helpers/calendar-date-picker'
 import ExcelJS from 'exceljs'
 import { calculateInventoryRow } from '../../src/utils/inventory-calculator'
 import { prepareInventoryImport, type ImportSource } from '../../src/utils/inventory-import'
@@ -70,7 +71,7 @@ const scrapSummary: ScrapSummary = {
 function scrapBill(index: number): ScrapBill {
   return { id: String(900 + index), storeId: '11', storeName: '门店A', billNo: 'BF-' + String(index).padStart(3, '0'), billDate: '2026-10-02', status: index === 0 ? 'approving' : 'approved', reason: '原料损耗', amount: null }
 }
-async function setup(page: Page, options: { historyCount?: number; failHistoryOnce?: boolean; failHistoryDetailOnce?: boolean; delayHistoryDetail?: boolean; orderCount?: number; deliveryDates?: string[]; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
+async function setup(page: Page, options: { historyCount?: number; failHistoryOnce?: boolean; failHistoryDetailOnce?: boolean; delayHistoryDetail?: boolean; orderCount?: number; deliveryDates?: string[]; badPage?: number; delaySummary?: boolean; delaySales?: boolean; failSummaryOnce?: boolean; scrapCount?: number; scrapDates?: string[]; badScrapPage?: number; delayScrapPage?: number; delayScrap?: boolean; failScrapOnce?: boolean; emptyScrap?: boolean } = {}) {
   let ledger = ledgerFixture(), failSummary = options.failSummaryOnce
   let failScrap = options.failScrapOnce
   let failHistory = options.failHistoryOnce, failHistoryDetail = options.failHistoryDetailOnce
@@ -142,9 +143,16 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
       const pageNumber = Number(url.searchParams.get('page')), count = options.scrapCount ?? 12
       scrapQueries.push(pageNumber)
       if (pageNumber === options.delayScrapPage) await gate
-      const items = Array.from({ length: count }, (_, index) => scrapBill(index)).slice((pageNumber - 1) * 10, pageNumber * 10)
+      const month = url.searchParams.get('month')
+      const start = url.searchParams.get('startDate'), end = url.searchParams.get('endDate')
+      const matches = Array.from({ length: count }, (_, index) => {
+        const bill = scrapBill(index)
+        return { ...bill, billDate: options.scrapDates?.[index] ?? bill.billDate }
+      }).filter(({ billDate }) => (!month || billDate.startsWith(month + '-'))
+        && (!start || billDate >= start) && (!end || billDate <= end))
+      const items = matches.slice((pageNumber - 1) * 10, pageNumber * 10)
       if (pageNumber === options.badScrapPage && items.length) items[0] = scrapBill(0)
-      return route.fulfill({ json: { items, total: count, page: pageNumber, size: 10 } })
+      return route.fulfill({ json: { items, total: matches.length, page: pageNumber, size: 10 } })
     }
     if (endpoint === '/manyibao-accounts/11/scrap/summary') {
       scrapSelections.push(request.postDataJSON().billIds)
@@ -159,19 +167,25 @@ async function setup(page: Page, options: { historyCount?: number; failHistoryOn
   return { queries, summaries, sales, saves, release, scrapQueries, scrapSelections, historyQueries, historyReads, ledger: () => ledger }
 }
 const cell = (page: Page, index: number, column: string) => page.locator(`input[data-row="${index}"][data-column="${column}"]`)
-async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap') {
+async function openImport(page: Page, kind: 'purchase' | 'sales' | 'scrap', advanced = kind === 'scrap') {
   const title = `导入${{ purchase: '进货', sales: '销售', scrap: '报废' }[kind]}信息`
   await page.getByRole('button', { name: '导入台账信息' }).click()
   await page.getByRole('menuitem', { name: title, exact: true }).click()
   const drawer = page.getByRole('dialog', { name: title, exact: true })
   await expect(drawer).toBeVisible()
+  if (advanced) await drawer.getByRole('button', { name: '高级模式', exact: true }).click()
   return drawer
 }
 
 async function openAdvancedPurchase(page: Page) {
-  const drawer = await openImport(page, 'purchase')
-  await drawer.getByRole('button', { name: '高级', exact: true }).click()
-  return drawer
+  return openImport(page, 'purchase', true)
+}
+
+async function selectScrapMonth(page: Page, month: string) {
+  await page.getByRole('button', { name: /^选择报废日期，/ }).click()
+  const picker = page.getByRole('dialog', { name: '报废日期选择器', exact: true })
+  await expect(picker.getByRole('button', { name: '按日', exact: true })).toBeVisible()
+  await picker.getByText(month, { exact: true }).click()
 }
 
 test('简洁要货导入按台账月份自动获取全部分页并汇总', async ({ page }) => {
@@ -182,7 +196,7 @@ test('简洁要货导入按台账月份自动获取全部分页并汇总', async
   await expect(drawer.getByRole('button', { name: /^选择配送日期/ })).toHaveText('2026年10月')
   await expect(drawer.getByRole('table', { name: '导入要货单', exact: true })).toHaveCount(0)
   expect(state.queries).toEqual([])
-  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await drawer.getByRole('button', { name: '确定', exact: true }).click()
   await expect(drawer.getByRole('button', { name: '返回选择日期', exact: true })).toBeVisible()
   expect(state.queries).toEqual([1, 2])
   expect(state.summaries).toEqual([Array.from({ length: 31 }, (_, index) => `D${index + 1}`)])
@@ -207,7 +221,7 @@ test('简洁要货导入只能选择包含起止日的 90 天范围', async ({ p
   await lastWeek.getByRole('gridcell', { name: '29', exact: true }).click()
   await expect(trigger).toHaveText('2026-10-01 至 2026-12-29')
   expect(state.queries).toEqual([])
-  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await drawer.getByRole('button', { name: '确定', exact: true }).click()
   await expect(drawer.getByRole('button', { name: '返回选择日期', exact: true })).toBeVisible()
   expect(state.summaries).toEqual([['D0', 'D1']])
 })
@@ -215,12 +229,100 @@ test('简洁要货导入只能选择包含起止日的 90 天范围', async ({ p
 test('简洁要货导入发现分页有重复时停止汇总', async ({ page }) => {
   const state = await setup(page, { orderCount: 31, badPage: 2 })
   const drawer = await openImport(page, 'purchase')
-  await drawer.getByRole('button', { name: '计算要货', exact: true }).click()
+  await drawer.getByRole('button', { name: '确定', exact: true }).click()
   await expect(drawer.getByText('货单列表发生变化或分页不完整，请重新计算。', { exact: true })).toBeVisible()
   expect(state.queries).toEqual([1, 2])
   expect(state.summaries).toEqual([])
-  await expect(drawer.getByRole('button', { name: '计算要货', exact: true })).toBeEnabled()
+  await expect(drawer.getByRole('button', { name: '确定', exact: true })).toBeEnabled()
 })
+
+test('简易报废导入在手机按台账月份读完所有页，预览后才写入', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 820 })
+  const state = await setup(page)
+  const drawer = await openImport(page, 'scrap', false)
+  await expect(drawer.getByRole('button', { name: '选择报废日期，2026年10月' })).toBeVisible()
+  await expect(drawer.getByRole('table', { name: '导入报废单' })).toHaveCount(0)
+  expect(state.scrapQueries).toEqual([])
+  await drawer.getByRole('button', { name: '确定', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.scrapQueries).toEqual([1, 2])
+  expect(state.scrapSelections).toEqual([Array.from({ length: 12 }, (_, index) => String(900 + index))])
+  expect(state.saves).toEqual([])
+  const importButton = drawer.getByRole('button', { name: '导入报废列', exact: true })
+  await expect(importButton).toBeInViewport()
+  await importButton.click()
+  await expect(drawer).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '盘点台账物料' })).toBeVisible()
+})
+
+test('手机销售导入直接显示日期和历史销售，可计算并返回列表', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 820 })
+  const state = await setup(page)
+  const drawer = await openImport(page, 'sales')
+  const history = drawer.getByRole('table', { name: '我的销售' })
+  await expect(history).toBeVisible()
+  await expect(drawer.getByRole('button', { name: /^(高级模式|返回简单模式)$/ })).toHaveCount(0)
+  expect(state.historyQueries).toEqual([1])
+  const confirm = drawer.getByRole('button', { name: '计算销售', exact: true })
+  await expect(confirm).toBeInViewport()
+  await confirm.click({ trial: true })
+  const dateBox = (await dateTrigger(drawer, '销售日期').boundingBox())!
+  const confirmBox = (await confirm.boundingBox())!
+  expect(confirmBox.x).toBeCloseTo(dateBox.x, 0)
+  expect(confirmBox.width).toBeCloseTo(dateBox.width, 0)
+  expect(confirmBox.y).toBeGreaterThan(dateBox.y + dateBox.height)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await confirm.click()
+  const back = drawer.getByRole('button', { name: '返回我的销售', exact: true })
+  await expect(back).toBeVisible()
+  expect(state.sales).toEqual([{ startDate: '2026-10-01', endDate: '2026-10-31' }])
+  await back.click()
+  await expect(history).toBeVisible()
+  await expect.poll(() => state.historyQueries).toEqual([1, 1])
+})
+
+for (const width of [1099, 360]) {
+  test(`进货和报废导入在 ${width}px 切换模式时日期选择器等宽，切换按钮靠右`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 901 })
+    await setup(page)
+    for (const kind of ['purchase', 'scrap'] as const) {
+      const drawer = await openImport(page, kind, false)
+      const confirm = drawer.getByRole('button', { name: '确定', exact: true })
+      const advanced = drawer.getByRole('button', { name: '高级模式', exact: true })
+      const date = drawer.getByRole('button', { name: kind === 'purchase' ? /^选择配送日期/ : /^选择报废日期/ })
+      await advanced.click({ trial: true })
+      const simpleDateBox = (await date.boundingBox())!
+      const confirmBox = (await confirm.boundingBox())!
+      const advancedBox = (await advanced.boundingBox())!
+      const rightEdge = advancedBox.x + advancedBox.width
+      expect(advancedBox.y).toBeCloseTo(confirmBox.y, 0)
+      expect(advancedBox.x).toBeGreaterThan(confirmBox.x + confirmBox.width)
+      await advanced.click()
+
+      const table = drawer.getByRole('table', { name: kind === 'purchase' ? '导入要货单' : '导入报废单' })
+      await expect(table.locator('thead th')).toHaveText(kind === 'purchase'
+        ? ['', '配送日期', '货单号']
+        : ['', '报废日期', '报废单号', '单据状态', '报废原因'])
+      await expect(drawer.getByRole('button', { name: '重置', exact: true })).toHaveCount(0)
+      await expect(drawer.getByRole('button', { name: '刷新报废单', exact: true })).toHaveCount(0)
+      await expect(drawer.getByRole('searchbox')).toHaveCount(0)
+      await expect(drawer.getByText(/按盘点编码匹配完整台账|已加载 .*张报废单|计算后预览，再导入台账|十月盘点台账/)).toHaveCount(0)
+      const back = drawer.getByRole('button', { name: '返回简单模式', exact: true })
+      await expect(back).toBeVisible()
+      const advancedDateBox = (await date.boundingBox())!
+      expect(advancedDateBox.width).toBeCloseTo(simpleDateBox.width, 0)
+      expect(advancedDateBox.x).toBeCloseTo(simpleDateBox.x, 0)
+      expect(advancedDateBox.y).toBeCloseTo(simpleDateBox.y, 0)
+      const box = (await back.boundingBox())!
+      expect(box.x + box.width).toBeCloseTo(rightEdge, 0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await back.click()
+      await expect(advanced).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(drawer).toBeHidden()
+    }
+  })
+}
 
 test('其他标签切换门店后，台账导入及刷新仍使用台账所属门店', async ({ page, context }) => {
   await page.clock.install()
@@ -314,7 +416,6 @@ test('要货预览与80%抽屉，覆盖全部匹配行，重复导入幂等且�
   const issues = drawer.getByRole('table', { name: '无法导入的项目' })
   await expect(issues).toBeVisible()
   await expect(drawer.getByRole('button', { name: '无法导入', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(drawer.locator('.import-context')).toHaveCount(0)
   await expect(issues.getByRole('row')).toHaveCount(5)
   for (const [code, reason] of [['DELIVERY-X', '配送编码未匹配'], ['M2', '单位无法换算'], ['M3', '汇总数量不完整'], ['999', '台账中没有此盘点编码']]) {
     await expect(issues.getByRole('row').filter({ hasText: code })).toContainText(reason!)
@@ -374,8 +475,7 @@ test('销售导入展示我的销售，翻页选择已保存记录后以预览�
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   await expect(history).toHaveCount(0)
   await expect(drawer.getByRole('row').filter({ hasText: 'M1' })).toContainText('2.12345679')
-  await expect(drawer.getByPlaceholder('开始日期')).toHaveValue('2026-09-01')
-  await expect(drawer.getByPlaceholder('结束日期')).toHaveValue('2026-09-30')
+  await expect(dateTrigger(drawer, '销售日期')).toHaveText('2026-09-01 至 2026-09-30')
   expect(state.historyReads).toEqual(['saved-10'])
   expect(state.sales).toEqual([])
   expect(state.saves).toEqual([])
@@ -434,13 +534,16 @@ test('销售按所选日期查询配方耗用，显示缺配方来源，导入�
   await page.setViewportSize({ width: 1440, height: 1000 })
   const state = await setup(page)
   const drawer = await openImport(page, 'sales')
-  const start = drawer.getByPlaceholder('开始日期'), end = drawer.getByPlaceholder('结束日期')
-  await expect(start).toHaveValue('2026-10-01')
-  await expect(end).toHaveValue('2026-10-31')
-  await start.fill('2026-10-05'); await start.press('Tab')
-  await end.fill('2026-10-10'); await end.press('Tab')
-  await drawer.getByRole('heading', { name: '导入销售信息', exact: true }).click()
-  await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
+  const date = dateTrigger(drawer, '销售日期')
+  const confirm = drawer.getByRole('button', { name: '计算销售', exact: true })
+  await expect(date).toHaveText('2026-10-01 至 2026-10-31')
+  await confirm.click({ trial: true })
+  const dateBox = (await date.boundingBox())!
+  const confirmBox = (await confirm.boundingBox())!
+  expect(confirmBox.y).toBeCloseTo(dateBox.y, 0)
+  expect(confirmBox.height).toBeCloseTo(dateBox.height, 0)
+  await enterCalendarRange(page, '销售日期', '2026-10-05', '2026-10-10')
+  await confirm.click()
   const issues = drawer.getByRole('table', { name: '无法导入的项目' })
   await expect(issues).toBeVisible()
   await expect(issues.getByRole('row').filter({ hasText: 'P2' })).toContainText('未维护配方')
@@ -501,12 +604,12 @@ test('进货导入默认按月，可在选择器中切换到跨月日期范围',
   const picker = page.getByRole('dialog', { name: '配送日期选择器', exact: true })
   const orders = drawer.getByRole('table', { name: '导入要货单', exact: true })
   const firstOrder = orders.getByRole('checkbox', { name: '选择导入货单 YH-ONE D0', exact: true })
-  await expect(trigger).toHaveText('全部月份')
+  await expect(trigger).toHaveText('全部日期')
   await firstOrder.check()
   await trigger.click()
   await expect(picker.getByRole('button', { name: '按月', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await picker.getByText('十月', { exact: true }).click()
-  await expect(orders.getByRole('checkbox')).toHaveCount(2)
+  await expect(orders.getByRole('checkbox', { name: /^选择导入货单 / })).toHaveCount(2)
 
   await trigger.click()
   await picker.getByRole('button', { name: '按日', exact: true }).click()
@@ -522,26 +625,29 @@ test('进货导入默认按月，可在选择器中切换到跨月日期范围',
   await calendars.nth(1).getByRole('gridcell', { name: '2', exact: true }).and(available).click()
   await request
   await expect(trigger).toHaveText('2026-10-31 至 2026-11-02')
-  await expect(orders.getByRole('checkbox')).toHaveCount(2)
+  await expect(orders.getByRole('checkbox', { name: /^选择导入货单 / })).toHaveCount(2)
   await expect(orders.getByRole('cell', { name: '2026-10-31', exact: true })).toBeVisible()
   await expect(orders.getByRole('cell', { name: '2026-11-02', exact: true })).toBeVisible()
-  await expect(drawer.locator('.import-selection')).toContainText('已选 1 张货单')
+  await expect(drawer.locator('.demand-selection')).toContainText('已选 1 张货单')
 
   await trigger.click()
   await picker.getByRole('button', { name: '按月', exact: true }).click()
+  await picker.getByText('十月', { exact: true }).click()
   await expect(trigger).toHaveText('2026年10月')
   await expect(firstOrder).toBeChecked()
-  await drawer.getByRole('button', { name: '重置', exact: true }).click()
-  await expect(trigger).toHaveText('全部月份')
+  await trigger.click()
+  await picker.getByRole('button', { name: '清除日期', exact: true }).click()
+  await expect(trigger).toHaveText('全部日期')
 })
 
 test('进货导入支持 Shift 连续勾选和取消勾选', async ({ page }) => {
   await setup(page, { orderCount: 30 })
   const drawer = await openAdvancedPurchase(page)
-  const checkboxes = drawer.getByRole('table', { name: '导入要货单', exact: true }).getByRole('checkbox')
+  const orders = drawer.getByRole('table', { name: '导入要货单', exact: true })
+  const checkboxes = orders.getByRole('checkbox', { name: /^选择导入货单 / })
+  const selectAll = orders.getByRole('checkbox', { name: '全选当前筛选结果', exact: true })
   const checked = checkboxes.and(drawer.locator(':checked'))
 
-  await expect(drawer.getByRole('button', { name: '重置', exact: true })).toBeVisible()
   await checkboxes.nth(4).check()
   await checkboxes.nth(0).check()
   await checkboxes.nth(3).click({ modifiers: ['Shift'] })
@@ -551,13 +657,15 @@ test('进货导入支持 Shift 连续勾选和取消勾选', async ({ page }) =>
   await expect(checkboxes.nth(0)).toBeChecked()
   await expect(checkboxes.nth(4)).toBeChecked()
 
-  await drawer.getByRole('button', { name: '清空', exact: true }).click()
+  await drawer.getByRole('button', { name: '清空选择', exact: true }).click()
   await checkboxes.nth(3).click({ modifiers: ['Shift'] })
   await expect(checked).toHaveCount(1)
   await expect(checkboxes.nth(3)).toBeChecked()
-  await drawer.getByRole('button', { name: '全选', exact: true }).click()
+  await expect(selectAll).toHaveJSProperty('indeterminate', true)
+  await drawer.getByRole('button', { name: '全选筛选结果', exact: true }).click()
   await expect(checked).toHaveCount(29)
-  await drawer.getByRole('button', { name: '取消全选', exact: true }).click()
+  await expect(selectAll).toBeChecked()
+  await drawer.getByRole('button', { name: '取消选择筛选结果', exact: true }).click()
   await expect(checked).toHaveCount(0)
 })
 
@@ -585,12 +693,20 @@ test('计算要货时加载状态替换选择列表，完成后预览替换原�
   await expect(cell(page, 0, 'C')).toHaveValue('9')
 })
 
+async function loadNextImportPage(drawer: Locator) {
+  await expect(drawer.getByRole('status').getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
+  const scroll = drawer.locator('.import-orders-scroll')
+  await scroll.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await scroll.focus()
+  await scroll.press('PageDown')
+}
+
 test('要货跨页合并，列表不完整时阻止计算', async ({ page }) => {
   const state = await setup(page, { orderCount: 95, badPage: 4 })
   const drawer = await openAdvancedPurchase(page)
   await expect(drawer.getByRole('status').getByText('已加载 29 张货单', { exact: true })).toBeVisible()
   for (const count of [58, 88]) {
-    await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+    await loadNextImportPage(drawer)
     await expect(drawer.getByRole('status').getByText(`已加载 ${count} 张货单`, { exact: true })).toBeVisible()
   }
   expect(state.queries).toEqual([1, 2, 3])
@@ -601,7 +717,7 @@ test('要货跨页合并，列表不完整时阻止计算', async ({ page }) => 
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
   expect(state.summaries[0]).toEqual(['D0', 'D1', 'D30', 'D89'])
   await drawer.getByRole('button', { name: '返回选择货单', exact: true }).click()
-  await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+  await loadNextImportPage(drawer)
   await expect(drawer.getByText('货单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
   await expect(drawer.getByRole('button', { name: '计算要货', exact: true })).toBeDisabled()
   await expect(drawer.getByRole('button', { name: '导入进货列', exact: true })).toBeDisabled()
@@ -668,7 +784,7 @@ test('手机台账卡片和全宽导入面板保持屏幕内', async ({ page }, 
   await expect.poll(async () => Math.round((await salesDrawer.boundingBox())!.x)).toBe(0)
   await page.screenshot({ path: testInfo.outputPath('sales-mobile.png'), fullPage: true })
   expect(await salesDrawer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await salesDrawer.getByPlaceholder('开始日期').click()
+  await openCalendar(page, '销售日期', salesDrawer)
   const calendar = page.locator('.responsive-date-range-popper:visible')
   await expect(calendar).toBeVisible()
   const calendarBounds = await calendar.boundingBox()
@@ -685,9 +801,7 @@ test('修改销售日期会取消旧计算，迟到响应不恢复旧预览', as
   const drawer = await openImport(page, 'sales')
   await drawer.getByRole('button', { name: '计算销售', exact: true }).click()
   await expect.poll(() => state.sales.length).toBe(1)
-  const end = drawer.getByPlaceholder('结束日期')
-  await end.fill('2026-10-20'); await end.press('Tab')
-  await drawer.getByRole('heading', { name: '导入销售信息', exact: true }).click()
+  await enterCalendarRange(page, '销售日期', '2026-10-01', '2026-10-20')
   state.release()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
   await expect(drawer.getByRole('button', { name: '导入销售列', exact: true })).toBeDisabled()
@@ -771,12 +885,12 @@ test('报废导入支持10条分页、多选筛选、预览覆盖和重复导入
   const state = await setup(page)
   await cell(page, 0, 'transferIn').fill('2')
   let drawer = await openImport(page, 'scrap')
-  await expect(drawer.getByRole('status')).toContainText('已加载 10 / 12 张报废单')
+  await expect(drawer.getByRole('status').getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
   expect(state.scrapQueries).toEqual([1])
   await expect(drawer.getByRole('table', { name: '导入报废单' })).toContainText('审核中')
+  await selectScrapMonth(page, '十月')
   await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true }).check()
-  await drawer.getByRole('searchbox', { name: '搜索导入报废单' }).fill('BF-011')
-  await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+  await loadNextImportPage(drawer)
   await drawer.getByRole('checkbox', { name: '选择导入报废单 BF-011 911', exact: true }).check()
   await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
@@ -803,6 +917,7 @@ test('报废导入支持10条分页、多选筛选、预览覆盖和重复导入
 test('报废汇总失败可重试，选择变化使预览失效，分页异常阻止导入', async ({ page }) => {
   const state = await setup(page, { failScrapOnce: true, badScrapPage: 2 })
   const drawer = await openImport(page, 'scrap')
+  await selectScrapMonth(page, '十月')
   const selection = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-009 909', exact: true })
   await selection.check()
   await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
@@ -812,14 +927,40 @@ test('报废汇总失败可重试，选择变化使预览失效，分页异常�
   await selection.uncheck()
   await expect(drawer.getByRole('table', { name: '物料导入预览' })).toHaveCount(0)
   await selection.check()
-  await drawer.getByRole('searchbox', { name: '搜索导入报废单' }).fill('BF-011')
-  await drawer.getByRole('button', { name: '加载下一页', exact: true }).click()
+  await loadNextImportPage(drawer)
   await expect(drawer.getByText('报废单列表发生变化或分页不完整，请刷新后重新选择。')).toBeVisible()
   await expect(drawer.getByRole('button', { name: '导入报废列', exact: true })).toBeDisabled()
   await expect(drawer.getByRole('button', { name: '计算报废', exact: true })).toBeDisabled()
+  await drawer.getByRole('button', { name: '重新获取报废单', exact: true }).click()
+  await expect(selection).toBeEnabled()
+  await expect(selection).not.toBeChecked()
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   await expect(cell(page, 0, 'I')).toHaveValue('1')
   expect(state.saves).toHaveLength(0)
+})
+
+test('报废导入按日期重新分页，清除日期后仍可汇总筛选外的勾选', async ({ page }) => {
+  const state = await setup(page, { scrapCount: 2, scrapDates: ['2026-10-02', '2026-11-02'] })
+  const drawer = await openImport(page, 'scrap')
+  const october = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-000 900', exact: true })
+  const november = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-001 901', exact: true })
+  await october.check()
+  const request = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith('/scrap/query') && url.searchParams.get('month') === '2026-11'
+  })
+  await selectScrapMonth(page, '十一月')
+  await request
+  await expect(october).toHaveCount(0)
+  await november.check()
+  const picker = await openCalendar(page, '报废日期', drawer)
+  await picker.getByRole('button', { name: '清除日期', exact: true }).click()
+  await expect(drawer.getByRole('button', { name: '选择报废日期，全部日期' })).toBeVisible()
+  await expect(october).toBeChecked()
+  await expect(november).toBeChecked()
+  await drawer.getByRole('button', { name: '计算报废', exact: true }).click()
+  await expect(drawer.getByRole('table', { name: '物料导入预览' })).toBeVisible()
+  expect(state.scrapSelections).toEqual([['901', '900']])
 })
 
 test('关闭报废面板取消旧汇总，迟到响应和空结果不清空报废数量', async ({ page }) => {
@@ -840,9 +981,26 @@ test('关闭报废面板取消旧汇总，迟到响应和空结果不清空报�
   expect(state.saves).toHaveLength(0)
 })
 
-test('报废单触底加载期间仍可选中已加载的单据', async ({ page }) => {
+test('手机报废导入需在底部再次上滑，加载期间仍可勾选单据', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 })
   const state = await setup(page, { delayScrapPage: 2 })
   const drawer = await openImport(page, 'scrap')
+  await expect(drawer.getByRole('status').getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
+  const scroll = drawer.getByRole('region', { name: '报废单列表' })
+  await scroll.evaluate(element => {
+    const touch = (type: string, clientY: number) => element.dispatchEvent(new TouchEvent(type, {
+      touches: [new Touch({ identifier: 1, target: element, clientY })],
+    }))
+    touch('touchstart', 500)
+    element.scrollTop = element.scrollHeight
+    touch('touchmove', 400)
+  })
+  expect(state.scrapQueries).toEqual([1])
+  await scroll.evaluate(element => {
+    for (const [type, clientY] of [['touchstart', 500], ['touchmove', 400]] as const) {
+      element.dispatchEvent(new TouchEvent(type, { touches: [new Touch({ identifier: 2, target: element, clientY })] }))
+    }
+  })
   const selection = drawer.getByRole('checkbox', { name: '选择导入报废单 BF-000 900', exact: true })
   await selection.check()
   await expect.poll(() => state.scrapQueries).toEqual([1, 2])
@@ -866,10 +1024,11 @@ test('同一台账连续切换销售、报废和进货入口，面板及请求�
       await expect(drawer.getByRole('table', { name: '导入报废单' })).toHaveCount(0)
     } else {
       await expect(drawer.getByRole('table', { name: kind === 'scrap' ? '导入报废单' : '导入要货单', exact: true })).toBeVisible()
-      await expect(drawer.getByRole('status').getByText(kind === 'scrap' ? '已加载 10 / 12 张报废单' : '已加载 2 张货单', { exact: true })).toBeVisible()
+      if (kind === 'scrap') await expect(drawer.getByRole('status').getByText('向下滚动加载下一页', { exact: true })).toBeVisible()
+      else await expect(drawer.getByRole('status').getByText('已加载 2 张货单', { exact: true })).toBeVisible()
       await expect(drawer.getByRole('button', { name: kind === 'scrap' ? '计算报废' : '计算要货', exact: true })).toBeVisible()
       await expect(drawer.getByRole('button', { name: '计算销售', exact: true })).toHaveCount(0)
-      await expect(drawer.getByPlaceholder('开始日期')).toHaveCount(0)
+      await expect(dateTrigger(drawer, '销售日期')).toHaveCount(0)
     }
     await drawer.getByRole('button', { name: '取消', exact: true }).click()
     await expect(drawer).toHaveCount(0)

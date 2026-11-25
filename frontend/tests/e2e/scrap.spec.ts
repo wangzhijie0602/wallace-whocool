@@ -47,6 +47,10 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
   const records = new Map<number, { info: ScrapSavedRecord; summary: ScrapSummary }[]>()
   let release = () => {}, failed = false, summaryFailed = false
   const gate = new Promise<void>(resolve => { release = resolve })
+  function fixtureBill(index: number, account: number) {
+    const value = bill(index, account)
+    return { ...value, billDate: options.dates?.[index] ?? value.billDate }
+  }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
     if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.debug ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.debug ?? false, permissions: options.hidePrices ? ['scrap:access'] : ['scrap:access', 'goods:price:view'], directPermissions: [], enabled: true } })
@@ -62,7 +66,7 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
       if (month || start || end) dateQueries.push(url.searchParams.toString())
       if (account === 11 && current === options.delayPage) await gate
       if (current === options.failPage && !failed) { failed = true; return route.fulfill({ status: 429, json: { message: '满意堡要求暂停请求，请稍后重试' } }) }
-      const all = Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => ({ ...bill(index, account), ...(options.dates?.[index] ? { billDate: options.dates[index]! } : {}),
+      const all = Array.from({ length: account === 11 ? options.total ?? 31 : 1 }, (_, index) => ({ ...fixtureBill(index, account),
         ...(options.pending ? { status: 'approving', amount: '0.0000' } : options.zero ? { amount: '0.0000' } : {}) }))
       const matches = all.filter(({ billDate }) => (!month || billDate.startsWith(month + '-'))
         && (!start || billDate >= start) && (!end || billDate <= end))
@@ -100,7 +104,7 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
       if (options.summaryFail && !summaryFailed) { summaryFailed = true; return route.fulfill({ status: 502, json: { message: '报废明细获取失败' } }) }
       const result: ScrapSummary = { billCount: ids.length, lineCount: ids.length, cachedCount: 0, fetchedCount: ids.length,
         goods: [{ materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: String(ids.length), amount: options.reference ? '24.00' : options.zero ? '0.00' : null, missingAmountLines: options.zero || options.reference ? 0 : 1 }],
-        sources: ids.map(id => ({ info: { ...bill(Number(id) - 9000, account), ...(options.pending ? { status: 'approving' } : {}) }, fetchedAt: '2026-10-29T10:00:00+08:00', previouslyCached: false,
+        sources: ids.map(id => ({ info: { ...fixtureBill(Number(id) - 9000, account), ...(options.pending ? { status: 'approving' } : {}) }, fetchedAt: '2026-10-29T10:00:00+08:00', previouslyCached: false,
           lines: options.lines ?? [{ id: '99', materialId: '110', code: '21003', name: '鸡米花', unit: '份', quantity: options.reference ? '2' : '1', price: options.reference ? '12.00' : options.pending ? null : options.zero ? '0.00' : '0.0417', amount: options.reference ? '24.00' : options.pending ? null : options.zero ? '0.00' : null }] })) }
       if (url.searchParams.get('save') === 'true' && !options.pending) {
         const list = records.get(account) ?? []
@@ -125,6 +129,7 @@ test('我的报废默认打开，可在手机和桌面查看、重命名和删�
   await expect(history.getByText('当前门店暂无报废记录')).toBeVisible()
   expect(calls).toEqual([])
   await history.getByRole('button', { name: '前往报废' }).click()
+  await page.getByRole('button', { name: '高级模式', exact: true }).click()
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const detail = page.getByRole('dialog', { name: 'BF0 · 报废明细' })
   await expect(detail.getByText('鸡米花')).toBeVisible()
@@ -156,10 +161,49 @@ test('我的报废默认打开，可在手机和桌面查看、重命名和删�
   await expect(history.getByText('当前门店暂无报废记录')).toBeVisible()
 })
 
+for (const width of [1280, 360]) {
+  test(`报废简单模式在 ${width}px 按日期汇总多页并写入我的报废`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    const state = await setup(page, { total: 12, dates: Array<string>(12).fill('2026-10-28') })
+    await page.goto('/scrap?accountId=11&view=fetch')
+    const confirm = page.getByRole('button', { name: '确定', exact: true })
+    const advanced = page.getByRole('button', { name: '高级模式', exact: true })
+    await expect(confirm).toBeDisabled()
+    await page.getByRole('button', { name: '选择报废日期，请选择日期' }).click()
+    const picker = page.getByRole('dialog', { name: '报废日期选择器' })
+    await picker.locator('.el-month-table td').nth(9).click()
+    expect(state.calls).toEqual([])
+    const confirmBox = (await confirm.boundingBox())!
+    const advancedBox = (await advanced.boundingBox())!
+    expect(advancedBox.y).toBeCloseTo(confirmBox.y, 0)
+    expect(advancedBox.x).toBeGreaterThan(confirmBox.x + confirmBox.width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await confirm.click()
+    const result = page.getByRole('dialog', { name: '报废汇总', exact: true })
+    await expect(result.getByRole('table', { name: '报废品类汇总' })).toBeVisible()
+    expect(state.dateQueries).toEqual([1, 2].map(page => `page=${page}&startDate=2026-10-01&endDate=2026-10-31`))
+    expect(state.summaries).toEqual([{ account: 11, ids: Array.from({ length: 12 }, (_, index) => String(9000 + index)) }])
+    await result.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('tab', { name: '我的报废', exact: true }).click()
+    await expect(page.getByRole('table', { name: '报废记录' })).toContainText('2026-10-28')
+    await page.getByRole('tab', { name: '报废', exact: true }).click()
+    await advanced.click()
+    const date = page.getByRole('button', { name: '选择报废日期，全部日期' })
+    const back = page.getByRole('button', { name: '返回简单模式', exact: true })
+    await expect(back).toBeVisible()
+    const dateBox = (await date.boundingBox())!
+    const backBox = (await back.boundingBox())!
+    expect(backBox.y).toBeCloseTo(dateBox.y, 0)
+    expect(backBox.x).toBeGreaterThan(dateBox.x + dateBox.width)
+    await back.click()
+    await expect(advanced).toBeVisible()
+  })
+}
+
 test('按报废日期排列列，月份筛选重新分页，清除日期恢复全部', async ({ page }) => {
   await page.setViewportSize({ width: 1099, height: 901 })
   const state = await setup(page)
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(10)
   expect(state.calls.map(call => call.page)).toEqual([1])
   for (const text of ['BF0', '2026-10-29', '督导审批通过', '1.01'])
@@ -185,7 +229,10 @@ test('按报废日期排列列，月份筛选重新分页，清除日期恢复�
   await expect(summary).toBeVisible()
   await expect.poll(() => state.summaries.map(call => call.ids)).toEqual([['9000']])
   await summary.getByRole('button', { name: '关闭', exact: true }).click()
-  await page.getByRole('button', { name: '加载下一页', exact: true }).click()
+  const loadState = page.getByTestId('scrap-load-state')
+  await expect(loadState).toHaveText('向下滚动加载下一页')
+  await loadState.scrollIntoViewIfNeeded()
+  await page.mouse.wheel(0, 100)
   await expect(scrapRows(page)).toHaveCount(20)
   expect(state.dateQueries).toEqual(['page=1&month=2026-09', 'page=2&month=2026-09'])
   await page.getByRole('button', { name: '选择报废日期，2026年09月' }).click()
@@ -197,7 +244,7 @@ test('按报废日期排列列，月份筛选重新分页，清除日期恢复�
 test('手机可从日历选择报废日期范围并恢复无日期筛选', async ({ page }) => {
   const state = await setup(page, { total: 2 })
   await page.setViewportSize({ width: 360, height: 800 })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(2)
   await page.getByRole('button', { name: '选择报废日期，全部日期' }).click()
   const picker = page.getByRole('dialog', { name: '报废日期选择器' })
@@ -239,7 +286,7 @@ for (const [label, now, dates, total, count] of [
   test(`首次按月加载：${label}`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(now))
     const { calls } = await setup(page, { dates: [...dates], total })
-    await page.goto('/scrap?accountId=11&view=fetch')
+    await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
     await expect(scrapRows(page)).toHaveCount(count)
     await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
     await expect(page.getByTestId('scrap-load-state')).toHaveText(count === total ? '已到底部' : '向下滚动加载下一页')
@@ -250,7 +297,7 @@ for (const [label, now, dates, total, count] of [
 
 test('本月未加载完也最多自动加载五页，之后需在底部重新下滑', async ({ page }) => {
   const { calls } = await setup(page, { total: 81, dates: Array.from({ length: 81 }, () => '2026-10-01') })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(50)
   await expect(page.locator('.demand-panel')).toHaveAttribute('aria-busy', 'false')
   expect(calls.map(call => call.page)).toEqual([1, 2, 3, 4, 5])
@@ -270,7 +317,7 @@ test('本月未加载完也最多自动加载五页，之后需在底部重新�
 
 test('月内连续加载时切换账号会停止旧账号后续请求', async ({ page }) => {
   const { calls, release } = await setup(page, { total: 51, dates: Array.from({ length: 51 }, () => '2026-10-01'), delayPage: 2 })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect.poll(() => calls.length).toBe(2)
   await selectStore(page, '22')
   await expect(scrapRows(page)).toHaveCount(1)
@@ -282,7 +329,7 @@ test('月内连续加载时切换账号会停止旧账号后续请求', async ({
 test('跨筛选保留所选单据，明细支持重试并明确显示缺失金额', async ({ page }) => {
   const state = await setup(page, { total: 2, summaryFail: true, debug: true })
   await page.setViewportSize({ width: 360, height: 800 })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   const records = page.getByRole('table', { name: '报废单据' })
   await expect(records.getByRole('checkbox', { name: '选择报废单 BF0 9000', exact: true })).toBeVisible()
   expect(await records.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
@@ -309,7 +356,7 @@ test('跨筛选保留所选单据，明细支持重试并明确显示缺失金�
 
 test('切换门店丢弃迟到分页，新账号只获取一页', async ({ page }) => {
   const state = await setup(page, { delayPage: 2 })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(10)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.waitForTimeout(250)
@@ -324,7 +371,7 @@ test('切换门店丢弃迟到分页，新账号只获取一页', async ({ page 
 
 test('分页限流保留列表，手动重试后继续', async ({ page }) => {
   const state = await setup(page, { failPage: 2 })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(10)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.waitForTimeout(250)
@@ -341,7 +388,7 @@ test('分页限流保留列表，手动重试后继续', async ({ page }) => {
 
 test('重复分页不追加，提供重新获取入口', async ({ page }) => {
   await setup(page, { duplicate: true })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(10)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.waitForTimeout(250)
@@ -353,7 +400,7 @@ test('重复分页不追加，提供重新获取入口', async ({ page }) => {
 
 test('未授权账号不会发送查询，可重新选择自己的账号', async ({ page }) => {
   const state = await setup(page)
-  await page.goto('/scrap?accountId=99&view=fetch')
+  await page.goto('/scrap?accountId=99&view=fetch&mode=advanced')
   await expect(page.getByText('该满意堡账号不存在或无权访问，请重新选择。')).toBeVisible()
   expect(state.calls).toHaveLength(0)
   await selectStore(page, '22')
@@ -362,7 +409,7 @@ test('未授权账号不会发送查询，可重新选择自己的账号', async
 
 test('无筛选时到底后重新下滑才继续获取', async ({ page }) => {
   const state = await setup(page)
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page)).toHaveCount(10)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -382,14 +429,14 @@ test('没有满意堡账号时显示添加入口', async ({ page }) => {
 
 test('首屏错误可重新获取', async ({ page }) => {
   await setup(page, { failPage: 1, total: 1 })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await page.getByRole('button', { name: '重新获取报废单' }).click()
   await expect(scrapRows(page)).toHaveCount(1)
 })
 
 test('审核中单据列表和明细中的占位零金额及单价显示横线', async ({ page }) => {
   await setup(page, { pending: true, total: 1, debug: true })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   const row = page.getByRole('table', { name: '报废单据' }).getByRole('row').nth(1)
   await expect(row.locator('[data-label="单据状态"]')).toHaveText('审核中')
   await expect(row.locator('[data-label="报废金额（元）"]')).toHaveText('-')
@@ -405,7 +452,7 @@ test('审核中单据列表和明细中的占位零金额及单价显示横线',
 
 test('无查看单价权限时，报废列表、汇总和明细都隐藏价格', async ({ page }) => {
   await setup(page, { reference: true, total: 1, hidePrices: true, debug: true })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   const list = page.getByRole('table', { name: '报废单据' })
   await expect(list.getByRole('columnheader', { name: '报废金额（元）' })).toHaveCount(0)
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
@@ -420,7 +467,7 @@ test('无查看单价权限时，报废列表、汇总和明细都隐藏价格',
 
 test('已审核单据真实零金额仍显示0.00', async ({ page }) => {
   await setup(page, { zero: true, total: 1, debug: true })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await expect(scrapRows(page).first().locator('[data-label="报废金额（元）"]')).toHaveText('0.00')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -432,7 +479,7 @@ test('已审核单据真实零金额仍显示0.00', async ({ page }) => {
 
 test('报废缺价时显示物料参考单价和估算金额', async ({ page }) => {
   await setup(page, { pending: true, reference: true, total: 1, debug: true })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByLabel('报废金额合计', { exact: true })).toHaveText('合计（元）：24.00')
@@ -450,7 +497,7 @@ test('审核中报废显示全部有价明细合计，搜索与切换页签不�
     pricedLine({ id: '3', name: '缺价物料', price: null, quantity: '5', amount: '999' }),
     pricedLine({ id: '4', name: '零价物料', price: '0', quantity: '10', amount: '0' }),
   ] })
-  await page.goto('/scrap?accountId=11&view=fetch')
+  await page.goto('/scrap?accountId=11&view=fetch&mode=advanced')
   await page.getByRole('checkbox', { name: '选择报废单 BF0 9000', exact: true }).check()
   await page.getByRole('checkbox', { name: '选择报废单 BF1 9001', exact: true }).check()
   await page.getByRole('button', { name: '汇总所选报废单', exact: true }).click()
