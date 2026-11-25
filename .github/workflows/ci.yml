@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       sync_main_image_tag:
-        description: Point main image tags to the published version in VERSION without rebuilding
+        description: Point latest and main image tags to the published version in VERSION without rebuilding
         type: boolean
         default: false
 
@@ -175,6 +175,7 @@ jobs:
             | while IFS= read -r image; do printf 'Published `%s`.\n' "$image"; done >> "$GITHUB_STEP_SUMMARY"
 
   sync-main-images:
+    name: Sync latest and main image tags
     needs: build
     if: >-
       !cancelled() &&
@@ -195,14 +196,14 @@ jobs:
           ref: refs/heads/main
           persist-credentials: false
 
-      - name: Point main image tags at the versioned manifests
+      - name: Point latest and main image tags at the versioned manifests
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DATABASE_PASSWORD: unused-for-image-names
         shell: bash
         run: |
           version=$(cat VERSION)
-          # 旧版本补跑可以发布自己的版本标签，main 始终以主分支的 VERSION 为准。
+          # 旧版本补跑可以发布自己的版本标签，滚动标签只跟随主分支的 VERSION。
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
             printf 'Skipped `%s`. The current main version is `%s`.\n' "$GITHUB_REF_NAME" "$version" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -216,7 +217,7 @@ jobs:
           mapfile -t images <<< "$versioned_images"
           digests=()
           manifest_digest() { docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$1"; }
-          # 先解析所有版本镜像，任意一个尚未发布时都不会更新 main 标签。
+          # 先解析所有版本镜像，任意一个尚未发布时都不会更新滚动标签。
           for image in "${images[@]}"; do
             digest=$(manifest_digest "$image")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -226,7 +227,9 @@ jobs:
             image=${images[$index]}
             name=${image%:"$version"}
             digest=${digests[$index]}
-            docker buildx imagetools create --prefer-index=false --tag "$name:main" "$name@$digest"
-            test "$(manifest_digest "$name:main")" = "$digest"
-            printf '`%s:main` and `%s` resolve to `%s`.\n' "$name" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+            docker buildx imagetools create --prefer-index=false --tag "$name:latest" --tag "$name:main" "$name@$digest"
+            for tag in latest main; do
+              test "$(manifest_digest "$name:$tag")" = "$digest"
+            done
+            printf '`%s:latest`, `%s:main`, and `%s` resolve to `%s`.\n' "$name" "$name" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
           done
