@@ -97,7 +97,7 @@ jobs:
         working-directory: backend
         run: bash ./gradlew clean build --no-daemon --console=plain
 
-      - name: Build and smoke test Docker Compose deployment
+      - name: Build images and smoke test deployment
         env:
           COMPOSE_PROJECT_NAME: wallace-whocool-ci
           DATABASE_URL: jdbc:postgresql://host.docker.internal:5432/wallace_test
@@ -121,10 +121,13 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          docker compose --env-file .env.example config --quiet
-          docker compose --env-file .env.example build \
-            --build-arg APP_VERSION="$IMAGE_TAG" --build-arg VCS_REF="$GITHUB_SHA"
-          docker compose --env-file .env.example up -d --no-build --pull never --wait --wait-timeout 180
+          compose_config=$(docker compose --env-file .env.example config --format json)
+          for service in backend frontend; do
+            image=$(jq -er --arg service "$service" '.services[$service].image' <<< "$compose_config")
+            docker build --file "$service/Dockerfile" --tag "$image" \
+              --build-arg APP_VERSION="$IMAGE_TAG" --build-arg VCS_REF="$GITHUB_SHA" .
+          done
+          docker compose --env-file .env.example up -d --pull never --wait --wait-timeout 180
           curl --fail --silent --show-error http://127.0.0.1:3000/healthz
           curl --fail --silent --show-error http://127.0.0.1:3000/login | grep -F 'id="app"' >/dev/null
           curl --fail --silent --show-error http://127.0.0.1:3000/api/actuator/health \
@@ -170,9 +173,11 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           trap 'docker logout ghcr.io' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker compose --env-file .env.example push
-          docker compose --env-file .env.example config --images \
-            | while IFS= read -r image; do printf 'Published `%s`.\n' "$image"; done >> "$GITHUB_STEP_SUMMARY"
+          versioned_images=$(docker compose --env-file .env.example config --images)
+          while IFS= read -r image; do
+            docker push "$image"
+            printf 'Published `%s`.\n' "$image" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$versioned_images"
 
   sync-main-images:
     name: Sync latest and main image tags

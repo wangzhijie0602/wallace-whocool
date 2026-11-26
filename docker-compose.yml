@@ -13,10 +13,7 @@ x-service-defaults: &service-defaults
 services:
   backend:
     <<: *service-defaults
-    image: ghcr.io/wangzhijie0602/wallace-whocool-backend:${IMAGE_TAG:-local}
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    image: ghcr.io/wangzhijie0602/wallace-whocool-backend:${IMAGE_TAG:-latest}
     environment:
       DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://host.docker.internal:5432/wallace-whocool}
       DATABASE_USERNAME: ${DATABASE_USERNAME:-wallace-whocool}
@@ -28,7 +25,7 @@ services:
       - host.docker.internal:host-gateway
     volumes:
       - ./log/backend:/app/log
-      - backend-data:/app/data
+      - ./data:/app/data
     healthcheck:
       test: [CMD, curl, --fail, --silent, --max-time, "5", http://127.0.0.1:8080/actuator/health]
       interval: 30s
@@ -38,10 +35,7 @@ services:
 
   frontend:
     <<: *service-defaults
-    image: ghcr.io/wangzhijie0602/wallace-whocool-frontend:${IMAGE_TAG:-local}
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
+    image: ghcr.io/wangzhijie0602/wallace-whocool-frontend:${IMAGE_TAG:-latest}
     depends_on:
       backend:
         condition: service_healthy
@@ -55,6 +49,3 @@ services:
       timeout: 6s
       start_period: 10s
       retries: 3
-
-volumes:
-  backend-data:

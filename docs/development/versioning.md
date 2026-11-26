@@ -7,7 +7,7 @@
 - 后端 `build.gradle` 直接读取根目录 `VERSION`，JAR 文件名使用该版本。
 - 前端 `vite.config.ts` 直接读取同一文件，注入页面显示的版本。
 - 两个前端 `package.json` 仅管理依赖、命令与工具链，不再重复声明应用版本。
-- Docker Compose 从仓库根目录构建两个镜像，构建时包含 `VERSION`。
+- GitHub Actions 从仓库根目录构建两个镜像，构建时包含 `VERSION`。Docker Compose 使用已发布的镜像启动服务。
 - GitHub Actions 读取 `VERSION`，同时为两个发布镜像使用相同版本标签。可包含预发行后缀，整个版本最长 128 个字符，且不使用 `+build` 构建元数据。
 
 已移除重复的 `release.json`、`backend/gradle.properties`，以及被根目录 `.dockerignore` 替代的组件级 Docker 忽略文件。依赖锁文件继续保留，它们用于可重复安装，不是应用版本文件。历史 `CHANGELOG.md` 中的组件组合保留，记录当时发布情况。
@@ -39,11 +39,10 @@ GitHub Actions 在版本标签推送、指向 `main` 的 PR 和手动运行时�
 
 可在 `main` 分支手动运行工作流并启用 `sync_main_image_tag`，将已发布的当前版本同步到 `latest` 和 `main` 镜像标签，无需重建。工作流仅在推送版本标签时上传构建附件，包含根目录 `VERSION`、前端静态文件和后端 JAR，保留 3 天。工作流不会自动部署服务器或创建 GitHub Release。
 
-Compose 源码构建默认使用镜像标签 `local`。从 GHCR 部署时，在根目录 `.env` 中将 `IMAGE_TAG` 设为具体版本可固定部署版本，设为 `latest` 可在每次拉取时获取最新已发布版本。也可在仓库根目录执行：
+Compose 默认从 GHCR 拉取 `latest`。在根目录 `.env` 中将 `IMAGE_TAG` 设为具体版本可固定部署版本，也可在仓库根目录执行：
 
 ```sh
-IMAGE_TAG=$(cat VERSION) docker compose pull
-IMAGE_TAG=$(cat VERSION) docker compose up -d --no-build --wait --wait-timeout 180
+IMAGE_TAG=$(cat VERSION) docker compose up -d --pull always --wait --wait-timeout 180
 ```
 
 回滚使用旧项目标签对应的完整前后端产物。数据库由 Flyway 管理，回滚应用前仍需确认结构兼容性，不改写已经执行的迁移。

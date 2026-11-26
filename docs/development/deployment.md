@@ -1,6 +1,6 @@
 # Docker Compose 部署
 
-在仓库根目录执行本文命令。服务器需要 Docker Engine 20.10+、Docker Compose 2.20+ 和 BuildKit。镜像构建需要访问基础镜像仓库、Gradle/Maven 和 npm 仓库；服务器不需要安装 Java、Node.js 或 pnpm。
+在仓库根目录执行本文命令。服务器需要 Docker Engine 20.10+、Docker Compose 2.20+，并能访问 `ghcr.io` 拉取镜像。
 
 Compose 只运行两个服务：`backend` 是 Java 21 / Spring Boot，`frontend` 是 Node.js 生产静态服务。**不会创建 Nginx 或 PostgreSQL 容器**，这两项沿用宿主机已有服务。
 
@@ -12,8 +12,9 @@ Compose 只运行两个服务：`backend` 是 Java 21 / Spring Boot，`frontend`
 cp .env.example .env
 chmod 600 .env
 # 编辑 .env，填写数据库密码，按需覆盖数据库地址和账号。
+# 使用私有镜像时，先用具有 read:packages 权限的凭据登录 GHCR。
 docker compose config --quiet
-docker compose up -d --build --wait --wait-timeout 180
+docker compose up -d --pull always --wait --wait-timeout 180
 docker compose ps
 curl --fail http://127.0.0.1:3000/api/actuator/health
 ```
@@ -117,9 +118,9 @@ docker compose up -d --force-recreate --wait --wait-timeout 180
 
 ## 密钥持久化与备份
 
-满意堡密码使用 AES-GCM 加密。`MANYIBAO_ENCRYPTION_KEY` 留空时，自动生成密钥并保存到 `backend-data` 命名卷中的 `/app/data/manyibao-accounts.key`，容器重建后复用。显式配置需为 Base64 编码的 32 字节，可用 `openssl rand -base64 32` 生成。
+满意堡密码使用 AES-GCM 加密。`MANYIBAO_ENCRYPTION_KEY` 留空时，后端在容器内的 `/app/data/manyibao-accounts.key` 保存自动生成的密钥。该路径挂载到宿主机的 `./data/manyibao-accounts.key`，容器重建后会复用。显式配置需为 Base64 编码的 32 字节，可用 `openssl rand -base64 32` 生成。
 
-迁移已有数据库时必须沿用原密钥：将原 `backend/manyibao-accounts.key` 的内容填入 `.env` 的 `MANYIBAO_ENCRYPTION_KEY`，或者将原文件恢复到命名卷同一路径；更换密钥会导致已有账号密码无法解密。
+迁移已有数据库时必须沿用原密钥。可在 `.env` 中沿用原来的 `MANYIBAO_ENCRYPTION_KEY`，或把现有密钥文件恢复到 `./data/manyibao-accounts.key`。更换密钥会导致已有账号密码无法解密。
 
 备份数据库时一并安全备份 `.env` 及使用中的密钥。使用自动生成的密钥时，可在运行中导出：
 
@@ -130,25 +131,32 @@ docker compose cp backend:/app/data/manyibao-accounts.key backup/manyibao-accoun
 chmod 600 backup/manyibao-accounts.key
 ```
 
-`docker compose down` 保留命名卷，`docker compose down -v` 会删除自动生成的密钥。已有数据环境不要用 `-v` 清理，保持 `COMPOSE_PROJECT_NAME` 稳定以继续使用原卷。
+从旧 `backend-data` 命名卷迁移时，趁旧容器仍存在，用上面的命令备份密钥，再在首次使用新挂载启动前恢复。若目标已有密钥，先确认它与原密钥一致。
+
+```sh
+install -d -m 700 ./data
+test ! -e ./data/manyibao-accounts.key && install -m 600 backup/manyibao-accounts.key ./data/manyibao-accounts.key
+```
+
+`docker compose down` 后，`./data` 仍保存在宿主机上。
 
 ## 更新与排查
 
-更新代码后，先备份数据库和密钥，再执行：
+部署已发布的新版本前，先备份数据库和密钥，再执行：
 
 ```sh
 docker compose config --quiet
-docker compose up -d --build --wait --wait-timeout 180
+docker compose up -d --pull always --wait --wait-timeout 180
 ```
 
-从旧版升级时，保存原 `.env` 和密钥，可按新示例保留数据库、满意堡和前端入口设置。原先自定义过 `COMPOSE_PROJECT_NAME` 的部署继续沿用原值，以使用同一密钥卷。原先配置过 `LOG_DIR` 的部署可在原路径查看历史日志，新的日志写入项目下的 `log/`。将原先直连宿主机后端端口的探活切换到前端的 `/api/actuator/health`。
+从旧版升级时，保存原 `.env` 和密钥，可按新示例保留数据库、满意堡和前端入口设置。原先自定义过 `COMPOSE_PROJECT_NAME` 的部署继续沿用原值，以更新现有 Compose 项目。原先配置过 `LOG_DIR` 的部署可在原路径查看历史日志，新的日志写入项目下的 `log/`。将原先直连宿主机后端端口的探活切换到前端的 `/api/actuator/health`。
 
 回滚前核对数据库迁移兼容性，保留已经执行的 Flyway 迁移。
 
 ```sh
 docker compose ps -a
 docker compose logs --tail=200 backend frontend
-# 停止并移除容器，保留日志和密钥卷。
+# 停止并移除容器，保留宿主机的日志和数据目录。
 docker compose down
 ```
 
@@ -163,13 +171,12 @@ docker compose down
 
 镜像以产品版本为标签，OCI 元数据包含源码仓库地址及提交 SHA。工作流使用具有 `packages: write` 权限的内置 `GITHUB_TOKEN` 发布，无需把个人令牌写进项目，认证说明见 [GitHub Container registry 文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。首次发布的包默认是私有包，镜像可见性保持仓库管理员的配置。
 
-Compose 内置这两个 GHCR 镜像地址。在 `.env` 中将 `IMAGE_TAG` 设置为具体版本可固定部署版本，设置为 `latest` 可在每次拉取时获取最新已发布版本。私有镜像需先使用具有 `read:packages` 权限的凭据登录。
+Compose 默认拉取这两个 GHCR 镜像的 `latest` 标签。在 `.env` 中将 `IMAGE_TAG` 设置为具体版本可固定部署版本。私有镜像需先使用具有 `read:packages` 权限的凭据登录。
 
 ```sh
 docker login ghcr.io --username wangzhijie0602
 # 按提示输入只用于拉取的令牌，再执行：
-docker compose pull
-docker compose up -d --no-build --wait --wait-timeout 180
+docker compose up -d --pull always --wait --wait-timeout 180
 ```
 
 PR 和普通手动运行用于构建验证。版本发布成功后会同步 `latest` 和 `main`，也可在 Actions 中手动执行标签同步。镜像发布不会修改服务器部署或自动创建 GitHub Release。

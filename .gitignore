@@ -17,6 +17,7 @@ application-local.yml
 application-local.yaml
 *.key
 *.pem
+/data/
 
 # 日志和临时文件
 *.log
