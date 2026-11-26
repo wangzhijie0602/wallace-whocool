@@ -45,6 +45,12 @@ jobs:
       TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/wallace_test
       TEST_DATABASE_USERNAME: wallace_test
       TEST_DATABASE_PASSWORD: integration-only-password
+      DATABASE_URL: jdbc:postgresql://host.docker.internal:5432/wallace_test
+      DATABASE_USERNAME: wallace_test
+      DATABASE_PASSWORD: integration-only-password
+      # 仅用于 CI 的 32 字节测试密钥。
+      MANYIBAO_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      MANYIBAO_PROXY_API_URL: 'https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=ci-test&signature=ci-test'
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,9 +106,6 @@ jobs:
       - name: Build images and smoke test deployment
         env:
           COMPOSE_PROJECT_NAME: wallace-whocool-ci
-          DATABASE_URL: jdbc:postgresql://host.docker.internal:5432/wallace_test
-          DATABASE_USERNAME: wallace_test
-          DATABASE_PASSWORD: integration-only-password
           SESSION_COOKIE_SECURE: 'false'
         shell: bash
         run: |
@@ -147,7 +150,6 @@ jobs:
           curl --fail --silent --show-error --cookie "$cookie_jar" http://127.0.0.1:3000/api/auth/me \
             | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'
           docker compose --env-file .env.example exec -T backend test -s /app/log/application.log
-          docker compose --env-file .env.example exec -T backend test -s /app/data/manyibao-accounts.key
           docker compose --env-file .env.example exec -T frontend test -s /app/log/application.log
 
       - name: Upload build outputs
@@ -167,7 +169,6 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DATABASE_PASSWORD: ${{ env.TEST_DATABASE_PASSWORD }}
         run: |
           version=$(cat VERSION)
           test "$GITHUB_REF_NAME" = "v$version"
@@ -204,7 +205,11 @@ jobs:
       - name: Point latest and main image tags at the versioned manifests
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATABASE_URL: unused-for-image-names
+          DATABASE_USERNAME: unused-for-image-names
           DATABASE_PASSWORD: unused-for-image-names
+          MANYIBAO_ENCRYPTION_KEY: unused-for-image-names
+          MANYIBAO_PROXY_API_URL: unused-for-image-names
         shell: bash
         run: |
           version=$(cat VERSION)

@@ -28,6 +28,12 @@ public class ManyibaoProxyProvider {
     private final HttpClient http;
     private final String providerKey;
 
+    /**
+     * 从启动配置读取快代理提取地址。
+     *
+     * @param api 快代理提取接口的完整 HTTPS URL
+     * @throws IllegalArgumentException 地址缺失或不符合快代理接口要求
+     */
     @Autowired
     public ManyibaoProxyProvider(@Value("${app.manyibao.proxy.api-url:}") String api) {
         this(configuredApi(api),HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
@@ -40,7 +46,6 @@ public class ManyibaoProxyProvider {
     private ManyibaoProxyProvider(URI api,HttpClient http,boolean loopbackTest) {
         this.api=api;
         this.http=http;
-        if(api==null) {providerKey="";return;}
         boolean test=loopbackTest && "http".equals(api.getScheme()) && "127.0.0.1".equals(api.getHost());
         boolean production="https".equals(api.getScheme()) && "dps.kdlapi.com".equals(api.getHost())
                 && (api.getPort()==-1 || api.getPort()==443)
@@ -64,7 +69,9 @@ public class ManyibaoProxyProvider {
     }
 
     private static URI configuredApi(String value) {
-        if(value==null || value.isBlank()) return null;
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("请配置 MANYIBAO_PROXY_API_URL");
+        }
         try {return URI.create(value);}
         catch(Exception error) {throw new IllegalArgumentException("快代理提取接口配置无效");}
     }
@@ -95,7 +102,6 @@ public class ManyibaoProxyProvider {
     }
 
     public ManyibaoProxyAddress fetch(String area) {
-        if(api==null) throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_PROXY_ACQUIRE_FAILED","请先配置快代理提取接口");
         try {
             var request=HttpRequest.newBuilder(apiForArea(area)).timeout(Duration.ofSeconds(8)).header("Accept","application/json").GET().build();
             var response=ManyibaoHttpExchange.send(http,request,ignored->new LimitedHttpBody(MAX_BODY));

@@ -67,7 +67,8 @@ class ManyibaoProxyProviderTests {
             assertThatThrownBy(()->new ManyibaoProxyProvider(URI.create(base.replace("https:","http:")+"order-one&signature=private"),http))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("private");
         }
-        assertThatThrownBy(()->new ManyibaoProxyProvider("").fetch("河北省")).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> new ManyibaoProxyProvider(""))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("MANYIBAO_PROXY_API_URL");
     }
 
     @Test void fetchIsAnIndependentJsonGetWithoutBusinessCredentials() throws Exception {

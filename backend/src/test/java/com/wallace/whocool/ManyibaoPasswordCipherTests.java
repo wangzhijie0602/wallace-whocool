@@ -1,33 +1,27 @@
 package com.wallace.whocool;
 
 import com.wallace.whocool.service.ManyibaoPasswordCipher;
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ManyibaoPasswordCipherTests {
-    @TempDir Path directory;
-
     @Test
-    void persistedKeySurvivesRestartAndCiphertextIsRandomAndBoundToItsOwner() {
-        Path key = directory.resolve("accounts.key");
-        var first = new ManyibaoPasswordCipher("", key.toString());
+    void configuredKeySurvivesRestartAndCiphertextIsRandomAndBoundToItsOwner() {
+        String key = Base64.getEncoder().encodeToString(new byte[32]);
+        var first = new ManyibaoPasswordCipher(key);
         String value = first.encrypt(12, "门店账号", " 密码-42! ");
         assertThat(value).doesNotContain("密码-42!");
         assertThat(first.encrypt(12, "门店账号", " 密码-42! ")).isNotEqualTo(value);
-        var restarted = new ManyibaoPasswordCipher("", key.toString());
+        var restarted = new ManyibaoPasswordCipher(key);
         assertThat(restarted.decrypt(12, "门店账号", value)).isEqualTo(" 密码-42! ");
         assertThatThrownBy(() -> restarted.decrypt(13, "门店账号", value)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> restarted.decrypt(12, "其他账号", value)).isInstanceOf(IllegalStateException.class);
-        var otherKey = new ManyibaoPasswordCipher(Base64.getEncoder().encodeToString(new byte[32]), "unused");
+        byte[] differentKey = new byte[32];
+        differentKey[0] = 1;
+        var otherKey = new ManyibaoPasswordCipher(Base64.getEncoder().encodeToString(differentKey));
         assertThatThrownBy(() -> otherKey.decrypt(12, "门店账号", value)).isInstanceOf(IllegalStateException.class);
         byte[] changed = Base64.getDecoder().decode(value.substring(3));
         changed[changed.length - 1] ^= 1;
@@ -36,31 +30,19 @@ class ManyibaoPasswordCipherTests {
     }
 
     @Test
-    void concurrentFirstStartupReusesThePublishedKey() throws Exception {
-        Path key = directory.resolve("parallel.key");
-        var start = new CountDownLatch(1);
-        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var pending = new ArrayList<Future<ManyibaoPasswordCipher>>();
-            for (int index = 0; index < 12; index++) {
-                pending.add(executor.submit(() -> {
-                    start.await();
-                    return new ManyibaoPasswordCipher("", key.toString());
-                }));
-            }
-            start.countDown();
-            var primary = pending.getFirst().get(10, TimeUnit.SECONDS);
-            String encrypted = primary.encrypt(12, "门店账号", "sample-password");
-            for (var task : pending) {
-                assertThat(task.get(10, TimeUnit.SECONDS).decrypt(12, "门店账号", encrypted))
-                        .isEqualTo("sample-password");
-            }
-        }
+    void missingConfiguredKeyPreventsContextStartup() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ManyibaoPasswordCipher.class)
+                .withPropertyValues("MANYIBAO_ENCRYPTION_KEY=")
+                .run(context -> assertThat(context.getStartupFailure())
+                        .hasRootCauseMessage("请配置环境变量 MANYIBAO_ENCRYPTION_KEY"));
     }
 
     @Test
-    void invalidConfiguredKeyFailsWithoutGeneratingAnotherKey() {
-        Path key = directory.resolve("must-not-exist.key");
-        assertThatThrownBy(() -> new ManyibaoPasswordCipher("bad-key", key.toString())).isInstanceOf(IllegalStateException.class);
-        assertThat(key).doesNotExist();
+    void invalidConfiguredKeyIsRejected() {
+        assertThatThrownBy(() -> new ManyibaoPasswordCipher("bad-key"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Base64");
+        assertThatThrownBy(() -> new ManyibaoPasswordCipher("AAAA"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("32 字节");
     }
 }

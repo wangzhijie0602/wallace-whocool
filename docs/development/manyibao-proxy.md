@@ -4,7 +4,7 @@
 
 ## 快代理配置
 
-配置环境变量 `MANYIBAO_PROXY_API_URL`，或在被 Git 忽略的 `backend/application-local.yml` 设置 `app.manyibao.proxy.api-url`。实际链接包含 API 密钥，不能写入版本库、镜像、日志或浏览器响应。
+启动前必须配置环境变量 `MANYIBAO_PROXY_API_URL`，也可在被 Git 忽略的 `backend/application-local.yml` 设置 `app.manyibao.proxy.api-url`。实际链接包含 API 密钥，不能写入版本库、镜像、日志或浏览器响应。
 
 ```dotenv
 MANYIBAO_PROXY_API_URL='https://dps.kdlapi.com/api/getdps/?secret_id=YOUR_SECRET_ID&signature=YOUR_SIGNATURE&num=1&format=json&sep=1&f_auth=1&generateType=1&f_loc=1'

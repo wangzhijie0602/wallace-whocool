@@ -11,7 +11,7 @@ Compose 只运行两个服务：`backend` 是 Java 21 / Spring Boot，`frontend`
 ```sh
 cp .env.example .env
 chmod 600 .env
-# 编辑 .env，填写数据库密码，按需覆盖数据库地址和账号。
+# 编辑 .env，填写数据库连接信息、快代理提取链接和满意堡加密密钥。
 # 使用私有镜像时，先用具有 read:packages 权限的凭据登录 GHCR。
 docker compose config --quiet
 docker compose up -d --pull always --wait --wait-timeout 180
@@ -19,7 +19,7 @@ docker compose ps
 curl --fail http://127.0.0.1:3000/api/actuator/health
 ```
 
-数据库需提前创建。使用默认数据库地址和账号时，`.env` 只需填写 `DATABASE_PASSWORD`。后端发现数据库中没有超级管理员时，优先使用 `admin`，占用时改用 `admin-1`、`admin-2` 等空闲用户名。用 `docker compose logs backend` 查看新建账号的实际用户名和随机密码。正常启动沿用已有的超级管理员凭据。
+数据库需提前创建。启动前必须提供 `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD`、`MANYIBAO_PROXY_API_URL` 和 `MANYIBAO_ENCRYPTION_KEY`。后端发现数据库中没有超级管理员时，优先使用 `admin`，占用时改用 `admin-1`、`admin-2` 等空闲用户名。用 `docker compose logs backend` 查看新建账号的实际用户名和随机密码。正常启动沿用已有的超级管理员凭据。
 
 启动时 Flyway 自动执行未应用的迁移。`frontend` 等待 `backend` 健康后启动。`/healthz` 检查前端服务，`/api/actuator/health` 同时经过前端代理并检查后端与数据库。
 
@@ -116,29 +116,22 @@ docker compose up -d --force-recreate --wait --wait-timeout 180
 
 `docker compose restart` 不会重新加载 `.env`。宿主机 Nginx 自身的日志仍按服务器现有配置管理，不受项目 `.env` 影响。
 
-## 密钥持久化与备份
+## 密钥配置与迁移
 
-满意堡密码使用 AES-GCM 加密。`MANYIBAO_ENCRYPTION_KEY` 留空时，后端在容器内的 `/app/data/manyibao-accounts.key` 保存自动生成的密钥。该路径挂载到宿主机的 `./data/manyibao-accounts.key`，容器重建后会复用。显式配置需为 Base64 编码的 32 字节，可用 `openssl rand -base64 32` 生成。
+满意堡密码使用 AES-GCM 加密。必须在 `.env` 或部署环境中设置 `MANYIBAO_ENCRYPTION_KEY`，值是 Base64 编码的 32 字节。全新部署可用 `openssl rand -base64 32` 生成。空值会被 Compose 拒绝，无效值会导致后端启动失败。
 
-迁移已有数据库时必须沿用原密钥。可在 `.env` 中沿用原来的 `MANYIBAO_ENCRYPTION_KEY`，或把现有密钥文件恢复到 `./data/manyibao-accounts.key`。更换密钥会导致已有账号密码无法解密。
+迁移已有数据库时须沿用原密钥。已使用环境变量的部署继续使用相同值。旧部署使用密钥文件时，把原文件中的 Base64 文本填入 `.env`。更换密钥会导致已有账号密码无法解密。
 
-备份数据库时一并安全备份 `.env` 及使用中的密钥。使用自动生成的密钥时，可在运行中导出：
+旧文件可从原宿主机的 `./data/manyibao-accounts.key` 取得。若放在旧命名卷里，可在旧后端容器仍存在时备份。自定义了 Compose 项目名的部署需替换命令中的容器名。
 
 ```sh
 mkdir -p backup
 chmod 700 backup
-docker compose cp backend:/app/data/manyibao-accounts.key backup/manyibao-accounts.key
+docker cp wallace-whocool-backend-1:/app/data/manyibao-accounts.key backup/manyibao-accounts.key
 chmod 600 backup/manyibao-accounts.key
 ```
 
-从旧 `backend-data` 命名卷迁移时，趁旧容器仍存在，用上面的命令备份密钥，再在首次使用新挂载启动前恢复。若目标已有密钥，先确认它与原密钥一致。
-
-```sh
-install -d -m 700 ./data
-test ! -e ./data/manyibao-accounts.key && install -m 600 backup/manyibao-accounts.key ./data/manyibao-accounts.key
-```
-
-`docker compose down` 后，`./data` 仍保存在宿主机上。
+数据库备份时一并安全备份密钥和 `.env`。
 
 ## 更新与排查
 
@@ -156,7 +149,7 @@ docker compose up -d --pull always --wait --wait-timeout 180
 ```sh
 docker compose ps -a
 docker compose logs --tail=200 backend frontend
-# 停止并移除容器，保留宿主机的日志和数据目录。
+# 停止并移除容器，保留宿主机的日志目录。
 docker compose down
 ```
 

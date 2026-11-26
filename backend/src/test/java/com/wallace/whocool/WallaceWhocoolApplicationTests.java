@@ -102,7 +102,9 @@ class WallaceWhocoolApplicationTests {
         properties.add("spring.datasource.password", () -> System.getenv("TEST_DATABASE_PASSWORD"));
         properties.add("spring.flyway.default-schema", () -> SCHEMA);
         properties.add("spring.flyway.schemas", () -> SCHEMA);
-        properties.add("app.manyibao.encryption-key", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        properties.add("MANYIBAO_ENCRYPTION_KEY", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        properties.add("app.manyibao.proxy.api-url", () ->
+                "https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=test&signature=test");
         properties.add("server.servlet.session.cookie.secure", () -> false);
     }
 

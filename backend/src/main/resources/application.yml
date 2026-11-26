@@ -11,9 +11,9 @@ spring:
       max-file-size: 10MB
       max-request-size: 11MB
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallace-whocool}
-    username: ${DATABASE_USERNAME:wallace-whocool}
-    password: ${DATABASE_PASSWORD:}
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
     hikari:
       maximum-pool-size: 10
       connection-timeout: 10000
@@ -50,8 +50,6 @@ app:
     passport-key: ${MANYIBAO_PASSPORT_KEY:448be236ea948521ea0c0cfbcd99764c}
     # 每次请求完成后随机等待基准值的1—2倍；默认1.2—2.4秒，正文和签名格式不变。
     request-interval-ms: 1200
-    encryption-key: ${MANYIBAO_ENCRYPTION_KEY:}
-    key-file: ${MANYIBAO_KEY_FILE:./manyibao-accounts.key}
     proxy:
       # 提取接口不接收业务凭据；满意堡业务流量只允许经代理建立 HTTPS CONNECT 隧道。
       api-url: ${MANYIBAO_PROXY_API_URL:}

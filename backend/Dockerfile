@@ -21,7 +21,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /app/log /app/data \
+    && mkdir -p /app/log \
     && chown -R app:app /app
 WORKDIR /app
 
@@ -29,7 +29,6 @@ WORKDIR /app
 ENV TZ=Asia/Shanghai \
     SPRING_PROFILES_ACTIVE=prod \
     BACKEND_LOG_DIR=/app/log \
-    MANYIBAO_KEY_FILE=/app/data/manyibao-accounts.key \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -Dfile.encoding=UTF-8"
 
 COPY --from=build /workspace/backend/build/libs/*.jar /app/app.jar

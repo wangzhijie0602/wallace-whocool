@@ -4,8 +4,8 @@ umask 027
 
 # Docker 新建的宿主机绑定目录通常属于 root，先初始化，再降权运行 JVM。
 if [ "$(id -u)" = 0 ]; then
-  mkdir -p /app/log /app/data
-  chown -R app:app /app/log /app/data
+  mkdir -p /app/log
+  chown -R app:app /app/log
   exec gosu app java -jar /app/app.jar "$@"
 fi
 

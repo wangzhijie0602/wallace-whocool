@@ -15,17 +15,16 @@ services:
     <<: *service-defaults
     image: ghcr.io/wangzhijie0602/wallace-whocool-backend:${IMAGE_TAG:-latest}
     environment:
-      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://host.docker.internal:5432/wallace-whocool}
-      DATABASE_USERNAME: ${DATABASE_USERNAME:-wallace-whocool}
-      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Please configure DATABASE_PASSWORD in .env}
+      DATABASE_URL: ${DATABASE_URL:?请在 .env 中填写数据库连接地址 DATABASE_URL}
+      DATABASE_USERNAME: ${DATABASE_USERNAME:?请在 .env 中填写数据库账号 DATABASE_USERNAME}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?请在 .env 中填写数据库密码 DATABASE_PASSWORD}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
-      MANYIBAO_ENCRYPTION_KEY: ${MANYIBAO_ENCRYPTION_KEY:-}
-      MANYIBAO_PROXY_API_URL: ${MANYIBAO_PROXY_API_URL:-}
+      MANYIBAO_ENCRYPTION_KEY: ${MANYIBAO_ENCRYPTION_KEY:?请在 .env 中填写满意堡加密密钥 MANYIBAO_ENCRYPTION_KEY}
+      MANYIBAO_PROXY_API_URL: ${MANYIBAO_PROXY_API_URL:?请在 .env 中填写快代理提取链接 MANYIBAO_PROXY_API_URL}
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:
       - ./log/backend:/app/log
-      - ./data:/app/data
     healthcheck:
       test: [CMD, curl, --fail, --silent, --max-time, "5", http://127.0.0.1:8080/actuator/health]
       interval: 30s

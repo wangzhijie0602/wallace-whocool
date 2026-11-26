@@ -23,7 +23,7 @@ import static org.mockito.Mockito.*;
 
 class ManyibaoProxyPoolTests {
     static final String PROVIDER_KEY="fixture-provider";
-    static final ManyibaoPasswordCipher CIPHER=new ManyibaoPasswordCipher(java.util.Base64.getEncoder().encodeToString(new byte[32]),"unused-test-key");
+    static final ManyibaoPasswordCipher CIPHER = new ManyibaoPasswordCipher(java.util.Base64.getEncoder().encodeToString(new byte[32]));
     final ManyibaoProxyAddress first=new ManyibaoProxyAddress("8.8.8.8",8080),second=new ManyibaoProxyAddress("1.1.1.1",3128);
     final HttpRequest request=HttpRequest.newBuilder(URI.create("https://mobile.whocool.cn/test")).timeout(Duration.ofSeconds(5)).build();
 

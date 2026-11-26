@@ -67,9 +67,9 @@
 
 ## 服务器部署
 
-使用 Docker Compose 拉取 GitHub Actions 发布的前后端镜像，默认使用 `latest`。复制根目录 `.env.example` 为 `.env`，填写数据库密码，按需修改数据库地址和账号。私有镜像需先登录 GHCR，再执行 `docker compose up -d --pull always --wait --wait-timeout 180`。
+使用 Docker Compose 拉取 GitHub Actions 发布的前后端镜像，默认使用 `latest`。复制根目录 `.env.example` 为 `.env`，填写数据库地址、账号、密码、快代理提取链接和满意堡加密密钥。私有镜像需先登录 GHCR，再执行 `docker compose up -d --pull always --wait --wait-timeout 180`。
 
-前端默认绑定宿主机 `127.0.0.1:3000`，由宿主机 Nginx 提供 HTTPS，也可按需开放前端端口。浏览器通过前端的 `/api` 访问 Compose 内部的后端。日志保存在 `log/backend` 和 `log/frontend`，满意堡自动生成的加密密钥保存在 `./data/manyibao-accounts.key`。完整步骤见 [Docker Compose 部署](docs/development/deployment.md)。
+前端默认绑定宿主机 `127.0.0.1:3000`，由宿主机 Nginx 提供 HTTPS，也可按需开放前端端口。浏览器通过前端的 `/api` 访问 Compose 内部的后端。日志保存在 `log/backend` 和 `log/frontend`。完整步骤与密钥迁移见 [Docker Compose 部署](docs/development/deployment.md)。
 
 ## 许可
 

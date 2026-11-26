@@ -1,15 +1,7 @@
 package com.wallace.whocool.service;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -30,59 +22,26 @@ public class ManyibaoPasswordCipher {
     private final SecretKeySpec key;
     private final SecureRandom random = new SecureRandom();
 
-    public ManyibaoPasswordCipher(@Value("${app.manyibao.encryption-key:}") String configuredKey,
-            @Value("${app.manyibao.key-file:./manyibao-accounts.key}") String keyFile) {
+    /**
+     * 使用部署提供的密钥初始化加密组件，确保重启时可以继续解密已有账号。
+     *
+     * @param configuredKey Base64 编码的 32 字节密钥
+     * @throws IllegalStateException 密钥缺失或格式不正确
+     */
+    public ManyibaoPasswordCipher(@Value("${MANYIBAO_ENCRYPTION_KEY:}") String configuredKey) {
+        if (configuredKey == null || configuredKey.isBlank()) {
+            throw new IllegalStateException("请配置环境变量 MANYIBAO_ENCRYPTION_KEY");
+        }
+        byte[] bytes;
         try {
-            byte[] bytes = configuredKey.isBlank()
-                    ? loadOrCreateKey(Path.of(keyFile).toAbsolutePath(), random)
-                    : Base64.getDecoder().decode(configuredKey);
-            if (bytes.length != KEY_BYTES) {
-                throw new IllegalArgumentException("加密密钥长度无效");
-            }
-            key = new SecretKeySpec(bytes, "AES");
-        } catch (IOException | IllegalArgumentException error) {
-            throw new IllegalStateException("满意堡账号加密密钥无法加载，请检查密钥配置", error);
+            bytes = Base64.getDecoder().decode(configuredKey);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalStateException("MANYIBAO_ENCRYPTION_KEY 必须是有效的 Base64 编码", error);
         }
-    }
-
-    private static synchronized byte[] loadOrCreateKey(Path path, SecureRandom random) throws IOException {
-        if (Files.exists(path)) {
-            return readKey(path);
+        if (bytes.length != KEY_BYTES) {
+            throw new IllegalStateException("MANYIBAO_ENCRYPTION_KEY 解码后必须为 32 字节");
         }
-        Path directory = path.getParent();
-        Files.createDirectories(directory);
-        Path lockPath = directory.resolve("." + path.getFileName() + ".lock.key");
-        // 同一 JVM 和独立进程的首次启动同时到达时，只允许一个写入者发布密钥。
-        try (var channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                var lock = channel.lock()) {
-            if (!Files.exists(path)) {
-                writeNewKey(path, random);
-            }
-            return readKey(path);
-        }
-    }
-
-    private static byte[] readKey(Path path) throws IOException {
-        return Base64.getDecoder().decode(Files.readString(path).strip());
-    }
-
-    private static void writeNewKey(Path path, SecureRandom random) throws IOException {
-        byte[] bytes = new byte[KEY_BYTES];
-        random.nextBytes(bytes);
-        Path staged = Files.createTempFile(path.getParent(), ".manyibao-key-", ".key");
-        try {
-            Files.writeString(staged, Base64.getEncoder().encodeToString(bytes));
-            // 先写完整文件再发布，进程中断时不会留下可见的半写入密钥。
-            try {
-                Files.move(staged, path, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(staged, path);
-            }
-        } catch (FileAlreadyExistsException ignored) {
-            // 文件已由其他初始化者提供，调用方读取已发布的密钥。
-        } finally {
-            Files.deleteIfExists(staged);
-        }
+        key = new SecretKeySpec(bytes, "AES");
     }
 
     /** 写入 v1 格式。密文包含 nonce 和认证标签，不能移用于其他用户或账号名。 */
