@@ -12,7 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.List;
 import java.util.Base64;
@@ -41,7 +40,24 @@ public class ManyibaoProxyPool {
     private final Predicate<ManyibaoProxyAddress> validAddress;
     private final ManyibaoPasswordCipher cipher;
     private final String providerKey;
-    private final LinkedHashMap<Long, Connection> connections = new LinkedHashMap<>(16, 0.75f, true);
+    private io.micrometer.core.instrument.Timer preparation;
+
+    @Autowired
+    void bindMetrics(io.micrometer.core.instrument.MeterRegistry registry) {
+        preparation = registry.timer("manyibao.request.duration", "phase", "proxy");
+    }
+
+    private final ManyibaoAccountCache<Route> routes = new ManyibaoAccountCache<>(128, Route::new, Route::discard);
+
+    private static final class Route {
+        private Connection cached;
+
+        void discard() {
+            if (cached != null) cached.client().shutdown();
+            cached = null;
+        }
+    }
+
     private record Connection(ManyibaoProxyBinding binding,HttpClient client,String proxyAuthorization) {
         @Override public String toString() {return "ManyibaoProxyConnection[redacted]";}
     }
@@ -83,39 +99,72 @@ public class ManyibaoProxyPool {
                 .proxy(ProxySelector.of(address.socketAddress())).build();
     }
 
-    public synchronized <T> HttpResponse<T> send(long accountId, HttpRequest request, HttpResponse.BodyHandler<T> handler)
+    @FunctionalInterface
+    interface Dispatch<T> {
+        HttpResponse<T> execute(ManyibaoRequestScheduler.Transport<T> transport) throws IOException, InterruptedException;
+    }
+
+    // 代理协议测试直接验证隧道，不需要业务层的签名与调度。
+    <T> HttpResponse<T> send(long accountId, HttpRequest request, HttpResponse.BodyHandler<T> handler)
             throws InterruptedException {
+        validate(accountId, request);
+        return exchange(accountId, handler, transport -> transport.send(request));
+    }
+
+    private void validate(long accountId, HttpRequest request) {
         if (accountId < 1 || !allowed(request.uri()) || request.headers().firstValue("Proxy-Authorization").isPresent())
             throw new IllegalArgumentException("HTTPS 代理的目标地址或代理凭据不符合要求");
-        Connection connection = connection(accountId);
-        try {
-            // JDK 将 Proxy-* 头限定在 CONNECT 握手，HTTP/1.1 和 HTTP/2 的源站请求均过滤它们。
-            // 不设置 Authenticator，避免源站的 401 挑战触发代理认证或被误判为代理网络故障。
-            var outgoing=connection.proxyAuthorization().isEmpty()?request:HttpRequest.newBuilder(request,(name,value)->true)
-                    .header("Proxy-Authorization",connection.proxyAuthorization()).build();
-            var response = ManyibaoHttpExchange.send(connection.client(),outgoing, handler);
-            if ("mobile.whocool.cn".equals(request.uri().getHost()) && response.version() != HttpClient.Version.HTTP_2)
-                throw new IOException("连接未能协商到所需的 HTTP/2 协议");
-            return response;
-        } catch (IOException error) {
-            for (Throwable cause=error; cause!=null; cause=cause.getCause()) {
-                if (cause instanceof LimitedHttpBody.LimitExceeded)
-                    throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_RESPONSE_TOO_LARGE","满意堡响应超过大小限制，请稍后重试");
+    }
+
+    /** 在发送排队前独立准备账号代理，直到交换结束才允许该账号换绑或释放连接。 */
+    public <T> HttpResponse<T> exchange(long accountId, HttpResponse.BodyHandler<T> handler, Dispatch<T> dispatch)
+            throws InterruptedException {
+        try (var ignored = routes.acquire(accountId)) {
+            Route route = routes.current(accountId);
+            long start = System.nanoTime();
+            Connection connection;
+            try {
+                connection = connection(accountId, route);
+            } finally {
+                if (preparation != null) preparation.record(System.nanoTime() - start, java.util.concurrent.TimeUnit.NANOSECONDS);
             }
-            bindings.removeFailed(accountId, connection.binding());
-            discard(accountId);
-            throw new ApiException(HttpStatus.BAD_GATEWAY, FAILED, "代理无法安全连接满意堡，请稍后重试");
+            try {
+                return dispatch.execute(request -> {
+                    validate(accountId, request);
+                    return transmit(connection, request, handler);
+                });
+            } catch (IOException error) {
+                for (Throwable cause=error; cause!=null; cause=cause.getCause()) {
+                    if (cause instanceof LimitedHttpBody.LimitExceeded)
+                        throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_RESPONSE_TOO_LARGE","满意堡响应超过大小限制，请稍后重试");
+                }
+                bindings.removeFailed(accountId, connection.binding());
+                route.discard();
+                throw new ApiException(HttpStatus.BAD_GATEWAY, FAILED, "代理无法安全连接满意堡，请稍后重试");
+            }
         }
     }
 
-    private Connection connection(long accountId) {
+    private <T> HttpResponse<T> transmit(Connection connection, HttpRequest request,
+            HttpResponse.BodyHandler<T> handler) throws IOException, InterruptedException {
+        // JDK 将 Proxy-* 头限定在 CONNECT 握手，HTTP/1.1 和 HTTP/2 的源站请求均过滤它们。
+        // 不设置 Authenticator，避免源站的 401 挑战触发代理认证或被误判为代理网络故障。
+        var outgoing=connection.proxyAuthorization().isEmpty()?request:HttpRequest.newBuilder(request,(name,value)->true)
+                .header("Proxy-Authorization",connection.proxyAuthorization()).build();
+        var response = ManyibaoHttpExchange.send(connection.client(),outgoing, handler);
+        if ("mobile.whocool.cn".equals(request.uri().getHost()) && response.version() != HttpClient.Version.HTTP_2)
+            throw new IOException("连接未能协商到所需的 HTTP/2 协议");
+        return response;
+    }
+
+    private Connection connection(long accountId, Route route) {
         if(providerKey.isBlank()) throw new ApiException(HttpStatus.BAD_GATEWAY,"MANYIBAO_PROXY_ACQUIRE_FAILED","请先配置快代理提取接口");
         String area = accountAreas.apply(accountId);
         String bindingKey = bindingKey(area);
         ManyibaoProxyBinding binding=bindings.find(accountId);
         if(binding!=null && !bindingKey.equals(binding.providerKey())) {
             bindings.removeFailed(accountId,binding);
-            discard(accountId);
+            route.discard();
             binding=bindings.find(accountId);
         }
         if (binding == null) {
@@ -131,14 +180,13 @@ public class ManyibaoProxyPool {
         ManyibaoProxyAddress address=address(accountId,binding);
         if (!validAddress.test(address))
             throw new ApiException(HttpStatus.BAD_GATEWAY, "MANYIBAO_PROXY_ACQUIRE_FAILED", "账号代理配置无效，请检查代理绑定");
-        Connection cached = connections.get(accountId);
+        Connection cached = route.cached;
         if (cached != null && cached.binding().equals(binding)) return cached;
-        discard(accountId);
-        if (connections.size() >= 128) discard(connections.firstEntry().getKey());
+        route.discard();
         String authorization=address.authenticated()?"Basic "+Base64.getEncoder()
                 .encodeToString((address.username()+":"+address.password()).getBytes(StandardCharsets.ISO_8859_1)):"";
         var created = new Connection(binding, clients.apply(address),authorization);
-        connections.put(accountId, created);
+        route.cached = created;
         return created;
     }
 
@@ -171,14 +219,9 @@ public class ManyibaoProxyPool {
                 && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null && uri.getFragment() == null;
     }
 
-    private void discard(long accountId) {
-        var removed = connections.remove(accountId);
-        if (removed != null) removed.client().shutdown();
-    }
-
+    /** 停止接受新请求，已借出的连接在最后一个使用者归还后关闭。 */
     @PreDestroy
-    public synchronized void shutdown() {
-        connections.values().forEach(connection -> connection.client().shutdown());
-        connections.clear();
+    public void shutdown() {
+        routes.shutdown();
     }
 }

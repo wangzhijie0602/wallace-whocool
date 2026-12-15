@@ -135,14 +135,14 @@ class ManyibaoRequestContractTests {
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("MANYIBAO_RESPONSE_TOO_LARGE"));
         }
     }
-    @Test void randomizedQuietIntervalStaysWithinOnePointTwoToTwoPointFourSeconds() throws Exception {
-        var quiet = ManyibaoClient.class.getDeclaredMethod("quietIntervalMillis");
+    @Test void randomizedSendIntervalStaysWithin600To1200Millis() throws Exception {
+        var quiet = ManyibaoClient.class.getDeclaredMethod("sendIntervalMillis");
         quiet.setAccessible(true);
-        var client = new ManyibaoClient(json,"http://127.0.0.1:1","synthetic-key",1200);
+        var client = new ManyibaoClient(json,"http://127.0.0.1:1","synthetic-key",600);
         Set<Long> intervals = new HashSet<>();
         for (int index = 0; index < 100; index++) {
             long interval = (long)quiet.invoke(client);
-            assertThat(interval).isBetween(1200L,2400L);
+            assertThat(interval).isBetween(600L,1200L);
             intervals.add(interval);
         }
         assertThat(intervals.size()).isGreaterThan(1);

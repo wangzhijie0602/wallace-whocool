@@ -28,7 +28,7 @@
   | `app.background-tasks.workers` | 4 | 每实例工作线程数。设为 1 并重启可恢复单线程执行 |
   | `app.background-tasks.max-active` | 128 | 同一数据库 schema 的排队与运行任务总数，所有实例应配置一致 |
 
-  两项均需正整数。每账号仍最多 8 个活动任务，最多 1 个运行中任务。降低上限不会删除存量任务。满载时先查重复请求，新请求按门店或全局限制返回 `BACKGROUND_QUEUE_FULL` 或 `BACKGROUND_CAPACITY_FULL`，不创建回执。满意堡发送间隔和全局锁保持原样。
+  两项均需正整数。每账号仍最多 8 个活动任务，最多 1 个运行中任务。降低上限不会删除存量任务。满载时先查重复请求，新请求按门店或全局限制返回 `BACKGROUND_QUEUE_FULL` 或 `BACKGROUND_CAPACITY_FULL`，不创建回执。满意堡请求的发送调度见 02。
 
   **中断处理** 仅对有执行令牌的 `INVENTORY_PAGE` 和 `INVENTORY_SYNC` 恢复一次。仅租约过期触发，普通业务报错、上游限流和明确失败不自动重试。其余过期任务返回 `BACKGROUND_TASK_INTERRUPTED`，重新发起前先确认是否已有历史记录。部署 V67 时避免新旧调度器混跑，旧实例无法识别执行令牌。
 
@@ -45,10 +45,21 @@
 
   2026-12-15 在隔离 PostgreSQL 16 和 JDK 21 下执行 `bash ./gradlew test`，267 项通过，0 失败，0 跳过。Flyway 迁移脚本和独立核对数据库状态的测试 SQL 保留原有方式。
 
-- [ ] **02 满意堡请求调度**
-  - [ ] 记录锁等待、静默间隔、代理及网络耗时，区分本地处理和发送等待。
-  - [ ] 缩小客户端和代理池锁范围，隔离账号会话，使用统一调度保留响应后间隔。
-  - [ ] 验证不同账号凭据隔离、认证刷新、冷却、超时取消与代理切换。
+- [x] **02 满意堡请求调度**
+  - [x] 记录账号锁等待、发送间隔剩余等待、代理准备、网络交换和本地处理耗时。
+  - [x] 按账号独立管理移动端令牌和销售报表 Cookie，同账号串行登录、刷新与换代理。
+  - [x] 允许不同账号并行查找和获取代理。缓存淘汰及停机时保护在途连接。
+  - [x] 按满意堡账号独立计时，同账号移动端和销售报表串行发送，不同账号并发发送。
+  - [x] 默认随机间隔缩短为 600–1200ms，从发送开始计时，等待结束后才签名。
+  - [x] 验证慢响应无需额外等待，快速响应只补足剩余间隔，429 仅冷却当前账号。
+  - [x] 验证一个账号取代理或等待响应时另一个账号可先完成，重复登录共用会话，令牌不串用。
+  - [x] 验证认证刷新、跨接口 429 冷却、排队中断、超时取消、代理切换与连接回收。
+
+  [客户端](../../backend/src/main/java/com/wallace/whocool/service/ManyibaoClient.java) 和 [代理池](../../backend/src/main/java/com/wallace/whocool/service/ManyibaoProxyPool.java) 分别按账号加锁。[发送调度器](../../backend/src/main/java/com/wallace/whocool/service/ManyibaoRequestScheduler.java) 以满意堡账号 ID 为单位，在单个后端实例内独立计时。默认 `app.manyibao.request-interval-ms` 为 600，实际发送间隔随机取该值的 1–2 倍。同账号上一次请求完成后，只等待距离下次允许发送时刻的剩余时间。不同账号可通过各自绑定的代理并发请求。429 冷却从收到响应时起算，同账号的移动端和销售报表共享，按 Retry-After 秒数限制在 60–300 秒。重新登录、换代理和会话缓存淘汰不会清除未到期的限制。
+
+  Micrometer 的 `manyibao.request.duration` 只使用固定的 `phase` 标签，不记录账号、令牌和 URL。按业务调用记录 `account_wait`（账号锁等待）和 `local`（扣除全部请求交换后的本地处理）。按请求阶段记录 `proxy`（查绑定、获取代理和准备连接）、`quiet`（补足发送间隔的等待时间）和 `network`（发送至完整响应或失败）。一次业务调用可能发出多次请求。
+
+  2026-12-15 在 JDK 21、隔离 PostgreSQL 16 和模拟上游环境中执行 `bash ./gradlew clean build --offline --console=plain`。后端 275 项测试通过，0 失败，0 跳过，含 8 项新增[调度测试](../../backend/src/test/java/com/wallace/whocool/service/ManyibaoRequestSchedulerTests.java)。
 
 - [ ] **03 任务结果即时通知**
   - [ ] 复用 SSE 连接唤醒等待页面，按权限读取结果，合并重复查询。

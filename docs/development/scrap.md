@@ -10,7 +10,7 @@
 - `POST /manyibao-accounts/{accountId}/scrap/summary`：正文 `{ "billIds": ["1001"] }`，读取所选单据并按品类编号和单位汇总。选择一张时即为该单明细。
 - 接口要求登录、CSRF和账号归属校验；所有所选编号必须先已在该账号列表中获取。明细不接受浏览器指定的门店、名称和数量。
 - 校验远端门店、单据类型、编号、日期、页码和记录数量；重复列表编号和明细编号、无效数量和金额均拒绝。最多15000张单据。
-- 上游只读路径为 `scrap/get_list`、`scrap/get_one`、`scrap/get_scrap_material`，沿用固定域名、原生请求头、HTTP/2、签名和统一1.2—2.4秒随机间隔。
+- 上游只读路径为 `scrap/get_list`、`scrap/get_one`、`scrap/get_scrap_material`，沿用固定域名、原生请求头、HTTP/2、签名。同账号从上次发送起随机间隔 600–1200ms，不同账号可并发发送。
 
 原始小程序抓包是请求契约来源，HLS中的 `scrap_client.py`、`scrap_ui.py`、`scrap_statistics.py` 用于理解业务。列表保留原生正文顺序 `page`、`auditStatusName`、`scrapType`。指定日期时追加 `billDate`、`billDate2`，均为 `YYYY-MM-DD`。详情使用字符串 `id`，目录正文为 `{}`。可用 `scripts/extract-manyibao-scrap-contract.py` 从只读抓包生成脱敏测试契约，不执行HLS客户端。
 

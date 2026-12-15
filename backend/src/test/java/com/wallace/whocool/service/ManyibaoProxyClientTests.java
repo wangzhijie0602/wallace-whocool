@@ -47,11 +47,11 @@ class ManyibaoProxyClientTests {
 
     @Test void deadProxiesStopAfterThreeAttemptsAndNeverUseADirectFallback() throws Exception {
         var pool=mock(ManyibaoProxyPool.class);
-        when(pool.send(anyLong(),any(),any())).thenThrow(failed());
+        when(pool.exchange(anyLong(),any(),any())).thenThrow(failed());
         var client=new ManyibaoClient(json,"https://mobile.whocool.cn","fixture",0,pool);
         assertThatThrownBy(()->client.sales(account(11),"private-password",start,end))
                 .isInstanceOfSatisfying(ApiException.class,error->assertThat(error.code()).isEqualTo(ManyibaoProxyPool.FAILED));
-        verify(pool,times(3)).send(eq(11L),any(),any());
+        verify(pool,times(3)).exchange(eq(11L),any(),any());
         assertThatThrownBy(()->new ManyibaoClient(json,"https://mobile.whocool.cn","fixture",0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
@@ -79,24 +79,26 @@ class ManyibaoProxyClientTests {
         final List<String> paths=new ArrayList<>();
         boolean failNextChart;
         @SuppressWarnings("unchecked") Fixture() throws Exception {
-            when(pool.send(anyLong(),any(),any())).thenAnswer(invocation->{
-                HttpRequest request=invocation.getArgument(1);
+            when(pool.exchange(anyLong(),any(),any())).thenAnswer(invocation->{
+                ManyibaoProxyPool.Dispatch<byte[]> dispatch = invocation.getArgument(2);
+                return dispatch.execute(request -> {
                 assertThat(request.uri().getScheme()).isEqualTo("https");
-                ids.add(invocation.getArgument(0));paths.add(request.uri().getPath());
-                if(failNextChart && request.uri().getPath().equals(SalesReportProtocol.CHART)) {
-                    failNextChart=false;throw failed();
-                }
-                String query=request.uri().getRawQuery();
-                var builder=HttpRequest.newBuilder(URI.create(upstream.origin()+request.uri().getRawPath()+(query==null?"":"?"+query)))
-                        .version(HttpClient.Version.HTTP_1_1).method(request.method(),request.bodyPublisher().orElse(HttpRequest.BodyPublishers.noBody()));
-                request.headers().map().forEach((key,values)->values.forEach(value->builder.header(key,value)));
-                var received=local.send(builder.build(),HttpResponse.BodyHandlers.ofByteArray());
-                HttpResponse<byte[]> response=mock(HttpResponse.class);
-                when(response.statusCode()).thenReturn(received.statusCode());
-                when(response.headers()).thenReturn(received.headers());
-                when(response.body()).thenReturn(received.body());
-                when(response.version()).thenReturn(request.uri().getHost().equals("mobile.whocool.cn")?HttpClient.Version.HTTP_2:HttpClient.Version.HTTP_1_1);
-                return response;
+                    ids.add(invocation.getArgument(0));paths.add(request.uri().getPath());
+                    if(failNextChart && request.uri().getPath().equals(SalesReportProtocol.CHART)) {
+                        failNextChart=false;throw failed();
+                    }
+                    String query=request.uri().getRawQuery();
+                    var builder=HttpRequest.newBuilder(URI.create(upstream.origin()+request.uri().getRawPath()+(query==null?"":"?"+query)))
+                            .version(HttpClient.Version.HTTP_1_1).method(request.method(),request.bodyPublisher().orElse(HttpRequest.BodyPublishers.noBody()));
+                    request.headers().map().forEach((key,values)->values.forEach(value->builder.header(key,value)));
+                    var received=local.send(builder.build(),HttpResponse.BodyHandlers.ofByteArray());
+                    HttpResponse<byte[]> response=mock(HttpResponse.class);
+                    when(response.statusCode()).thenReturn(received.statusCode());
+                    when(response.headers()).thenReturn(received.headers());
+                    when(response.body()).thenReturn(received.body());
+                    when(response.version()).thenReturn(request.uri().getHost().equals("mobile.whocool.cn")?HttpClient.Version.HTTP_2:HttpClient.Version.HTTP_1_1);
+                    return response;
+                });
             });
             client=new ManyibaoClient(json,"https://mobile.whocool.cn","fixture-key",0,pool);
         }
