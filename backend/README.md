@@ -111,8 +111,9 @@ CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测�
 ## 代码与接口
 
 - `controller/`：JSON API 和方法权限声明。
-- `service/`：用户和角色管理事务。
-- `mapper/`：MyBatis 参数化 SQL。
+- `service/` 负责业务逻辑和事务边界。
+- `mapper/` 定义 MyBatis 接口和固定 SQL 注解。
+- `src/main/resources/mapper/` 存放复杂查询、动态 SQL 与批量写入的 XML 映射。
 - `entity/`、`dto/`、`vo/`：内部数据、入参、对外响应。
 - `security/`、`config/`：会话身份、实时权限、框架配置和管理员引导。
 - `common/`：公共参数限制、账号规范化与统一异常响应。

@@ -5,12 +5,10 @@ import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.WorkHoursModels;
 import com.wallace.whocool.vo.WorkHoursModels.*;
 import java.math.BigDecimal;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.WorkHoursMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,14 +19,13 @@ public class WorkHoursService {
     private static final int MAX_TRIPLE_MATRIX = 100_000;
     private static final int HISTORY_PAGE_SIZE = 10;
     private static final int MAX_HISTORY_PAGE = 1_000_000;
-    private static final String COLUMNS = "id,name,version,source_filename,start_date,end_date,record_count,employee_count,total_hours,night_hours,triple_hours,subsidy_days,anomaly_count,created_at,updated_at";
-    private final JdbcTemplate jdbc;
+    private final WorkHoursMapper mapper;
     private final JsonMapper json;
     private final WorkHoursWorkbook workbook;
     private final WorkHoursCalculator calculator;
 
-    public WorkHoursService(JdbcTemplate jdbc, JsonMapper json, WorkHoursWorkbook workbook, WorkHoursCalculator calculator) {
-        this.jdbc = jdbc; this.json = json; this.workbook = workbook; this.calculator = calculator;
+    public WorkHoursService(WorkHoursMapper mapper, JsonMapper json, WorkHoursWorkbook workbook, WorkHoursCalculator calculator) {
+        this.mapper = mapper; this.json = json; this.workbook = workbook; this.calculator = calculator;
     }
 
     /** 校验并计算整份考勤后，一次性保存上传原件和计算快照。 */
@@ -56,9 +53,7 @@ public class WorkHoursService {
                 result.employees().stream().mapToDouble(EmployeeTotal::nightHours).sum(),
                 result.employees().stream().mapToDouble(EmployeeTotal::tripleHours).sum(),
                 result.employees().stream().mapToInt(EmployeeTotal::subsidyDays).sum(), result.anomalies().size(), now, now);
-        jdbc.update("INSERT INTO work_hours_records(id,owner_id,name,source_filename,source_file,start_date,end_date,record_count,employee_count,total_hours,night_hours,triple_hours,subsidy_days,anomaly_count,calculation_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                id, owner, record.name(), source, bytes, record.startDate(), record.endDate(), record.recordCount(), record.employeeCount(),
-                record.totalHours(), record.nightHours(), record.tripleHours(), record.subsidyDays(), record.anomalyCount(), json.writeValueAsString(result), now, now);
+        mapper.create(owner, record, bytes, json.writeValueAsString(result));
         return new Detail(record, result);
     }
 
@@ -67,24 +62,22 @@ public class WorkHoursService {
         if (page < 1 || page > MAX_HISTORY_PAGE) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "工时记录页码无效");
         }
-        long total = jdbc.queryForObject("SELECT count(*) FROM work_hours_records WHERE owner_id=?", Long.class, owner);
+        long total = mapper.count(owner);
         long offset = (long) (page - 1) * HISTORY_PAGE_SIZE;
         if (offset >= total) {
             return new PageView<>(List.of(), total, page, HISTORY_PAGE_SIZE);
         }
-        var rows = jdbc.query("SELECT " + COLUMNS + " " + """
-                FROM work_hours_records WHERE owner_id=? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
-                """, (rs, index) -> record(rs), owner, HISTORY_PAGE_SIZE, offset);
+        var rows = mapper.list(owner, HISTORY_PAGE_SIZE, offset);
         return new PageView<>(rows, total, page, HISTORY_PAGE_SIZE);
     }
 
     @Transactional(readOnly = true)
     public Detail get(long owner, String id) {
-        var rows = jdbc.query("SELECT " + COLUMNS + ",calculation_json,hourly_rates,hourly_rates_version,subsidy_standard FROM work_hours_records WHERE owner_id=? AND id=?",
-                (rs, n) -> new Detail(record(rs), json.readValue(rs.getString("calculation_json"), Calculation.class),
-                        Arrays.asList(json.readValue(rs.getString("hourly_rates"), HourlyRate[].class)), rs.getLong("hourly_rates_version"), rs.getBigDecimal("subsidy_standard").stripTrailingZeros().toPlainString()), owner, id);
-        if (rows.isEmpty()) throw missing();
-        return rows.getFirst();
+        var row = mapper.detail(owner, id);
+        if (row == null) throw missing();
+        return new Detail(row.summary(), json.readValue(row.calculation(), Calculation.class),
+            Arrays.asList(json.readValue(row.rates(), HourlyRate[].class)), row.ratesVersion(),
+            row.subsidy().stripTrailingZeros().toPlainString());
     }
 
     /** 使用独立计薪版本整批保存。旧客户端省略补贴标准时沿用已保存值。 */
@@ -108,8 +101,7 @@ public class WorkHoursService {
             if (rate.compareTo(new BigDecimal("1000000")) > 0) throw invalidRates();
             rates.add(new HourlyRate(value.employee(), rate.stripTrailingZeros().toPlainString(), value.manager()));
         }
-        int changed = jdbc.update("UPDATE work_hours_records SET hourly_rates=?::jsonb,subsidy_standard=?,hourly_rates_version=hourly_rates_version+1,updated_at=? WHERE owner_id=? AND id=? AND hourly_rates_version=?",
-                json.writeValueAsString(rates), normalizedStandard, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version);
+        int changed = mapper.saveRates(json.writeValueAsString(rates), normalizedStandard, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version);
         if (changed == 0) conflictOrMissing(owner, id);
         return new HourlyRates(List.copyOf(rates), version + 1, normalizedStandard.toPlainString());
     }
@@ -122,27 +114,20 @@ public class WorkHoursService {
         String name = value == null ? "" : value.strip();
         if (version < 0 || name.isBlank() || name.length() > 120 || name.matches("(?s).*[\\p{Cntrl}].*"))
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WORK_HOURS_NAME", "请输入 1–120 个字符的工时名称，不能包含换行等控制字符");
-        var rows = jdbc.query("UPDATE work_hours_records SET name=?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=? RETURNING " + COLUMNS,
-                (rs, n) -> record(rs), name, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version);
-        if (rows.isEmpty()) conflictOrMissing(owner, id);
-        return rows.getFirst();
+        var renamed = mapper.rename(name, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version);
+        if (renamed == null) conflictOrMissing(owner, id);
+        return renamed;
     }
 
     @Transactional
     public void delete(long owner, String id, long version) {
         if (version < 0) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_VERSION", "工时版本无效");
-        if (jdbc.update("DELETE FROM work_hours_records WHERE owner_id=? AND id=? AND version=?", owner, id, version) == 0) conflictOrMissing(owner, id);
+        if (mapper.delete(owner, id, version) == 0) conflictOrMissing(owner, id);
     }
 
     private void conflictOrMissing(long owner, String id) {
-        if (jdbc.queryForObject("SELECT count(*) FROM work_hours_records WHERE owner_id=? AND id=?", Long.class, owner, id) == 0) throw missing();
+        if (mapper.countById(owner, id) == 0) throw missing();
         throw new ApiException(HttpStatus.CONFLICT, "WORK_HOURS_CONFLICT", "工时记录已在其他页面更新，请刷新后重试");
-    }
-    private WorkHoursModels.Record record(ResultSet rs) throws SQLException {
-        return new WorkHoursModels.Record(rs.getString("id"), rs.getString("name"), rs.getLong("version"), rs.getString("source_filename"),
-                rs.getObject("start_date", LocalDate.class), rs.getObject("end_date", LocalDate.class), rs.getInt("record_count"), rs.getInt("employee_count"),
-                rs.getDouble("total_hours"), rs.getDouble("night_hours"), rs.getDouble("triple_hours"), rs.getInt("subsidy_days"), rs.getInt("anomaly_count"),
-                rs.getObject("created_at", OffsetDateTime.class), rs.getObject("updated_at", OffsetDateTime.class));
     }
     private List<LocalDate> parseDates(String value) {
         if (value == null || value.isBlank()) return List.of();

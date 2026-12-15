@@ -6,7 +6,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Pattern;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.DemandLedgerMapper;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -17,10 +17,10 @@ public class DemandLedgerService {
     private record Missing(String materialId, String deliveryCode, String name) { }
     private record DeliveryName(String code,String unit) { }
     private record Entry(DemandModels.Line line, LocalDateTime time) { }
-    private final JdbcTemplate jdbc;
+    private final DemandLedgerMapper mapper;
 
-    public DemandLedgerService(JdbcTemplate jdbc) {
-        this.jdbc=jdbc;
+    public DemandLedgerService(DemandLedgerMapper mapper) {
+        this.mapper=mapper;
     }
 
     public DemandModels.Ledger build(List<DemandModels.Source> sources) {
@@ -34,18 +34,16 @@ public class DemandLedgerService {
         });
         var entries=unique.values().stream().map(line->new Entry(line,parseTime(line.ledger()==null?"":line.ledger().createTime())))
             .sorted(Comparator.comparing(Entry::time,Comparator.nullsLast(Comparator.naturalOrder()))).toList();
-        var legacy=materials("SELECT manyibao_material_id AS lookup_key,material_name,supplier_name,contact_phone,storage_condition FROM catalog_supplier_materials");
-        var suppliers=materials("SELECT delivery_code AS lookup_key,material_name,supplier_name,contact_phone,storage_condition FROM catalog_delivery_suppliers");
+        var legacy=materials(mapper.legacy());
+        var suppliers=materials(mapper.delivery());
         var aliases=new HashMap<String,String>();
-        jdbc.query("SELECT manyibao_material_id,delivery_code FROM catalog_delivery_supplier_aliases",rs -> {
-            aliases.put(rs.getString(1),rs.getString(2));
-        });
+        mapper.aliases().forEach(row -> aliases.put(row.material(), row.code()));
         var names=new HashMap<DeliveryName,String>();
         var defaultNames=new HashMap<String,String>();
-        jdbc.query("SELECT delivery_code,delivery_unit,delivery_name FROM catalog_delivery_options ORDER BY delivery_unit NULLS LAST,id",rs -> {
-            String code=rs.getString(1),name=rs.getString(3);
+        mapper.options().forEach(row -> {
+            String code=row.code(),name=row.name();
             if (name!=null && !name.isBlank()) {
-                names.put(new DeliveryName(code,Objects.requireNonNullElse(rs.getString(2),"")),name);
+                names.put(new DeliveryName(code,Objects.requireNonNullElse(row.unit(),"")),name);
                 defaultNames.putIfAbsent(code,name);
             }
         });
@@ -96,14 +94,11 @@ public class DemandLedgerService {
         return hasPackagingUnit ? String.join("；", matching) : specification;
     }
 
-    private Map<String,Material> materials(String sql) {
+    private Map<String,Material> materials(List<DemandLedgerMapper.Supplier> suppliers) {
         Map<String,Material> rows=new HashMap<>();
-        jdbc.query(sql,rs -> {
-                rows.put(rs.getString("lookup_key"),new Material(rs.getString("material_name"),
-                    Objects.requireNonNullElse(rs.getString("supplier_name"),""),
-                    Objects.requireNonNullElse(rs.getString("contact_phone"),""),
-                    Objects.requireNonNullElse(rs.getString("storage_condition"),"").strip()));
-            });
+        suppliers.forEach(row -> rows.put(row.key(), new Material(row.name(),
+            Objects.requireNonNullElse(row.supplier(), ""), Objects.requireNonNullElse(row.phone(), ""),
+            Objects.requireNonNullElse(row.storage(), "").strip())));
         return rows;
     }
 

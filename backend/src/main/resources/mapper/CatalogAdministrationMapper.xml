@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.CatalogAdministrationMapper">
+    <!-- 标识符仅取自 CatalogTables 的表、字段和主键白名单，值由参数绑定。 -->
+    <sql id="source">
+        FROM
+        <choose>
+            <when test="table.name == 'catalog_products'">catalog_product_recipes</when>
+            <otherwise>${table.name}</otherwise>
+        </choose>
+        <where>
+            <if test="pattern != null">
+                <foreach collection="table.fields" item="field" open="(" close=")" separator=" OR ">
+                    COALESCE(${field.name}::text,'') ILIKE #{pattern} ESCAPE '!'
+                </foreach>
+            </if>
+            <if test="status != ''">AND status=#{status}</if>
+        </where>
+    </sql>
+
+    <sql id="identity">
+        WHERE
+        <foreach collection="table.keys" item="key" separator=" AND ">
+            ${key}::text IS NOT DISTINCT FROM #{keys[${key}]}
+        </foreach>
+        AND xmin::text=#{version}
+    </sql>
+
+    <select id="count" resultType="_long">
+        SELECT count(*) <include refid="source"/>
+    </select>
+
+    <select id="list" resultType="java.util.LinkedHashMap">
+        SELECT
+        <foreach collection="table.fields" item="field" separator=",">${field.name}::text AS ${field.name}</foreach>,
+        <choose>
+            <when test="table.name == 'catalog_products'">version::text,status_override,recipe_line_count::text,recipe_summary</when>
+            <otherwise>xmin::text AS version</otherwise>
+        </choose>
+        <include refid="source"/>
+        ORDER BY <foreach collection="table.keys" item="key" separator=",">${key}</foreach>
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <insert id="create">
+        INSERT INTO ${table.name}
+        <foreach collection="values" index="column" item="value" open="(" close=")" separator=",">${column}</foreach>
+        VALUES
+        <foreach collection="values" index="column" item="value" open="(" close=")" separator=",">#{value}</foreach>
+    </insert>
+
+    <update id="update">
+        UPDATE ${table.name} SET
+        <foreach collection="values" index="column" item="value" separator=",">${column}=#{value}</foreach>
+        <include refid="identity"/>
+    </update>
+
+    <delete id="delete">
+        DELETE FROM ${table.name} <include refid="identity"/>
+    </delete>
+
+</mapper>

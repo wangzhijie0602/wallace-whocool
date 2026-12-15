@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.BackgroundTaskMapper">
+    <select id="notices" resultType="com.wallace.whocool.service.BackgroundTaskService$Notice">
+        WITH entries AS (
+            SELECT id::text AS id, owner_id, account_id, kind, status, created_at, finished_at, read_at, error_message,
+                CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id,
+                ledger_id, ledger.name AS ledger_name
+            FROM background_tasks task
+            LEFT JOIN LATERAL (
+                SELECT coalesce(name,concat(source_store_name, ' ', to_char(inventory_date + interval '1 month','YYYY-MM'), ' 盘点台账 · ', left(id,8))) AS name FROM inventory_ledgers
+                WHERE id=task.ledger_id AND owner_id=task.owner_id AND account_id=task.account_id
+            ) ledger ON true
+            WHERE owner_id=#{owner} AND kind &lt;&gt; 'INVENTORY_PAGE' AND kind IN (<foreach collection="kinds" item="kind" separator=",">#{kind}</foreach>)
+            UNION ALL
+            SELECT id, owner_id, account_id, 'INVENTORY_LEDGER', 'SUCCEEDED', created_at, created_at, notice_read_at, NULL,
+                document_id, id, coalesce(name,concat(source_store_name, ' ', to_char(inventory_date + interval '1 month','YYYY-MM'), ' 盘点台账 · ', left(id,8)))
+            FROM inventory_ledgers saved
+            WHERE #{includeLedgers} AND owner_id=#{owner} AND created_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
+                AND NOT EXISTS (SELECT 1 FROM background_tasks task WHERE task.ledger_id=saved.id
+                    AND task.owner_id=saved.owner_id AND task.account_id=saved.account_id)
+        ), notice AS (
+            SELECT * FROM entries
+            ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') OR read_at IS NULL THEN 0 ELSE 1 END,
+                COALESCE(finished_at, created_at) DESC, id DESC LIMIT #{limit}
+        )
+        SELECT notice.id,notice.account_id,notice.kind,notice.status,notice.created_at,notice.finished_at,
+               notice.finished_at IS NOT NULL AND notice.read_at IS NULL AS unread,
+               notice.error_message,notice.document_id,notice.ledger_id,notice.ledger_name, coalesce(nullif(store.store_name, ''), nullif(account.remark, ''), account.username) AS store_name
+        FROM notice
+        JOIN manyibao_accounts account ON account.id=notice.account_id AND account.owner_id=notice.owner_id
+        LEFT JOIN LATERAL (
+            SELECT store_name FROM inventory_documents
+            WHERE account_id=notice.account_id AND owner_id=notice.owner_id
+            ORDER BY fetched_at DESC, id DESC LIMIT 1
+        ) store ON true
+        ORDER BY CASE WHEN notice.status IN ('QUEUED', 'RUNNING') OR notice.read_at IS NULL THEN 0 ELSE 1 END,
+            COALESCE(notice.finished_at, notice.created_at) DESC, notice.id DESC
+    </select>
+
+    <update id="markRead">
+        UPDATE background_tasks SET read_at=CURRENT_TIMESTAMP
+        WHERE id=#{id} AND owner_id=#{owner} AND finished_at IS NOT NULL AND read_at IS NULL AND kind IN (<foreach collection="kinds" item="kind" separator=",">#{kind}</foreach>)
+    </update>
+
+    <select id="claim" resultType="com.wallace.whocool.service.BackgroundTaskService$Job" affectData="true" flushCache="true" useCache="false">
+        UPDATE background_tasks AS task SET status='RUNNING', execution_token=#{token}, lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
+        WHERE task.id=(
+            SELECT waiting.id FROM background_tasks AS waiting
+            WHERE waiting.status='QUEUED' AND NOT EXISTS (
+                SELECT 1 FROM background_tasks AS running
+                WHERE running.account_id=waiting.account_id AND running.status='RUNNING'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM background_tasks AS earlier
+                WHERE earlier.account_id=waiting.account_id AND earlier.status='QUEUED'
+                  AND (earlier.created_at, earlier.id) &lt; (waiting.created_at, waiting.id)
+            )
+            ORDER BY waiting.created_at, waiting.id LIMIT 1 FOR UPDATE SKIP LOCKED
+        ) RETURNING id, execution_token, owner_id, account_id, kind, request::text, status,
+               result::text, result_ref, COALESCE(error_status,0), error_code, error_message
+    </select>
+
+    <update id="renew">
+        UPDATE background_tasks SET lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
+        WHERE execution_token IN
+        <foreach collection="tokens" item="token" open="(" close=")" separator=",">#{token}</foreach>
+        AND status='RUNNING' AND lease_until >= CURRENT_TIMESTAMP
+    </update>
+
+</mapper>

@@ -6,7 +6,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.BackgroundTaskMetricsMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 class BackgroundTaskMetrics {
     private static final Logger log = LoggerFactory.getLogger(BackgroundTaskMetrics.class);
     private final MeterRegistry registry;
-    private final JdbcTemplate jdbc;
+    private final BackgroundTaskMetricsMapper mapper;
     private final AtomicLong queued;
     private final AtomicLong running;
     private final AtomicLong oldestSeconds;
@@ -25,9 +25,9 @@ class BackgroundTaskMetrics {
     private ThreadPoolExecutor pool;
     private int capacity;
 
-    BackgroundTaskMetrics(MeterRegistry registry, JdbcTemplate jdbc) {
+    BackgroundTaskMetrics(MeterRegistry registry, BackgroundTaskMetricsMapper mapper) {
         this.registry = registry;
-        this.jdbc = jdbc;
+        this.mapper = mapper;
         queued = registry.gauge("background.tasks.queued", new AtomicLong());
         running = registry.gauge("background.tasks.running", new AtomicLong());
         oldestSeconds = registry.gauge("background.tasks.oldest.seconds", new AtomicLong());
@@ -62,15 +62,10 @@ class BackgroundTaskMetrics {
     // 定时采样，不在每次抓取指标时访问数据库。仅在有积压时记录摘要，不输出用户或请求内容。
     @Scheduled(fixedDelay = 30000)
     void sample() {
-        jdbc.query("""
-            SELECT count(*) FILTER (WHERE status='QUEUED'), count(*) FILTER (WHERE status='RUNNING'),
-                   EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - min(created_at) FILTER (WHERE status='QUEUED')))
-            FROM background_tasks WHERE status IN ('QUEUED','RUNNING')
-            """, row -> {
-                queued.set(row.getLong(1));
-                running.set(row.getLong(2));
-                oldestSeconds.set(row.getLong(3));
-            });
+        var sample = mapper.sample();
+        queued.set(sample.queued());
+        running.set(sample.running());
+        oldestSeconds.set(sample.oldestSeconds());
         if (queued.get() > 0) {
             log.info("后台线程 {}/{}，全局排队 {}，运行 {}，容量 {}，最早排队任务提交于 {} 秒前",
                 pool.getActiveCount(), pool.getMaximumPoolSize(), queued.get(), running.get(), capacity, oldestSeconds.get());

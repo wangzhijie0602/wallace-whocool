@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.CatalogAdministrationMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,10 +22,10 @@ public class CatalogAdministrationService {
     static final List<String> DELIVERY_SUPPLIER_FIELDS=List.of("supplier_name","contact_phone","storage_condition");
     public record Page(List<Map<String,String>> items, long total, int page, int size) {}
     public record Mutation(Map<String,String> keys, Map<String,String> values, String version) {}
-    private final JdbcTemplate jdbc;
+    private final CatalogAdministrationMapper mapper;
     private final AccountAuthorization authorization;
     private final CatalogRecipeService recipes;
-    public CatalogAdministrationService(JdbcTemplate jdbc, AccountAuthorization authorization,CatalogRecipeService recipes) { this.jdbc=jdbc; this.authorization=authorization;this.recipes=recipes; }
+    public CatalogAdministrationService(CatalogAdministrationMapper mapper, AccountAuthorization authorization,CatalogRecipeService recipes) { this.mapper=mapper; this.authorization=authorization;this.recipes=recipes; }
 
     private void requireAdmin(long actor) {
         authorization.requireAuthority(actor, "catalog:manage");
@@ -46,32 +46,13 @@ public class CatalogAdministrationService {
                 !(List.of("已记录","未记录").contains(status) || CatalogTables.SPECIAL_STATUSES.contains(status))))) invalid("商品状态筛选条件不符合要求");
         if(name.equals("catalog_recipe_lines")) return recipes.list(actor,page,size,query);
         if (page<1 || page>1000000 || size<1 || size>100 || query==null || query.length()>200) invalid("分页或搜索条件不符合要求");
-        var args=new ArrayList<Object>();
-        String where="";
-        if (!query.isBlank()) {
-            String pattern="%"+query.strip().replace("!","!!").replace("%","!%").replace("_","!_")+"%";
-            where=" WHERE ("+table.fields().stream().map(f -> "COALESCE("+f.name()+"::text,'') ILIKE ? ESCAPE '!'").collect(Collectors.joining(" OR "))+")";
-            table.fields().forEach(f -> args.add(pattern));
-        }
-        boolean products=name.equals("catalog_products");
-        if(!status.isEmpty()) {
-            where+=(where.isEmpty()?" WHERE ":" AND ")+"status=?";
-            args.add(status);
-        }
-        String relation=products ? "catalog_product_recipes" : name;
-        long count=jdbc.queryForObject("SELECT count(*) FROM "+relation+where,Long.class,args.toArray());
+        String pattern = query.isBlank() ? null : "%" + query.strip().replace("!", "!!")
+            .replace("%", "!%").replace("_", "!_") + "%";
+        long count=mapper.count(table, pattern, status);
         if (count == 0) {
             return new Page(List.of(), count, page, size);
         }
-        args.add(size); args.add((long)(page-1)*size);
-        var items=jdbc.query("SELECT "+columns(table)+(products ? ",version,status_override,recipe_line_count::text,recipe_summary" : ",xmin::text AS version")+" FROM "+relation+where+" ORDER BY "+String.join(",",table.keys())+" LIMIT ? OFFSET ?",
-            (rs,index) -> {
-                Map<String,String> row=new LinkedHashMap<>();
-                for (var field:table.fields()) row.put(field.name(),rs.getString(field.name()));
-                row.put("version",rs.getString("version"));
-                if(products) for(String key:List.of("status_override","recipe_line_count","recipe_summary")) row.put(key,rs.getString(key));
-                return row;
-            },args.toArray());
+        var items=mapper.list(table, pattern, status, size, (long) (page - 1) * size);
         return new Page(items,count,page,size);
     }
 
@@ -80,11 +61,9 @@ public class CatalogAdministrationService {
         requireAdmin(actor);
         var table=writable(name);
         var values=validate(table,request,true);
-        var fields=new ArrayList<>(values.keySet());
-        var parameters=new ArrayList<Object>(values.values());
-        if(name.equals("catalog_recipe_lines")) CatalogRecipeService.lockProducts(jdbc,List.of((String)values.get("product_code")));
+        if(name.equals("catalog_recipe_lines")) recipes.lockProducts(List.of((String)values.get("product_code")));
         try {
-            jdbc.update("INSERT INTO "+name+" ("+String.join(",",fields)+") VALUES ("+fields.stream().map(f -> "?").collect(Collectors.joining(","))+")",parameters.toArray());
+            mapper.create(table, values);
         } catch (DataIntegrityViolationException ex) { throw conflict("编码已存在、关联商品或物料不存在，或字段不符合要求，请核对后保存"); }
     }
 
@@ -104,11 +83,10 @@ public class CatalogAdministrationService {
     }
 
     private void updateFields(CatalogTables.Table table, Mutation request, Map<String,Object> values) {
-        var parameters=new ArrayList<Object>(values.values());
-        String where=keys(table,request,parameters);
+        validateKeys(table, request);
         if(table.name().equals("catalog_recipe_lines")) lockRecipe(request,(String)values.get("product_code"));
         try {
-            int count=jdbc.update("UPDATE "+table.name()+" SET "+values.keySet().stream().map(f -> f+"=?").collect(Collectors.joining(","))+where,parameters.toArray());
+            int count=mapper.update(table, values, request.keys(), request.version());
             if (count!=1) throw conflict("该记录已被修改或删除，请刷新后重新编辑");
         } catch (DataIntegrityViolationException ex) { throw conflict("关联商品或物料不存在，或字段不符合要求，请核对后保存"); }
     }
@@ -117,11 +95,10 @@ public class CatalogAdministrationService {
     public void delete(long actor, String name, Mutation request) {
         requireAdmin(actor);
         var table=writable(name);
-        var parameters=new ArrayList<Object>();
-        String where=keys(table,request,parameters);
+        validateKeys(table, request);
         if(name.equals("catalog_recipe_lines")) lockRecipe(request,null);
         try {
-            if (jdbc.update("DELETE FROM "+name+where,parameters.toArray())!=1)
+            if (mapper.delete(table, request.keys(), request.version())!=1)
                 throw conflict("该记录已被修改或删除，请刷新后重试");
         } catch (DataIntegrityViolationException ex) { throw conflict("这条资料仍被配方或配送规格引用，请先处理关联记录"); }
     }
@@ -183,7 +160,7 @@ public class CatalogAdministrationService {
                 label + "须为有效" + range + "，最多" + MAX_DECIMAL_SCALE + "位小数");
     }
 
-    private String keys(CatalogTables.Table table, Mutation request, List<Object> parameters) {
+    private void validateKeys(CatalogTables.Table table, Mutation request) {
         if (request==null || request.keys()==null || !request.keys().keySet().equals(new HashSet<>(table.keys())) ||
             request.version()==null || !request.version().matches("[0-9]{1,10}")) invalid("记录凭证已失效，请刷新后重试");
         for (String key:table.keys()) {
@@ -194,16 +171,13 @@ public class CatalogAdministrationService {
                     || (value != null && value.length() > MAX_FIELD_LENGTH)) {
                 invalid("记录编码无效");
             }
-            parameters.add(value);
         }
-        parameters.add(request.version());
-        return " WHERE "+table.keys().stream().map(k -> k+"::text IS NOT DISTINCT FROM ?").collect(Collectors.joining(" AND "))+" AND xmin::text=?";
     }
-    private String columns(CatalogTables.Table table) { return table.fields().stream().map(CatalogTables.Field::name).collect(Collectors.joining(",")); }
+
     private void lockRecipe(Mutation request,String nextProduct) {
-        var codes=new ArrayList<>(jdbc.queryForList("SELECT product_code FROM catalog_recipe_lines WHERE id::text=?",String.class,request.keys().get("id")));
+        var codes=new ArrayList<>(mapper.productCodes(request.keys().get("id")));
         if(nextProduct!=null) codes.add(nextProduct);
-        CatalogRecipeService.lockProducts(jdbc,codes);
+        recipes.lockProducts(codes);
     }
     private static void invalid(String message) { throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST",message); }
     private static ApiException conflict(String message) { return new ApiException(HttpStatus.CONFLICT,"CATALOG_CONFLICT",message); }

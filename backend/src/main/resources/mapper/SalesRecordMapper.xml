@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.SalesRecordMapper">
+    <insert id="insertProducts">
+        INSERT INTO catalog_products(code,name) VALUES
+        <foreach collection="products" item="product" separator=",">
+            (#{product.code},#{product.name})
+        </foreach>
+        ON CONFLICT(code) DO NOTHING
+    </insert>
+
+    <select id="ingredients" resultType="com.wallace.whocool.mapper.SalesRecordMapper$Ingredient">
+        SELECT p.code,p.status,r.material_code,r.material_name,r.unit,r.quantity
+        FROM catalog_products p LEFT JOIN catalog_recipe_details r ON r.product_code=p.code
+            AND (p.status IS NULL OR btrim(p.status)='' OR p.status='已记录')
+        WHERE p.code IN <foreach collection="codes" item="code" open="(" close=")" separator=",">#{code}</foreach>
+        ORDER BY p.code,r.id
+    </select>
+
+</mapper>

@@ -8,8 +8,6 @@ import com.wallace.whocool.service.ManyibaoBusinessCache.Kind;
 import com.wallace.whocool.vo.MarinadeModels;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.SalesModels;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -19,7 +17,7 @@ import java.util.List;
 import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.MarinadeMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +30,6 @@ public class MarinadeService {
     private static final ZoneId STORE_TIME_ZONE = ZoneId.of("Asia/Shanghai");
     private static final int HISTORY_PAGE_SIZE = 10;
     private static final int MAX_QUERY_DAYS = 366;
-    private static final String RECORD_COLUMNS = "id, start_date, end_date, saved_at, line_count, name, version";
     private static final TypeReference<List<SalesModels.Row>> SALES_ROWS = new TypeReference<>() { };
     private static final TypeReference<List<MarinadeCalculator.DailySales>> DAILY_SALES = new TypeReference<>() { };
     private record StoredReport(MarinadeModels.Record record, List<MarinadeCalculator.DailySales> dailySales) { }
@@ -40,20 +37,20 @@ public class MarinadeService {
     private final ManyibaoPasswordCipher cipher;
     private final ManyibaoClient client;
     private final SalesRecordService records;
-    private final JdbcTemplate jdbc;
+    private final MarinadeMapper mapper;
     private final TransactionTemplate transactions;
     private final ManyibaoBusinessCache sharedCache;
     private final Object[] cacheLocks = java.util.stream.IntStream.range(0,64).mapToObj(ignored -> new Object()).toArray();
     private final JsonMapper json;
 
     public MarinadeService(ManyibaoAccountMapper accounts, ManyibaoPasswordCipher cipher, ManyibaoClient client,
-            SalesRecordService records, JdbcTemplate jdbc, TransactionTemplate transactions, JsonMapper json,
+            SalesRecordService records, MarinadeMapper mapper, TransactionTemplate transactions, JsonMapper json,
             ManyibaoBusinessCache sharedCache) {
         this.accounts = accounts;
         this.cipher = cipher;
         this.client = client;
         this.records = records;
-        this.jdbc = jdbc;
+        this.mapper = mapper;
         this.transactions = transactions;
         this.sharedCache = sharedCache;
         this.json = json;
@@ -82,10 +79,7 @@ public class MarinadeService {
         return transactions.execute(status -> {
             DemandService.unchanged(account, accounts.lock(owner, accountId));
             var report = supplementAndCalculate(dailySales);
-            jdbc.update("""
-                INSERT INTO marinade_sales_records (id, owner_id, account_id, start_date, end_date, saved_at, line_count, name, daily_sales_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
-                """, id, owner, accountId, start, end, record.savedAt(), record.lineCount(), record.name(), salesJson);
+            mapper.create(id, owner, accountId, start, end, record.savedAt(), record.lineCount(), record.name(), salesJson);
             return new MarinadeModels.SavedReport(record, report);
         });
     }
@@ -95,14 +89,11 @@ public class MarinadeService {
         requireAccount(owner, accountId);
         if (page < 1 || page > 1000000)
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "腌制消耗记录页码无效");
-        long total = jdbc.queryForObject("SELECT count(*) FROM marinade_sales_records WHERE owner_id=? AND account_id=?",
-            Long.class, owner, accountId);
+        long total = mapper.count(owner, accountId);
         if (total == 0) {
             return new PageView<>(List.of(), total, page, HISTORY_PAGE_SIZE);
         }
-        var items = jdbc.query("SELECT " + RECORD_COLUMNS + """
-             FROM marinade_sales_records WHERE owner_id=? AND account_id=? ORDER BY saved_at DESC,id DESC LIMIT ? OFFSET ?
-            """, (row, index) -> readRecord(row), owner, accountId, HISTORY_PAGE_SIZE, (long) (page - 1) * HISTORY_PAGE_SIZE);
+        var items = mapper.list(owner, accountId, HISTORY_PAGE_SIZE, (long) (page - 1) * HISTORY_PAGE_SIZE);
         return new PageView<>(items, total, page, HISTORY_PAGE_SIZE);
     }
 
@@ -121,13 +112,9 @@ public class MarinadeService {
     }
 
     private StoredReport readSavedReport(long owner, long accountId, UUID id) {
-        var matches = jdbc.query("SELECT " + RECORD_COLUMNS + """
-            , daily_sales_json::text FROM marinade_sales_records WHERE owner_id=? AND account_id=? AND id=?
-            """, (row, index) -> new StoredReport(readRecord(row), json.readValue(row.getString("daily_sales_json"), DAILY_SALES)),
-            owner, accountId, id);
-        if (matches.isEmpty())
-            throw missingRecord();
-        return matches.getFirst();
+        var row = mapper.detail(owner, accountId, id);
+        if (row == null) throw missingRecord();
+        return new StoredReport(row.summary(), json.readValue(row.dailySales(), DAILY_SALES));
     }
 
     @Transactional
@@ -136,15 +123,9 @@ public class MarinadeService {
         String name = request.name().strip();
         if (name.isBlank())
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_MARINADE_NAME", "请输入腌制消耗名称");
-        var matches = jdbc.query("""
-            UPDATE marinade_sales_records SET name=?, version=version+1
-            WHERE owner_id=? AND account_id=? AND id=? AND version=?
-            RETURNING
-            """ + RECORD_COLUMNS, (row, index) -> readRecord(row), name, owner, accountId, id, request.version());
-        if (!matches.isEmpty()) return matches.getFirst();
-        boolean exists = Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM marinade_sales_records WHERE owner_id=? AND account_id=? AND id=?)
-            """, Boolean.class, owner, accountId, id));
+        var renamed = mapper.rename(name, owner, accountId, id, request.version());
+        if (renamed != null) return renamed;
+        boolean exists = Boolean.TRUE.equals(mapper.exists(owner, accountId, id));
         if (!exists) throw missingRecord();
         throw new ApiException(HttpStatus.CONFLICT, "MARINADE_RECORD_CONFLICT", "腌制消耗名称已在其他页面更新，请刷新后再重命名");
     }
@@ -152,7 +133,7 @@ public class MarinadeService {
     @Transactional
     public void delete(long owner, long accountId, UUID id) {
         requireAccount(owner, accountId);
-        if (jdbc.update("DELETE FROM marinade_sales_records WHERE owner_id=? AND account_id=? AND id=?", owner, accountId, id) == 0)
+        if (mapper.delete(owner, accountId, id) == 0)
             throw missingRecord();
     }
 
@@ -160,11 +141,6 @@ public class MarinadeService {
         return new ApiException(HttpStatus.NOT_FOUND, "MARINADE_RECORD_NOT_FOUND", "腌制消耗记录不存在");
     }
 
-    private static MarinadeModels.Record readRecord(ResultSet row) throws SQLException {
-        return new MarinadeModels.Record(row.getObject("id", UUID.class), row.getObject("start_date", LocalDate.class),
-            row.getObject("end_date", LocalDate.class), row.getObject("saved_at", OffsetDateTime.class), row.getLong("line_count"),
-            row.getString("name"), row.getLong("version"));
-    }
 
     private ManyibaoAccount requireAccount(long owner, long accountId) {
         var account = accounts.find(owner, accountId);
@@ -233,11 +209,8 @@ public class MarinadeService {
     }
 
     private List<SalesModels.Row> cachedRows(ManyibaoAccount account, LocalDate date) {
-        var matches = jdbc.queryForList("""
-            SELECT rows_json::text FROM daily_sales_cache
-            WHERE account_id=? AND owner_id=? AND sales_date=?
-            """, String.class, account.id(), account.ownerId(), date);
-        return matches.isEmpty() ? null : json.readValue(matches.getFirst(), SALES_ROWS);
+        String cached = mapper.dailySales(account.id(), account.ownerId(), date);
+        return cached == null ? null : json.readValue(cached, SALES_ROWS);
     }
 
     private MarinadeCalculator.DailySales cacheDay(ManyibaoAccount account, LocalDate date, List<SalesModels.Row> rows,
@@ -245,11 +218,7 @@ public class MarinadeService {
         String serialized = json.writeValueAsString(rows);
         return transactions.execute(status -> {
             DemandService.unchanged(account, accounts.lock(account.ownerId(), account.id()));
-            int inserted = jdbc.update("""
-                INSERT INTO daily_sales_cache (account_id, owner_id, sales_date, rows_json)
-                VALUES (?, ?, ?, CAST(? AS jsonb))
-                ON CONFLICT (account_id, owner_id, sales_date) DO NOTHING
-                """, account.id(), account.ownerId(), date, serialized);
+            int inserted = mapper.cacheDay(account.id(), account.ownerId(), date, serialized);
             if (inserted == 1)
                 sharedCache.save(Kind.DAILY_SALES, scope.identity(), serialized, date.toString(), scope.reportContext());
             return inserted == 1 ? new MarinadeCalculator.DailySales(date, false, rows)

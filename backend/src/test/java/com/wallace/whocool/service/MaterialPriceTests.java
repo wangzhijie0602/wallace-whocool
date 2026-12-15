@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.MaterialPriceMapper;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
@@ -27,7 +27,7 @@ class MaterialPriceTests {
         assertThat(MaterialPriceService.inUnit(new MaterialPriceService.Price("M1","千克",new BigDecimal("0.00000001")),"克")).isNull();
     }
     MaterialPriceService service() {
-        return new MaterialPriceService(mock(JdbcTemplate.class),new DemandSummaryCalculator()) {
+        return new MaterialPriceService(mock(MaterialPriceMapper.class),new DemandSummaryCalculator()) {
             @Override public Map<String,Price> prices() {return Map.of("M1",new Price("M1","克",new BigDecimal("0.012")));}
         };
     }

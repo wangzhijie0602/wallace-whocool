@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.CatalogPendingMapper">
+    <sql id="filter">
+        FROM catalog_pending_items WHERE (data::text ILIKE #{pattern} ESCAPE '!' OR target_table ILIKE #{pattern} ESCAPE '!')
+        <if test="target != ''">AND target_table=#{target}</if>
+    </sql>
+
+    <select id="count" resultType="_long">
+        SELECT count(*) <include refid="filter"/>
+    </select>
+
+    <select id="list" resultType="com.wallace.whocool.mapper.CatalogPendingMapper$Draft">
+        SELECT id::text, target_table, record_key::text, data::text, missing_fields::text, action,
+               source_json::text, created_at, xmin::text AS version
+        <include refid="filter"/> ORDER BY created_at DESC, id DESC LIMIT #{size} OFFSET #{offset}
+    </select>
+
+</mapper>

@@ -4,14 +4,11 @@ import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.dto.SummarizeScrapRequest;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
-import com.wallace.whocool.mapper.InventoryMapper;
 import com.wallace.whocool.vo.DemandModels;
 import jakarta.annotation.PreDestroy;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -24,7 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.BackgroundTaskMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,7 +50,7 @@ public class BackgroundTaskService {
     public record Notice(String id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
                          OffsetDateTime finishedAt, boolean unread, String error, Long documentId, String ledgerId,
                          String ledgerName, String storeName) { }
-    private record Job(UUID id, UUID token, long owner, long account, Kind kind, String request, String status,
+    public record Job(UUID id, UUID token, long owner, long account, Kind kind, String request, String status,
                        String result, String resultRef, int errorStatus, String errorCode, String errorMessage) { }
     private record Output(Object value, String reference) {
         Output(Object value) { this(value, null); }
@@ -62,7 +59,7 @@ public class BackgroundTaskService {
     private static final int MAX_ACTIVE_TASKS_PER_ACCOUNT = 8;
     private static final int NOTICE_LIMIT = 50;
     private static final Logger log = LoggerFactory.getLogger(BackgroundTaskService.class);
-    private final JdbcTemplate jdbc;
+    private final BackgroundTaskMapper mapper;
     private final JsonMapper json;
     private final AccessService users;
     private final AccessMapper access;
@@ -81,7 +78,7 @@ public class BackgroundTaskService {
     private final BackgroundTaskMetrics metrics;
     private final Set<UUID> runningTokens = ConcurrentHashMap.newKeySet();
 
-    public BackgroundTaskService(JdbcTemplate jdbc, JsonMapper json, AccessService users, AccessMapper access,
+    public BackgroundTaskService(BackgroundTaskMapper mapper, JsonMapper json, AccessService users, AccessMapper access,
             ManyibaoAccountMapper accounts, DemandSummaryService demand, SalesService sales,
             MarinadeService marinade, InventoryService inventory, ScrapService scrap, BackgroundTaskEvents events,
             DemandRecordService demandRecords, ScrapRecordService scrapRecords, SalesRecordService salesRecords,
@@ -95,7 +92,7 @@ public class BackgroundTaskService {
             new ArrayBlockingQueue<>(1), Thread.ofPlatform().name("manyibao-background-", 1).factory(),
             new ThreadPoolExecutor.DiscardPolicy());
         metrics.bind(worker, maxActive);
-        this.jdbc = jdbc;
+        this.mapper = mapper;
         this.json = json;
         this.users = users;
         this.access = access;
@@ -119,32 +116,21 @@ public class BackgroundTaskService {
     public Accepted submit(long owner, long account, Kind kind, Object request) {
         if (accounts.lock(owner, account) == null) throw missing();
         String payload = json.writeValueAsString(request);
-        var existing = jdbc.query("""
-            SELECT id FROM background_tasks
-            WHERE owner_id=? AND account_id=? AND kind=? AND request=CAST(? AS jsonb)
-                AND status IN ('QUEUED', 'RUNNING')
-            ORDER BY created_at LIMIT 1
-            """, (rs, row) -> rs.getObject("id", UUID.class), owner, account, kind.name(), payload);
-        if (!existing.isEmpty()) return new Accepted(existing.getFirst());
+        var existing = mapper.activeId(owner, account, kind.name(), payload);
+        if (existing != null) return new Accepted(existing);
 
-        Integer active = jdbc.queryForObject("""
-            SELECT count(*) FROM background_tasks WHERE account_id=? AND status IN ('QUEUED', 'RUNNING')
-            """, Integer.class, account);
+        Integer active = mapper.activeCount(account);
         if (active != null && active >= MAX_ACTIVE_TASKS_PER_ACCOUNT)
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_QUEUE_FULL", "该门店还有任务正在处理，请稍后再试");
         // 所有实例在同一数据库中串行执行容量检查和插入。独立语句使 READ COMMITTED 看到前一个提交。
-        jdbc.execute("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('background_tasks.capacity'))");
-        Integer total = jdbc.queryForObject(
-            "SELECT count(*) FROM background_tasks WHERE status IN ('QUEUED','RUNNING')", Integer.class);
+        mapper.lockCapacity();
+        Integer total = mapper.totalActive();
         if (total != null && total >= maxActive) {
             metrics.reject();
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_CAPACITY_FULL", "系统后台任务已满，请稍后再试");
         }
         UUID id = UUID.randomUUID();
-        jdbc.update("""
-            INSERT INTO background_tasks(id, owner_id, account_id, kind, request)
-            VALUES (?, ?, ?, ?, CAST(? AS jsonb))
-            """, id, owner, account, kind.name(), payload);
+        mapper.submit(id, owner, account, kind.name(), payload);
         // 提交后才能从其他连接看见新任务。回滚时无需唤醒，定时扫描负责进程重启后的恢复。
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -159,52 +145,7 @@ public class BackgroundTaskService {
     public List<Notice> notices(long owner) {
         var kinds = visibleKinds(owner);
         if (kinds.isEmpty()) return List.of();
-        String placeholders = String.join(", ", Collections.nCopies(kinds.size(), "?"));
-        var arguments = new ArrayList<Object>();
-        arguments.add(owner);
-        arguments.addAll(kinds);
-        arguments.add(kinds.contains(Kind.INVENTORY_LEDGER.name()));
-        arguments.add(owner);
-        arguments.add(NOTICE_LIMIT);
-        return jdbc.query("""
-            WITH entries AS (
-                SELECT id::text AS id, owner_id, account_id, kind, status, created_at, finished_at, read_at, error_message,
-                    CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id,
-                    ledger_id, ledger.name AS ledger_name
-                FROM background_tasks task
-                LEFT JOIN LATERAL (
-                    SELECT %s AS name FROM inventory_ledgers
-                    WHERE id=task.ledger_id AND owner_id=task.owner_id AND account_id=task.account_id
-                ) ledger ON true
-                WHERE owner_id=? AND kind <> 'INVENTORY_PAGE' AND kind IN (%s)
-                UNION ALL
-                SELECT id, owner_id, account_id, 'INVENTORY_LEDGER', 'SUCCEEDED', created_at, created_at, notice_read_at, NULL,
-                    document_id, id, %s
-                FROM inventory_ledgers saved
-                WHERE ? AND owner_id=? AND created_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
-                    AND NOT EXISTS (SELECT 1 FROM background_tasks task WHERE task.ledger_id=saved.id
-                        AND task.owner_id=saved.owner_id AND task.account_id=saved.account_id)
-            ), notice AS (
-                SELECT * FROM entries
-                ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') OR read_at IS NULL THEN 0 ELSE 1 END,
-                    COALESCE(finished_at, created_at) DESC, id DESC LIMIT ?
-            )
-            SELECT notice.*, coalesce(nullif(store.store_name, ''), nullif(account.remark, ''), account.username) AS store_name
-            FROM notice
-            JOIN manyibao_accounts account ON account.id=notice.account_id AND account.owner_id=notice.owner_id
-            LEFT JOIN LATERAL (
-                SELECT store_name FROM inventory_documents
-                WHERE account_id=notice.account_id AND owner_id=notice.owner_id
-                ORDER BY fetched_at DESC, id DESC LIMIT 1
-            ) store ON true
-            ORDER BY CASE WHEN notice.status IN ('QUEUED', 'RUNNING') OR notice.read_at IS NULL THEN 0 ELSE 1 END,
-                COALESCE(notice.finished_at, notice.created_at) DESC, notice.id DESC
-            """.formatted(InventoryMapper.LEDGER_NAME, placeholders, InventoryMapper.LEDGER_NAME), (rs, row) -> new Notice(rs.getString("id"), rs.getLong("account_id"),
-                Kind.valueOf(rs.getString("kind")), rs.getString("status"),
-                rs.getObject("created_at", OffsetDateTime.class), rs.getObject("finished_at", OffsetDateTime.class),
-                rs.getTimestamp("finished_at") != null && rs.getTimestamp("read_at") == null,
-                rs.getString("error_message"), rs.getObject("document_id", Long.class),
-                rs.getString("ledger_id"), rs.getString("ledger_name"), rs.getString("store_name")), arguments.toArray());
+        return mapper.notices(owner, kinds.contains(Kind.INVENTORY_LEDGER.name()), NOTICE_LIMIT, kinds);
     }
 
     /** 确认当前用户可查看的已完成任务或台账提醒。已读、不可见和未知 ID 均按成功空操作处理。 */
@@ -213,21 +154,10 @@ public class BackgroundTaskService {
         if (kinds.isEmpty()) {
             return;
         }
-        String placeholders = String.join(", ", Collections.nCopies(kinds.size(), "?"));
-        var arguments = new ArrayList<Object>();
-        arguments.add(id);
-        arguments.add(owner);
-        arguments.addAll(kinds);
-        int changed = jdbc.update("""
-            UPDATE background_tasks SET read_at=CURRENT_TIMESTAMP
-            WHERE id=? AND owner_id=? AND finished_at IS NOT NULL AND read_at IS NULL AND kind IN (%s)
-            """.formatted(placeholders), arguments.toArray());
+        int changed = mapper.markRead(id, owner, kinds);
         if (changed == 0 && kinds.contains(Kind.INVENTORY_LEDGER.name())) {
             // 台账提醒使用台账主键，已读时间也随原台账保存。
-            changed = jdbc.update("""
-                UPDATE inventory_ledgers SET notice_read_at=CURRENT_TIMESTAMP
-                WHERE id=? AND owner_id=? AND notice_read_at IS NULL
-                """, id.toString(), owner);
+            changed = mapper.markLedgerRead(id.toString(), owner);
         }
         if (changed > 0) {
             events.changed(owner);
@@ -252,31 +182,18 @@ public class BackgroundTaskService {
 
     public String ledgerReceipt(long owner, long account, DemandModels.Snapshot snapshot) {
         var ids = snapshot.summary().sources().stream().map(source -> source.info().id()).toList();
-        var latest = jdbc.query("""
-            SELECT id, read_at FROM background_tasks
-            WHERE owner_id=? AND account_id=? AND kind='DEMAND_LEDGER' AND status='SUCCEEDED'
-                AND request=CAST(? AS jsonb) AND result=CAST(? AS jsonb)
-            ORDER BY finished_at DESC, id DESC LIMIT 1
-            """, (rs, row) -> rs.getTimestamp("read_at") == null ? rs.getString("id") : "",
-            owner, account, json.writeValueAsString(ids), json.writeValueAsString(snapshot.ledger()));
-        return latest.isEmpty() ? "" : latest.getFirst();
+        var latest = mapper.ledgerReceipt(owner, account, json.writeValueAsString(ids), json.writeValueAsString(snapshot.ledger()));
+        return latest == null ? "" : latest;
     }
 
     private String findReceipt(long owner, long account, Kind kind, String reference, String snapshot) {
-        var latest = jdbc.query("""
-            SELECT id, read_at FROM background_tasks
-            WHERE owner_id=? AND account_id=? AND kind=? AND status='SUCCEEDED' AND result_ref=?
-                AND (result IS NULL OR CAST(? AS jsonb) IS NULL OR result=CAST(? AS jsonb))
-            ORDER BY finished_at DESC, id DESC LIMIT 1
-            """, (rs, row) -> rs.getTimestamp("read_at") == null ? rs.getString("id") : "",
-            owner, account, kind.name(), reference, snapshot, snapshot);
-        return latest.isEmpty() ? "" : latest.getFirst();
+        var latest = mapper.receipt(owner, account, kind.name(), reference, snapshot);
+        return latest == null ? "" : latest;
     }
 
     public Result result(long owner, UUID id) {
-        var rows = jdbc.query("SELECT * FROM background_tasks WHERE id=? AND owner_id=?", this::job, id, owner);
-        if (rows.isEmpty()) throw missing();
-        Job task = rows.getFirst();
+        Job task = mapper.find(id, owner);
+        if (task == null) throw missing();
         checkPermission(task);
         return switch (task.status()) {
             case "SUCCEEDED" -> new Result(task.result() == null ? linkedResult(task) : json.readTree(task.result()), null);
@@ -327,28 +244,11 @@ public class BackgroundTaskService {
 
     /** 只领取每个账号最早的任务，避免跳过其他线程正锁定的队首。跨实例竞争由唯一索引兜底。 */
     private Job claimNext() {
-        List<Job> claimed;
         try {
-            claimed = jdbc.query("""
-                UPDATE background_tasks AS task SET status='RUNNING', execution_token=?, lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
-                WHERE task.id=(
-                    SELECT waiting.id FROM background_tasks AS waiting
-                    WHERE waiting.status='QUEUED' AND NOT EXISTS (
-                        SELECT 1 FROM background_tasks AS running
-                        WHERE running.account_id=waiting.account_id AND running.status='RUNNING'
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM background_tasks AS earlier
-                        WHERE earlier.account_id=waiting.account_id AND earlier.status='QUEUED'
-                          AND (earlier.created_at, earlier.id) < (waiting.created_at, waiting.id)
-                    )
-                    ORDER BY waiting.created_at, waiting.id LIMIT 1 FOR UPDATE SKIP LOCKED
-                ) RETURNING task.*
-                """, this::job, UUID.randomUUID());
+            return mapper.claim(UUID.randomUUID());
         } catch (DuplicateKeyException concurrentClaim) {
             return null;
         }
-        return claimed.isEmpty() ? null : claimed.getFirst();
     }
 
     private void process(Job task) {
@@ -357,11 +257,7 @@ public class BackgroundTaskService {
             checkPermission(task);
             Output output = execute(task);
             String result = output.reference() == null ? json.writeValueAsString(output.value()) : null;
-            jdbc.update("""
-                UPDATE background_tasks SET status='SUCCEEDED', finished_at=CURRENT_TIMESTAMP,
-                    lease_until=NULL, result=CAST(? AS jsonb), result_ref=?
-                WHERE id=? AND status='RUNNING' AND execution_token=?
-                """, result, output.reference(), task.id(), task.token());
+            mapper.succeed(result, output.reference(), task.id(), task.token());
         } catch (ApiException cause) {
             // 过期后可能尚未到下一次巡检，不能提前写失败而跳过恢复。
             if ("BACKGROUND_LEASE_LOST".equals(cause.code())) return;
@@ -378,36 +274,22 @@ public class BackgroundTaskService {
         // 只续租本实例正在处理的任务，快照采集后已完成的任务由状态条件排除。
         UUID[] tokens = runningTokens.toArray(UUID[]::new);
         if (tokens.length > 0) {
-            jdbc.update("""
-                UPDATE background_tasks SET lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
-                WHERE execution_token = ANY (?) AND status='RUNNING' AND lease_until >= CURRENT_TIMESTAMP
-                """, statement -> statement.setArray(1, statement.getConnection().createArrayOf("uuid", tokens)));
+            mapper.renew(tokens);
         }
         // 只恢复按单据键覆盖的盘点列表操作。创建历史记录的任务可能已经提交，不能盲目重放。
-        var recovered = jdbc.queryForList("""
-            UPDATE background_tasks SET status='QUEUED', lease_until=NULL, execution_token=NULL, recovered=TRUE
-            WHERE status='RUNNING' AND lease_until < CURRENT_TIMESTAMP
-              AND execution_token IS NOT NULL AND NOT recovered AND kind IN ('INVENTORY_PAGE','INVENTORY_SYNC')
-            RETURNING owner_id
-            """, Long.class);
+        var recovered = mapper.recover();
         if (!recovered.isEmpty()) {
             metrics.recover(recovered.size());
             dispatch();
         }
-        var interrupted = jdbc.queryForList("""
-            UPDATE background_tasks SET status='FAILED', finished_at=CURRENT_TIMESTAMP, error_status=503,
-                lease_until=NULL, error_code='BACKGROUND_TASK_INTERRUPTED', error_message='后台任务中断，请重新发起'
-            WHERE status='RUNNING' AND lease_until < CURRENT_TIMESTAMP
-              AND (execution_token IS NULL OR recovered OR kind NOT IN ('INVENTORY_PAGE','INVENTORY_SYNC'))
-            RETURNING owner_id
-            """, Long.class);
+        var interrupted = mapper.interrupt();
         metrics.interrupt(interrupted.size());
         java.util.stream.Stream.concat(recovered.stream(), interrupted.stream()).distinct().forEach(events::changed);
     }
 
     @Scheduled(fixedDelay = 3600000)
     void expireTasks() {
-        jdbc.update("DELETE FROM background_tasks WHERE finished_at < CURRENT_TIMESTAMP - INTERVAL '14 days'");
+        mapper.expire();
     }
 
     @PreDestroy
@@ -461,11 +343,8 @@ public class BackgroundTaskService {
 
     // 与盘点写入使用同一事务，持有任务行锁直到提交，防止旧请求在恢复后回写。
     private void requireLease(Job task) {
-        var valid = jdbc.queryForList("""
-            SELECT id FROM background_tasks WHERE id=? AND execution_token=? AND status='RUNNING'
-                AND lease_until >= CURRENT_TIMESTAMP FOR UPDATE
-            """, UUID.class, task.id(), task.token());
-        if (valid.isEmpty()) throw new ApiException(HttpStatus.CONFLICT, "BACKGROUND_LEASE_LOST", "后台任务已失去执行权限");
+        var valid = mapper.lockLease(task.id(), task.token());
+        if (valid == null) throw new ApiException(HttpStatus.CONFLICT, "BACKGROUND_LEASE_LOST", "后台任务已失去执行权限");
     }
 
     private List<String> ids(Job task) {
@@ -477,18 +356,9 @@ public class BackgroundTaskService {
             throw new ApiException(HttpStatus.FORBIDDEN, "BACKGROUND_TASK_FORBIDDEN", "当前账号无权访问该后台任务");
     }
 
-    private Job job(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
-        return new Job(rs.getObject("id", UUID.class), rs.getObject("execution_token", UUID.class),
-            rs.getLong("owner_id"), rs.getLong("account_id"),
-            Kind.valueOf(rs.getString("kind")), rs.getString("request"), rs.getString("status"), rs.getString("result"), rs.getString("result_ref"),
-            rs.getInt("error_status"), rs.getString("error_code"), rs.getString("error_message"));
-    }
 
     private void fail(Job task, HttpStatus status, String code, String message) {
-        jdbc.update("""
-            UPDATE background_tasks SET status='FAILED', finished_at=CURRENT_TIMESTAMP,
-                lease_until=NULL, error_status=?, error_code=?, error_message=? WHERE id=? AND status='RUNNING' AND execution_token=?
-            """, status.value(), code, message, task.id(), task.token());
+        mapper.fail(status.value(), code, message, task.id(), task.token());
     }
 
     private ApiException missing() {

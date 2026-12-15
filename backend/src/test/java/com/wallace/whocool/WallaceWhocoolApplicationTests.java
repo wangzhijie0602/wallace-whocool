@@ -76,6 +76,7 @@ class WallaceWhocoolApplicationTests {
 
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper businessCacheMapper;
     @Autowired private BackgroundTaskService tasks;
     @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired private org.springframework.context.ApplicationContext context;
@@ -1826,7 +1827,7 @@ class WallaceWhocoolApplicationTests {
             // A newly constructed cache service has no in-memory state and must still use the database.
             var mapper=demandDocuments;
             var newCache=new com.wallace.whocool.service.DemandCacheService(businessAccounts,mapper,businessCipher,demandGateway,transactions,new com.wallace.whocool.service.ManyibaoResponseParser(JSON),salesClient,
-                new com.wallace.whocool.service.ManyibaoBusinessCache(jdbc,JSON));
+                new com.wallace.whocool.service.ManyibaoBusinessCache(businessCacheMapper, JSON));
             long actualOwner=jdbc.queryForObject("SELECT owner_id FROM manyibao_accounts WHERE id=?",Long.class,account);
             assertThat(newCache.detail(actualOwner,account,"9001").detail().lines().getFirst().quantity()).isEqualByComparingTo("2");
             assertThat(other.request("POST",base+"/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(404);

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.CatalogRecipeMapper">
+    <select id="lockProducts" resultType="string" affectData="true" flushCache="true" useCache="false">
+        SELECT code FROM catalog_products WHERE code IN
+        <foreach collection="codes" item="code" open="(" close=")" separator=",">#{code}</foreach>
+        ORDER BY code FOR UPDATE
+    </select>
+
+    <sql id="filter">
+        FROM catalog_product_recipes WHERE recipe_line_count > 0
+        AND (code ILIKE #{pattern} ESCAPE '!' OR name ILIKE #{pattern} ESCAPE '!' OR recipe_summary ILIKE #{pattern} ESCAPE '!')
+    </sql>
+
+    <select id="count" resultType="_long">
+        SELECT count(*) <include refid="filter"/>
+    </select>
+
+    <select id="list" resultType="java.util.LinkedHashMap">
+        SELECT code AS product_code,name AS product_name,recipe_summary,recipe_line_count::text,recipe_version
+        <include refid="filter"/> ORDER BY code LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="choices" resultType="java.util.LinkedHashMap">
+        <choose>
+            <when test="kind == 'materials'">SELECT code,name,standard_unit AS unit FROM catalog_materials</when>
+            <otherwise>SELECT code,name,NULL::text AS unit FROM catalog_products</otherwise>
+        </choose>
+        WHERE code ILIKE #{pattern} ESCAPE '!' OR name ILIKE #{pattern} ESCAPE '!' ORDER BY code LIMIT 50
+    </select>
+
+</mapper>

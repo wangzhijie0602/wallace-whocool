@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.ScrapRecordMapper">
+    <sql id="historyColumns">
+        id, name, version, saved_at, start_date, end_date, order_count, line_count,
+        array_to_json(ARRAY(
+            SELECT DISTINCT entry->'info'->>'billDate'
+            FROM jsonb_array_elements(snapshot->'sources') AS source(entry)
+            ORDER BY 1 DESC
+        ))::text AS dates
+    </sql>
+
+    <select id="list" resultType="com.wallace.whocool.mapper.ScrapRecordMapper$History">
+        SELECT <include refid="historyColumns"/>
+        FROM scrap_records WHERE owner_id=#{owner} AND account_id=#{account} ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="rename" resultType="com.wallace.whocool.mapper.ScrapRecordMapper$History" affectData="true" flushCache="true" useCache="false">
+        WITH renamed AS (
+            UPDATE scrap_records SET name=#{name}, version=version+1
+            WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version}
+            RETURNING *
+        )
+        SELECT <include refid="historyColumns"/>
+        FROM renamed
+    </select>
+
+</mapper>

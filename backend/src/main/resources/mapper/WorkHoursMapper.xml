@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.WorkHoursMapper">
+    <insert id="create">
+        INSERT INTO work_hours_records(id,owner_id,name,source_filename,source_file,start_date,end_date,record_count,employee_count,total_hours,night_hours,triple_hours,subsidy_days,anomaly_count,calculation_json,created_at,updated_at)
+        VALUES(#{record.id},#{owner},#{record.name},#{record.sourceFilename},#{bytes},#{record.startDate},#{record.endDate},
+               #{record.recordCount},#{record.employeeCount},#{record.totalHours},#{record.nightHours},#{record.tripleHours},
+               #{record.subsidyDays},#{record.anomalyCount},#{calculation},#{record.createdAt},#{record.updatedAt})
+    </insert>
+
+</mapper>

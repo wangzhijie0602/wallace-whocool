@@ -13,8 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowCallbackHandler;
+import com.wallace.whocool.mapper.MaterialPriceMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,15 +23,13 @@ public class MaterialPriceService {
     private static final BigDecimal MAX_UNIT_PRICE = new BigDecimal("1000000000000");
     public record Price(String code,String unit,BigDecimal value) { }
     private record Observation(String code,String unit,BigDecimal value,LocalDate day,OffsetDateTime observedAt) { }
-    private final JdbcTemplate jdbc;
+    private final MaterialPriceMapper mapper;
     private final DemandSummaryCalculator calculator;
-    public MaterialPriceService(JdbcTemplate jdbc,DemandSummaryCalculator calculator) { this.jdbc=jdbc;this.calculator=calculator; }
+    public MaterialPriceService(MaterialPriceMapper mapper,DemandSummaryCalculator calculator) { this.mapper=mapper;this.calculator=calculator; }
 
     public Map<String,Price> prices() {
         Map<String,Price> prices=new HashMap<>();
-        jdbc.query("SELECT code,standard_unit,unit_price FROM catalog_materials WHERE unit_price IS NOT NULL",
-            (RowCallbackHandler) row ->
-                    prices.put(row.getString(1), new Price(row.getString(1), row.getString(2), row.getBigDecimal(3))));
+        mapper.prices().forEach(price -> prices.put(price.code(), price));
         return prices;
     }
     /** 将标准单位价格换算为指定单位，无法换算或超出台账范围时返回 {@code null}。 */
@@ -45,8 +42,7 @@ public class MaterialPriceService {
     }
     private Map<String,String> units() {
         Map<String,String> units=new HashMap<>();
-        jdbc.query("SELECT code,standard_unit FROM catalog_materials WHERE NULLIF(btrim(standard_unit),'') IS NOT NULL",
-            (RowCallbackHandler) row -> units.put(row.getString(1), row.getString(2)));
+        mapper.units().forEach(row -> units.put(row.code(), row.unit()));
         return units;
     }
     @Transactional
@@ -106,11 +102,7 @@ public class MaterialPriceService {
             if (!validPrice(value) || item.code().isBlank() || item.unit().isBlank() || item.observedAt() == null) {
                 continue;
             }
-            jdbc.update("""
-                UPDATE catalog_materials SET unit_price=?,unit_price_date=?,unit_price_observed_at=?
-                WHERE code=? AND standard_unit=? AND (unit_price IS NULL OR unit_price_date IS NULL
-                    OR (unit_price_date,unit_price_observed_at) < (CAST(? AS date),CAST(? AS timestamptz)))
-                """,value,item.day(),item.observedAt(),item.code(),item.unit(),item.day(),item.observedAt());
+            mapper.updatePrice(value, item.day(), item.observedAt(), item.code(), item.unit());
         }
     }
     public List<ScrapModels.Source> fillScrap(List<ScrapModels.Source> sources) {

@@ -43,6 +43,8 @@ server:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+    # 资料管理的动态列即使为 NULL 也必须保留字段名。
+    call-setters-on-nulls: true
 
 app:
   manyibao:
