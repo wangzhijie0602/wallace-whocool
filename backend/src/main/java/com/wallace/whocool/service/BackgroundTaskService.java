@@ -13,18 +13,23 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -48,7 +53,7 @@ public class BackgroundTaskService {
     public record Notice(String id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
                          OffsetDateTime finishedAt, boolean unread, String error, Long documentId, String ledgerId,
                          String ledgerName, String storeName) { }
-    private record Job(UUID id, long owner, long account, Kind kind, String request, String status,
+    private record Job(UUID id, UUID token, long owner, long account, Kind kind, String request, String status,
                        String result, String resultRef, int errorStatus, String errorCode, String errorMessage) { }
     private record Output(Object value, String reference) {
         Output(Object value) { this(value, null); }
@@ -71,14 +76,25 @@ public class BackgroundTaskService {
     private final InventoryService inventory;
     private final ScrapService scrap;
     private final BackgroundTaskEvents events;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("manyibao-background").factory());
-    private final AtomicBoolean busy = new AtomicBoolean();
-    private volatile UUID runningId;
+    private final ThreadPoolExecutor worker;
+    private final int maxActive;
+    private final BackgroundTaskMetrics metrics;
+    private final Set<UUID> runningTokens = ConcurrentHashMap.newKeySet();
 
     public BackgroundTaskService(JdbcTemplate jdbc, JsonMapper json, AccessService users, AccessMapper access,
             ManyibaoAccountMapper accounts, DemandSummaryService demand, SalesService sales,
             MarinadeService marinade, InventoryService inventory, ScrapService scrap, BackgroundTaskEvents events,
-            DemandRecordService demandRecords, ScrapRecordService scrapRecords, SalesRecordService salesRecords) {
+            DemandRecordService demandRecords, ScrapRecordService scrapRecords, SalesRecordService salesRecords,
+            BackgroundTaskMetrics metrics, @Value("${app.background-tasks.workers:4}") int workers,
+            @Value("${app.background-tasks.max-active:128}") int maxActive) {
+        if (maxActive < 1) throw new IllegalArgumentException("后台活动任务上限必须为正整数");
+        this.maxActive = maxActive;
+        this.metrics = metrics;
+        // 队列只存一个唤醒信号。饱和时合并重复信号，业务任务始终留在数据库，空闲线程会继续领取。
+        worker = new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(1), Thread.ofPlatform().name("manyibao-background-", 1).factory(),
+            new ThreadPoolExecutor.DiscardPolicy());
+        metrics.bind(worker, maxActive);
         this.jdbc = jdbc;
         this.json = json;
         this.users = users;
@@ -95,7 +111,10 @@ public class BackgroundTaskService {
         this.events = events;
     }
 
-    /** 在门店行锁保护下去重并限制排队任务，保证并发提交共用同一个回执。 */
+    /**
+     * 先按门店去重，再限制活动任务数。已受理请求即使在满载时也返回原回执。
+     * @throws ApiException 门店不存在或容量已满，满载时返回 429 且不创建新任务
+     */
     @Transactional
     public Accepted submit(long owner, long account, Kind kind, Object request) {
         if (accounts.lock(owner, account) == null) throw missing();
@@ -113,11 +132,26 @@ public class BackgroundTaskService {
             """, Integer.class, account);
         if (active != null && active >= MAX_ACTIVE_TASKS_PER_ACCOUNT)
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_QUEUE_FULL", "该门店还有任务正在处理，请稍后再试");
+        // 所有实例在同一数据库中串行执行容量检查和插入。独立语句使 READ COMMITTED 看到前一个提交。
+        jdbc.execute("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('background_tasks.capacity'))");
+        Integer total = jdbc.queryForObject(
+            "SELECT count(*) FROM background_tasks WHERE status IN ('QUEUED','RUNNING')", Integer.class);
+        if (total != null && total >= maxActive) {
+            metrics.reject();
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_CAPACITY_FULL", "系统后台任务已满，请稍后再试");
+        }
         UUID id = UUID.randomUUID();
         jdbc.update("""
             INSERT INTO background_tasks(id, owner_id, account_id, kind, request)
             VALUES (?, ?, ?, ?, CAST(? AS jsonb))
             """, id, owner, account, kind.name(), payload);
+        // 提交后才能从其他连接看见新任务。回滚时无需唤醒，定时扫描负责进程重启后的恢复。
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                dispatch();
+            }
+        });
         return new Accepted(id);
     }
 
@@ -269,39 +303,55 @@ public class BackgroundTaskService {
 
     @Scheduled(fixedDelay = 1000)
     void dispatch() {
-        if (!busy.compareAndSet(false, true)) return;
-        worker.execute(() -> {
-            try {
-                processNext();
-            } catch (RuntimeException cause) {
-                log.error("处理后台任务队列失败", cause);
-            } finally {
-                runningId = null;
-                busy.set(false);
-            }
-        });
+        worker.execute(this::drainQueue);
     }
 
-    private void processNext() {
+    private void drainQueue() {
+        try {
+            while (!worker.isShutdown()) {
+                Job task = claimNext();
+                if (task == null) return;
+                runningTokens.add(task.token());
+                try {
+                    // 让另一个空闲线程检查其他账号，重启后积压的任务也能并行启动。
+                    dispatch();
+                    process(task);
+                } finally {
+                    runningTokens.remove(task.token());
+                }
+            }
+        } catch (RuntimeException cause) {
+            log.error("处理后台任务队列失败", cause);
+        }
+    }
+
+    /** 只领取每个账号最早的任务，避免跳过其他线程正锁定的队首。跨实例竞争由唯一索引兜底。 */
+    private Job claimNext() {
         List<Job> claimed;
         try {
             claimed = jdbc.query("""
-                UPDATE background_tasks AS task SET status='RUNNING', lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
+                UPDATE background_tasks AS task SET status='RUNNING', execution_token=?, lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
                 WHERE task.id=(
                     SELECT waiting.id FROM background_tasks AS waiting
                     WHERE waiting.status='QUEUED' AND NOT EXISTS (
                         SELECT 1 FROM background_tasks AS running
                         WHERE running.account_id=waiting.account_id AND running.status='RUNNING'
                     )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM background_tasks AS earlier
+                        WHERE earlier.account_id=waiting.account_id AND earlier.status='QUEUED'
+                          AND (earlier.created_at, earlier.id) < (waiting.created_at, waiting.id)
+                    )
                     ORDER BY waiting.created_at, waiting.id LIMIT 1 FOR UPDATE SKIP LOCKED
                 ) RETURNING task.*
-                """, this::job);
+                """, this::job, UUID.randomUUID());
         } catch (DuplicateKeyException concurrentClaim) {
-            return;
+            return null;
         }
-        if (claimed.isEmpty()) return;
-        Job task = claimed.getFirst();
-        runningId = task.id();
+        return claimed.isEmpty() ? null : claimed.getFirst();
+    }
+
+    private void process(Job task) {
         events.changed(task.owner());
         try {
             checkPermission(task);
@@ -310,9 +360,11 @@ public class BackgroundTaskService {
             jdbc.update("""
                 UPDATE background_tasks SET status='SUCCEEDED', finished_at=CURRENT_TIMESTAMP,
                     lease_until=NULL, result=CAST(? AS jsonb), result_ref=?
-                WHERE id=? AND status='RUNNING'
-                """, result, output.reference(), task.id());
+                WHERE id=? AND status='RUNNING' AND execution_token=?
+                """, result, output.reference(), task.id(), task.token());
         } catch (ApiException cause) {
+            // 过期后可能尚未到下一次巡检，不能提前写失败而跳过恢复。
+            if ("BACKGROUND_LEASE_LOST".equals(cause.code())) return;
             fail(task, cause.status(), cause.code(), cause.getMessage());
         } catch (RuntimeException cause) {
             log.error("后台任务 {} 执行失败（{}）", task.id(), task.kind(), cause);
@@ -323,19 +375,34 @@ public class BackgroundTaskService {
 
     @Scheduled(fixedDelay = 15000)
     void maintainLeases() {
-        UUID id = runningId;
-        if (id != null) {
+        // 只续租本实例正在处理的任务，快照采集后已完成的任务由状态条件排除。
+        UUID[] tokens = runningTokens.toArray(UUID[]::new);
+        if (tokens.length > 0) {
             jdbc.update("""
                 UPDATE background_tasks SET lease_until=CURRENT_TIMESTAMP + INTERVAL '3 minutes'
-                WHERE id=? AND status='RUNNING'
-                """, id);
+                WHERE execution_token = ANY (?) AND status='RUNNING' AND lease_until >= CURRENT_TIMESTAMP
+                """, statement -> statement.setArray(1, statement.getConnection().createArrayOf("uuid", tokens)));
+        }
+        // 只恢复按单据键覆盖的盘点列表操作。创建历史记录的任务可能已经提交，不能盲目重放。
+        var recovered = jdbc.queryForList("""
+            UPDATE background_tasks SET status='QUEUED', lease_until=NULL, execution_token=NULL, recovered=TRUE
+            WHERE status='RUNNING' AND lease_until < CURRENT_TIMESTAMP
+              AND execution_token IS NOT NULL AND NOT recovered AND kind IN ('INVENTORY_PAGE','INVENTORY_SYNC')
+            RETURNING owner_id
+            """, Long.class);
+        if (!recovered.isEmpty()) {
+            metrics.recover(recovered.size());
+            dispatch();
         }
         var interrupted = jdbc.queryForList("""
             UPDATE background_tasks SET status='FAILED', finished_at=CURRENT_TIMESTAMP, error_status=503,
                 lease_until=NULL, error_code='BACKGROUND_TASK_INTERRUPTED', error_message='后台任务中断，请重新发起'
-            WHERE status='RUNNING' AND lease_until < CURRENT_TIMESTAMP RETURNING owner_id
+            WHERE status='RUNNING' AND lease_until < CURRENT_TIMESTAMP
+              AND (execution_token IS NULL OR recovered OR kind NOT IN ('INVENTORY_PAGE','INVENTORY_SYNC'))
+            RETURNING owner_id
             """, Long.class);
-        interrupted.stream().distinct().forEach(events::changed);
+        metrics.interrupt(interrupted.size());
+        java.util.stream.Stream.concat(recovered.stream(), interrupted.stream()).distinct().forEach(events::changed);
     }
 
     @Scheduled(fixedDelay = 3600000)
@@ -345,7 +412,13 @@ public class BackgroundTaskService {
 
     @PreDestroy
     void stopWorker() {
-        worker.shutdownNow();
+        worker.shutdown();
+        try {
+            if (!worker.awaitTermination(10, TimeUnit.SECONDS)) worker.shutdownNow();
+        } catch (InterruptedException interrupted) {
+            worker.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     private Output execute(Job task) {
@@ -375,14 +448,24 @@ public class BackgroundTaskService {
                 var report = marinade.query(owner, account, dates.startDate(), dates.endDate());
                 yield new Output(report, report.record().id().toString());
             }
-            case INVENTORY_PAGE -> new Output(inventory.query(owner, account, json.readValue(task.request(), Integer.class)));
-            case INVENTORY_SYNC -> new Output(inventory.synchronize(owner, account));
+            case INVENTORY_PAGE -> new Output(inventory.query(owner, account,
+                json.readValue(task.request(), Integer.class), () -> requireLease(task)));
+            case INVENTORY_SYNC -> new Output(inventory.synchronize(owner, account, () -> requireLease(task)));
             case INVENTORY_DETAIL -> {
                 long document = json.readValue(task.request(), Long.class);
                 yield new Output(inventory.fetchDetail(owner, account, document), Long.toString(document));
             }
             case INVENTORY_LEDGER -> throw new IllegalStateException("台账提醒由台账记录生成");
         };
+    }
+
+    // 与盘点写入使用同一事务，持有任务行锁直到提交，防止旧请求在恢复后回写。
+    private void requireLease(Job task) {
+        var valid = jdbc.queryForList("""
+            SELECT id FROM background_tasks WHERE id=? AND execution_token=? AND status='RUNNING'
+                AND lease_until >= CURRENT_TIMESTAMP FOR UPDATE
+            """, UUID.class, task.id(), task.token());
+        if (valid.isEmpty()) throw new ApiException(HttpStatus.CONFLICT, "BACKGROUND_LEASE_LOST", "后台任务已失去执行权限");
     }
 
     private List<String> ids(Job task) {
@@ -395,7 +478,8 @@ public class BackgroundTaskService {
     }
 
     private Job job(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
-        return new Job(rs.getObject("id", UUID.class), rs.getLong("owner_id"), rs.getLong("account_id"),
+        return new Job(rs.getObject("id", UUID.class), rs.getObject("execution_token", UUID.class),
+            rs.getLong("owner_id"), rs.getLong("account_id"),
             Kind.valueOf(rs.getString("kind")), rs.getString("request"), rs.getString("status"), rs.getString("result"), rs.getString("result_ref"),
             rs.getInt("error_status"), rs.getString("error_code"), rs.getString("error_message"));
     }
@@ -403,8 +487,8 @@ public class BackgroundTaskService {
     private void fail(Job task, HttpStatus status, String code, String message) {
         jdbc.update("""
             UPDATE background_tasks SET status='FAILED', finished_at=CURRENT_TIMESTAMP,
-                lease_until=NULL, error_status=?, error_code=?, error_message=? WHERE id=? AND status='RUNNING'
-            """, status.value(), code, message, task.id());
+                lease_until=NULL, error_status=?, error_code=?, error_message=? WHERE id=? AND status='RUNNING' AND execution_token=?
+            """, status.value(), code, message, task.id(), task.token());
     }
 
     private ApiException missing() {

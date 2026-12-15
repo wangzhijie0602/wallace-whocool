@@ -1,5 +1,7 @@
 # 项目文档
 
+- [异步与性能优化待办](development/async-todo.md)
+
 - [Docker Compose 部署与日志配置](development/deployment.md)
 
 - [Excel 工时计算与我的工时](development/work-hours.md)

@@ -35,6 +35,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.wallace.whocool.service.BackgroundTaskService;
+import com.wallace.whocool.service.BackgroundTaskService.Kind;
 import com.wallace.whocool.service.InventoryGateway;
 import com.wallace.whocool.service.ManyibaoPasswordCipher;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
@@ -45,6 +47,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -73,6 +76,9 @@ class WallaceWhocoolApplicationTests {
 
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private BackgroundTaskService tasks;
+    @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
+    @Autowired private org.springframework.context.ApplicationContext context;
     @Autowired private UserMapper users;
     @Autowired private AccessMapper access;
     @Autowired private PasswordEncoder passwords;
@@ -105,6 +111,8 @@ class WallaceWhocoolApplicationTests {
         properties.add("MANYIBAO_ENCRYPTION_KEY", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
         properties.add("app.manyibao.proxy.api-url", () ->
                 "https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=test&signature=test");
+        properties.add("app.background-tasks.workers", () -> 4);
+        properties.add("app.background-tasks.max-active", () -> 7);
         properties.add("server.servlet.session.cookie.secure", () -> false);
     }
 
@@ -143,6 +151,200 @@ class WallaceWhocoolApplicationTests {
         }
         assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
         jdbc.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+    }
+
+    @Test
+    void backgroundWorkersRunAcrossAccountsAndRenewOnlyTheirOwnLeases() throws Exception {
+        long owner = createAccount("queue-owner", userRoleId);
+        long first = queueAccount(owner, "first");
+        long second = queueAccount(owner, "second");
+        long third = queueAccount(owner, "third");
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
+            entered.countDown();
+            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
+            return List.of();
+        });
+        var order = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
+        when(inventoryGateway.page(any(), anyString(), anyInt())).thenAnswer(call -> {
+            int page = call.getArgument(2);
+            order.add(page);
+            if (page == 2) throw new ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY, "TEST", "模拟失败");
+            return new com.wallace.whocool.vo.PageView<>(List.of(), 0, page, 10);
+        });
+        try {
+            UUID running = tasks.submit(owner, first, Kind.INVENTORY_SYNC, null).taskId();
+            tasks.submit(owner, second, Kind.INVENTORY_SYNC, null);
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(tasks.submit(owner, first, Kind.INVENTORY_SYNC, null).taskId()).isEqualTo(running);
+            tasks.submit(owner, first, Kind.INVENTORY_PAGE, 2);
+            tasks.submit(owner, first, Kind.INVENTORY_PAGE, 3);
+            UUID fast = tasks.submit(owner, third, Kind.INVENTORY_PAGE, 1).taskId();
+            await().atMost(Duration.ofSeconds(5)).until(() -> "SUCCEEDED".equals(taskStatus(fast)));
+            assertThat(order).containsExactly(1);
+            assertThat(jdbc.update("UPDATE background_tasks SET lease_until=now()+interval '1 minute' WHERE status='RUNNING'"))
+                .isEqualTo(2);
+            // 模拟其他进程已中断的任务，不能随本实例的两个任务一起续租。
+            UUID abandoned = UUID.randomUUID();
+            jdbc.update("""
+                INSERT INTO background_tasks(id,owner_id,account_id,kind,request,status,lease_until)
+                VALUES (?,?,?,'INVENTORY_SYNC','null','RUNNING',now()-interval '1 minute')
+                """, abandoned, owner, third);
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(tasks, "maintainLeases");
+            assertThat(taskStatus(abandoned)).isEqualTo("FAILED");
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM background_tasks WHERE status='RUNNING' AND lease_until>now()+interval '2 minutes'
+                """, Integer.class)).isEqualTo(2);
+        } finally {
+            release.countDown();
+            awaitQueueIdle();
+        }
+        assertThat(order).containsExactly(1, 2, 3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM background_tasks WHERE status='SUCCEEDED'", Integer.class))
+            .isEqualTo(4);
+    }
+
+    @Test
+    void backgroundWorkersDrainQueuedTasksAfterSaturation() throws Exception {
+        long owner = createAccount("saturation-owner", userRoleId);
+        var entered = new CountDownLatch(4);
+        var release = new CountDownLatch(1);
+        when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
+            entered.countDown();
+            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
+            return List.of();
+        });
+        try {
+            long first = queueAccount(owner, "store0");
+            var accepted = tasks.submit(owner, first, Kind.INVENTORY_SYNC, null);
+            for (int i = 1; i < 7; i++) tasks.submit(owner, queueAccount(owner, "store" + i), Kind.INVENTORY_SYNC, null);
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(tasks.submit(owner, first, Kind.INVENTORY_SYNC, null)).isEqualTo(accepted);
+            long extra = queueAccount(owner, "store7");
+            double rejected = meters.get("background.tasks.rejected").counter().count();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> tasks.submit(owner, extra, Kind.INVENTORY_SYNC, null))
+                .isInstanceOfSatisfying(ApiException.class, failure -> {
+                    assertThat(failure.status().value()).isEqualTo(429);
+                    assertThat(failure.code()).isEqualTo("BACKGROUND_CAPACITY_FULL");
+                });
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(context.getBean("backgroundTaskMetrics"), "sample");
+            assertThat(meters.get("background.tasks.rejected").counter().count()).isEqualTo(rejected + 1);
+            assertThat(meters.get("background.workers.active").gauge().value()).isEqualTo(4);
+            assertThat(meters.get("background.tasks.running").gauge().value()).isEqualTo(4);
+            assertThat(meters.get("background.tasks.queued").gauge().value()).isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM background_tasks WHERE status='QUEUED'", Integer.class))
+                .isEqualTo(3);
+        } finally {
+            release.countDown();
+            awaitQueueIdle();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM background_tasks WHERE status='SUCCEEDED'", Integer.class))
+            .isEqualTo(7);
+        verify(inventoryGateway, times(7)).recent(any(), anyString());
+    }
+
+    @Test
+    void backgroundConcurrentSubmissionsCompeteForLastSlot() throws Exception {
+        long owner = createAccount("capacity-owner", userRoleId);
+        long first = queueAccount(owner, "left");
+        long second = queueAccount(owner, "right");
+        var release = new CountDownLatch(1);
+        when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
+            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
+            return List.of();
+        });
+        try {
+            for (int i = 0; i < 6; i++) tasks.submit(owner, queueAccount(owner, "busy" + i), Kind.INVENTORY_SYNC, null);
+            var start = new CountDownLatch(1);
+            var left = CompletableFuture.supplyAsync(() -> submitAfter(start, owner, first));
+            var right = CompletableFuture.supplyAsync(() -> submitAfter(start, owner, second));
+            start.countDown();
+            assertThat(List.of(left.get(5, TimeUnit.SECONDS), right.get(5, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder("accepted", "BACKGROUND_CAPACITY_FULL");
+        } finally {
+            release.countDown();
+            awaitQueueIdle();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM background_tasks", Integer.class)).isEqualTo(7);
+        tasks.submit(owner, first, Kind.INVENTORY_SYNC, null);
+        awaitQueueIdle();
+        verify(inventoryGateway, times(8)).recent(any(), anyString());
+    }
+
+    private String submitAfter(CountDownLatch start, long owner, long account) {
+        try {
+            start.await();
+            tasks.submit(owner, account, Kind.INVENTORY_SYNC, null);
+            return "accepted";
+        } catch (ApiException failure) {
+            return failure.code();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+    }
+
+    @Test
+    void backgroundRecoveryRejectsLateInventoryWrites() throws Exception {
+        long owner = createAccount("lease-owner", userRoleId);
+        long account = queueAccount(owner, "lease-store");
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown();
+                if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待旧执行者超时");
+                return List.of(new InventoryModels.Summary("900", "101", "过期数据", "ORG",
+                    LocalDate.of(2026, 9, 30), "INV900", ""));
+            }
+            return List.of();
+        });
+        UUID id = tasks.submit(owner, account, Kind.INVENTORY_SYNC, null).taskId();
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            jdbc.update("UPDATE background_tasks SET lease_until=now()-interval '1 minute' WHERE id=?", id);
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(tasks, "maintainLeases");
+            await().atMost(Duration.ofSeconds(5)).until(() -> "SUCCEEDED".equals(taskStatus(id)));
+        } finally {
+            release.countDown();
+            await().atMost(Duration.ofSeconds(5)).until(() -> meters.get("background.workers.active").gauge().value() == 0);
+        }
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(taskStatus(id)).isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_documents WHERE account_id=?", Integer.class, account))
+            .isZero();
+    }
+
+    @Test
+    void backgroundRecoveryStopsAfterOneRetryAndDoesNotReplayHistory() {
+        long owner = createAccount("expired-owner", userRoleId);
+        for (Kind kind : List.of(Kind.INVENTORY_PAGE, Kind.SALES, Kind.DEMAND_SUMMARY, Kind.MARINADE, Kind.SCRAP_SUMMARY)) {
+            long account = queueAccount(owner, "expired" + kind.ordinal());
+            jdbc.update("""
+                INSERT INTO background_tasks(id,owner_id,account_id,kind,request,status,lease_until,execution_token,recovered)
+                VALUES (?,?,?,?,'null','RUNNING',now()-interval '1 minute',?,?)
+                """, UUID.randomUUID(), owner, account, kind.name(), UUID.randomUUID(), kind == Kind.INVENTORY_PAGE);
+        }
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(tasks, "maintainLeases");
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM background_tasks WHERE status='FAILED' AND error_code='BACKGROUND_TASK_INTERRUPTED'
+            """, Integer.class)).isEqualTo(5);
+        verifyNoInteractions(inventoryGateway, salesClient, demandGateway, scrapGateway);
+    }
+
+    private long queueAccount(long owner, String name) {
+        return businessAccounts.create(owner, name, businessCipher.encrypt(owner, name, "mock-secret"), name).id();
+    }
+
+    private String taskStatus(UUID id) {
+        return jdbc.queryForObject("SELECT status FROM background_tasks WHERE id=?", String.class, id);
+    }
+
+    private void awaitQueueIdle() {
+        await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+            "SELECT count(*) FROM background_tasks WHERE status IN ('QUEUED','RUNNING')", Integer.class) == 0);
     }
 
     @Test

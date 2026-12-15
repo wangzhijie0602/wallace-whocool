@@ -68,10 +68,16 @@ public class InventoryService {
     }
 
     public PageView<InventoryModels.Document> query(long owner, long accountId, int page) {
+        return query(owner, accountId, page, () -> {});
+    }
+
+    /** 在取得门店锁后、写入前校验后台执行权；同步请求无需租约。 */
+    PageView<InventoryModels.Document> query(long owner, long accountId, int page, Runnable checkLease) {
         var account = account(owner, accountId);
         var result = gateway.page(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()), page);
         return transactions.execute(status -> {
             unchanged(account);
+            checkLease.run();
             List<InventoryDocument> saved = new ArrayList<>();
             for (var item : result.items()) {
                 var document = data.upsert(owner, accountId, item);
@@ -84,11 +90,17 @@ public class InventoryService {
     }
 
     public List<InventoryModels.Document> synchronize(long owner, long accountId) {
+        return synchronize(owner, accountId, () -> {});
+    }
+
+    /** 在取得门店锁后、写入前校验后台执行权；同步请求无需租约。 */
+    List<InventoryModels.Document> synchronize(long owner, long accountId, Runnable checkLease) {
         var account = account(owner, accountId);
         // 外部网络请求在数据库事务之外执行；全部成功后一次提交，失败不发布部分结果。
         var recent = gateway.recent(account, cipher.decrypt(owner, account.username(), account.passwordCiphertext()));
         return transactions.execute(status -> {
             unchanged(account);
+            checkLease.run();
             return recent.stream().map(item -> {
                 var saved = data.upsert(owner, accountId, item);
                 if (saved == null) throw mismatch();
