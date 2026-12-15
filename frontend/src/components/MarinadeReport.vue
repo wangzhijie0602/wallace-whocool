@@ -3,10 +3,11 @@ import { computed, onBeforeUnmount, ref, useId } from 'vue'
 import { ElAlert, ElButton } from 'element-plus'
 import type { SavedMarinadeReport } from '../api/marinade'
 import { marinadeWeeks, weekdayLabel } from '../utils/marinade-weeks'
+import RecordAnalysis from './RecordAnalysis.vue'
 import MarinadeTrend from './MarinadeTrend.vue'
 import { useMediaQuery } from '../composables/useMediaQuery'
 
-const props = defineProps<{ result: SavedMarinadeReport; fromHistory?: boolean }>()
+const props = defineProps<{ accountId: number; result: SavedMarinadeReport; fromHistory?: boolean }>()
 const report = computed(() => props.result.report)
 const packagedItems = computed(() => report.value.items.filter(item => item.unit === '包'))
 const compact = useMediaQuery('(max-width: 760px)')
@@ -67,6 +68,7 @@ async function exportExcel() {
       <p v-else class="marinade-record-label">
         {{ result.record.name }}
       </p>
+      <RecordAnalysis kind="marinade" :account-id="accountId" :record="result.record" :disabled="!report.days.length" />
       <ElButton :loading="exporting" :disabled="!report.days.length" @click="exportExcel">导出 Excel</ElButton>
     </div>
     <p v-if="!fromHistory" role="status">已保存 · 读取缓存 {{ cachedDays }} 天 · 实时获取 {{ report.days.length - cachedDays }} 天</p>
@@ -148,6 +150,7 @@ async function exportExcel() {
 <style scoped src="../styles/marinade-table.css"></style>
 <style scoped>
 .marinade-result { display: grid; gap: 16px; min-width: 0; }
+.marinade-result-heading > .el-button { margin-left: 0; }
 .marinade-result-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .marinade-history-heading { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .marinade-history-heading h1 { margin: 0; font-size: 22px; line-height: 1.6; }

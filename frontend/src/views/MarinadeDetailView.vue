@@ -50,7 +50,7 @@ watch(() => [route.params.accountId, route.params.recordId, retry.value] as cons
       <ElAlert v-else-if="error" :title="error" type="error" :closable="false" show-icon>
         <ElButton link @click="retry++">重试加载</ElButton>
       </ElAlert>
-      <MarinadeReport v-else-if="result" :result="result" from-history>
+      <MarinadeReport v-else-if="result" :account-id="Number(route.params.accountId)" :result="result" from-history>
         <template #record-title>
           <SavedRecordName :record="result.record" :rename="rename" label="腌制消耗" @renamed="renamed" />
         </template>

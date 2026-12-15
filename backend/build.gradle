@@ -22,6 +22,8 @@ repositories {
 }
 
 dependencies {
+    // 手动创建模型，未配置密钥的部署仍可使用本地统计。
+    implementation 'org.springframework.ai:spring-ai-deepseek:2.0.3'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'

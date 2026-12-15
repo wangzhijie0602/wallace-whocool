@@ -103,7 +103,7 @@ onBeforeUnmount(() => controller.abort())
       <ElButton link @click="load">重试</ElButton>
     </ElAlert>
     <template v-else-if="result">
-      <MarinadeReport v-if="task.kind === 'MARINADE'" :result="result as SavedMarinadeReport" />
+      <MarinadeReport :account-id="task.accountId" v-if="task.kind === 'MARINADE'" :result="result as SavedMarinadeReport" />
       <DemandLedgerPanel v-else-if="task.kind === 'DEMAND_LEDGER'" :account-id="task.accountId"
         :saved-ledger="ledger" :deliveries="ledgerDates" :download-target="downloadTarget" />
       <template v-else-if="selectedDocument && account">

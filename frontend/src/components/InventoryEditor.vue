@@ -33,6 +33,7 @@ import {
 } from '../utils/inventory-calculator'
 import { errorMessage } from '../api/errors'
 import { acknowledgeTaskError, acknowledgeViewed } from '../api/background-tasks'
+import RecordAnalysis from './RecordAnalysis.vue'
 import InventoryLedgerName from './InventoryLedgerName.vue'
 import InventoryLedgerCell from './InventoryLedgerCell.vue'
 import InventoryRawData from './InventoryRawData.vue'
@@ -422,6 +423,8 @@ defineExpose({ confirmClose })
           :type="rawDataOpen ? 'primary' : 'default'" @click="rawDataOpen = !rawDataOpen">
           {{ rawDataOpen ? '返回网页台账' : '盘点原始数据' }}
         </ElButton>
+        <RecordAnalysis kind="inventory" :account-id="ledger.accountId" :record="ledger"
+          :disabled="!!busy || dirty || saving || !!conflict || !!saveError" />
         <ElDropdown v-if="availableImports.length" trigger="click" :disabled="exporting" @command="openImport">
           <ElButton :disabled="!!busy || exporting" aria-label="导入台账信息">导入 <span aria-hidden="true">▾</span></ElButton>
           <template #dropdown>

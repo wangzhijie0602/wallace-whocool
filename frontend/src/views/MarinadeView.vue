@@ -179,7 +179,7 @@ async function fetchConsumption() {
     </section>
     <ElDialog class="marinade-report-dialog responsive-dialog" :model-value="dialogOpen" title="每日腌制消耗" width="min(1260px, 96vw)" top="6vh"
       :close-on-click-modal="false" append-to-body destroy-on-close @update:model-value="value => { if (!value) clearResult() }">
-      <MarinadeReport v-if="result" class="marinade-dialog-report" :result="result" />
+      <MarinadeReport v-if="result && accountId" :account-id="accountId" class="marinade-dialog-report" :result="result" />
     </ElDialog>
   </AppShell>
 </template>

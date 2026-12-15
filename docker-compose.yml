@@ -21,6 +21,9 @@ services:
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
       MANYIBAO_ENCRYPTION_KEY: ${MANYIBAO_ENCRYPTION_KEY:?请在 .env 中填写满意堡加密密钥 MANYIBAO_ENCRYPTION_KEY}
       MANYIBAO_PROXY_API_URL: ${MANYIBAO_PROXY_API_URL:?请在 .env 中填写快代理提取链接 MANYIBAO_PROXY_API_URL}
+      DEEPSEEK_ENABLED: ${DEEPSEEK_ENABLED:-true}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-pro}
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:

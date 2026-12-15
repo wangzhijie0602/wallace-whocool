@@ -47,6 +47,8 @@
 
 新增盘点与网页台账：由 Java 服务端获取满意堡盘点单和明细，在网页单元格中填写、计算并保存台账；每个满意堡账号的数据独立，详见 [盘点模块](docs/development/inventory.md)。
 
+盘点台账和腌制消耗支持[AI 分析](docs/development/ai-analysis.md)。未配置 DeepSeek 时仍可查看本地统计。开发进度见 [AI 待办清单](docs/development/ai-todo.md)。
+
 新增要货货单工作区：进入后按满意堡账号实时查询，支持按类型归类、筛选、刷新、多选货物汇总和数据库永久明细缓存，见 [要货货单](docs/development/demand.md)。
 
 新增报废工作区：按满意堡账号获取报废单，支持分页、月份筛选、多选品类汇总和独立明细缓存，见 [报废单据](docs/development/scrap.md)。

@@ -46,6 +46,8 @@ import com.wallace.whocool.vo.SalesModels;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.wallace.whocool.service.AnalysisService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -91,6 +93,7 @@ class WallaceWhocoolApplicationTests {
     @Autowired private com.wallace.whocool.service.DemandSupplierService demandSuppliers;
     @Autowired private com.wallace.whocool.service.InventoryService inventories;
     @Autowired private com.wallace.whocool.service.MaterialPriceService materialPrices;
+    @MockitoSpyBean private AnalysisService analysisService;
     @MockitoBean private InventoryGateway inventoryGateway;
     @MockitoBean private com.wallace.whocool.service.DemandGateway demandGateway;
     @MockitoBean private com.wallace.whocool.service.ScrapGateway scrapGateway;
@@ -112,6 +115,8 @@ class WallaceWhocoolApplicationTests {
         properties.add("MANYIBAO_ENCRYPTION_KEY", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
         properties.add("app.manyibao.proxy.api-url", () ->
                 "https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=test&signature=test");
+        // 集成测试不读取部署密钥，模型协议另由回环接收器验证。
+        properties.add("app.analysis.api-key", () -> "");
         properties.add("app.background-tasks.workers", () -> 4);
         properties.add("app.background-tasks.max-active", () -> 7);
         properties.add("server.servlet.session.cookie.secure", () -> false);
@@ -1155,8 +1160,34 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    private void grantUserPermission(String code) {
+        long id = access.findPermissions().stream().filter(p -> p.code().equals(code)).findFirst().orElseThrow().id();
+        access.grantPermission(userRoleId, id);
+    }
+
+    @Test
+    void analysisRequiresBothPermissionsBeforeReadingRecordsEvenForExistingSessions() throws Exception {
+        createAccount("ai-member@example.com", userRoleId);
+        try (Browser member = new Browser()) {
+            member.login("ai-member@example.com");
+            String inventory = "/manyibao-accounts/1/inventory/ledgers/" + UUID.randomUUID() + "/analysis?version=0";
+            String marinade = "/manyibao-accounts/1/sales/marinade/" + UUID.randomUUID() + "/analysis?version=0";
+            // 已有业务权限但未授权 AI 时，不应泄露账号或记录是否存在。
+            for (String path : List.of(inventory, marinade)) {
+                assertThat(member.request("POST", path, null, true).status()).isEqualTo(403);
+            }
+            access.clearRolePermissions(userRoleId);
+            grantUserPermission("ai:use");
+            for (String path : List.of(inventory, marinade)) {
+                assertThat(member.request("POST", path, null, true).status()).isEqualTo(403);
+            }
+            verifyNoInteractions(analysisService);
+        }
+    }
+
     @Test
     void inventoryKeepsSameRemoteIdsAndGeneratedLedgersIndependentAcrossBusinessAccounts() throws Exception {
+        grantUserPermission("ai:use");
         long owner = createAccount("inventory-owner@example.com", userRoleId);
         createAccount("inventory-outsider@example.com", userRoleId);
         var first = businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret-a"),"");
@@ -1180,22 +1211,27 @@ class WallaceWhocoolApplicationTests {
             assertThat(secondLedger.body().path("rows").get(0).path("source").path("factQty").asString()).isEqualTo("200");
             assertThat(member.request("GET",b+"/"+firstId,null,false).status()).isEqualTo(404);
             assertThat(member.request("GET",b+"/ledgers/"+ledgerId,null,false).status()).isEqualTo(404);
+            assertThat(member.request("POST", b + "/ledgers/" + ledgerId + "/analysis?version=0", null, true)
+                    .status()).isEqualTo(404);
             for(Browser intruder:List.of(outsider,admin)) {
                 assertThat(intruder.request("GET",a,null,false).status()).isEqualTo(404);
                 assertThat(intruder.request("POST",a+"/sync",null,true).status()).isEqualTo(404);
                 assertThat(intruder.request("GET",a+"/ledgers/"+ledgerId,null,false).status()).isEqualTo(404);
+                assertThat(intruder.request("POST",a+"/ledgers/"+ledgerId+"/analysis?version=0",null,true).status()).isEqualTo(404);
                 assertThat(intruder.request("PUT",a+"/ledgers/"+ledgerId,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(404);
             }
             assertThat(member.request("GET",a+"/ledgers",null,false).body().path("total").asLong()).isEqualTo(1);
             assertThat(member.request("GET",b+"/ledgers",null,false).body().path("total").asLong()).isEqualTo(1);
             assertThat(firstLedger.raw()).doesNotContain("secret-a","secret-b","passwordCiphertext","token");
             verify(inventoryGateway).recent(argThat(item -> item.id()==first.id()),eq("secret-a"));
+            verifyNoInteractions(analysisService);
             verify(inventoryGateway).recent(argThat(item -> item.id()==second.id()),eq("secret-b"));
         }
     }
 
     @Test
     void inventorySavesPreciseInputsRejectsStaleVersionsAndNeverOverwritesAnExistingLedger() throws Exception {
+        grantUserPermission("ai:use");
         long owner=createAccount("inventory-editor@example.com",userRoleId);
         var account=businessAccounts.create(owner,"store-a",businessCipher.encrypt(owner,"store-a","secret"),"");
         configureInventoryGateway();
@@ -1212,6 +1248,19 @@ class WallaceWhocoolApplicationTests {
                     .isEqualTo(400);
             var saved=browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",inputs),true);
             assertThat(saved.status()).isEqualTo(200);
+            String analysisPath = path + "/ledgers/" + id + "/analysis?version=";
+            assertThat(browser.request("POST", analysisPath + 0, null, true).status()).isEqualTo(409);
+            assertThat(browser.request("POST", analysisPath + 1, null, false).status()).isEqualTo(403);
+            verifyNoInteractions(analysisService);
+            var analysis = browser.request("POST", analysisPath + 1, null, true);
+            assertThat(analysis.status()).isEqualTo(200);
+            assertThat(analysis.raw()).contains("调整后差异 -87", "尚未配置").doesNotContain("195.75", "2.25");
+            assertThat(access.findUserPermissions(owner)).doesNotContain("goods:price:view");
+            access.clearRolePermissions(userRoleId);
+            grantUserPermission("inventory:access");
+            assertThat(browser.request("GET", path + "/ledgers/" + id, null, false).status()).isEqualTo(200);
+            assertThat(browser.request("POST", analysisPath + 1, null, true).status()).isEqualTo(403);
+            verify(analysisService, times(1)).inventory(eq(owner), any());
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-195.75");
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("H").asString())).isEqualByComparingTo("9");
             assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(409);
@@ -2705,6 +2754,7 @@ class WallaceWhocoolApplicationTests {
 
     @Test
     void marinadeUsesHistoricalDailyCacheAndAlwaysRefetchesTodayAndFuture() throws Exception {
+        grantUserPermission("ai:use");
         createAccount("marinade-owner@example.com", userRoleId);
         createAccount("marinade-other@example.com", userRoleId);
         String product = "MARINADE-" + UUID.randomUUID();
@@ -2817,6 +2867,11 @@ class WallaceWhocoolApplicationTests {
             jdbc.update("DELETE FROM catalog_products WHERE code=?", newProduct);
             String recordPath = historyPath + "/" + firstRecord;
             String openPath = recordPath + "/open";
+            String analysisPath = recordPath + "/analysis?version=0";
+            assertThat(other.request("POST", analysisPath, null, true).status()).isEqualTo(404);
+            assertThat(owner.request("POST", analysisPath, null, false).status()).isEqualTo(403);
+            verifyNoInteractions(analysisService);
+            assertThat(owner.request("POST", analysisPath, null, true).status()).isEqualTo(200);
             assertThat(other.request("POST", openPath, null, true).status()).isEqualTo(404);
             assertThat(owner.request("POST", openPath, null, false).status()).isEqualTo(403);
             assertThat(owner.request("GET", recordPath, null, false).status()).isEqualTo(200);

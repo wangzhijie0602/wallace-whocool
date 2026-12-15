@@ -34,7 +34,7 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   let queries = 0, opened = 0, deleted = false
   await page.context().route(/^https?:\/\/[^/]+\/api\//, route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: ['marinade:access'], enabled: true } })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: ['marinade:access', 'ai:use'], enabled: true } })
     if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/api/manyibao-accounts') return route.fulfill({ json: { items: [{ id: 11, username: 'store', remark: '测试门店' }], total: 1 } })
     if (path === '/api/manyibao-accounts/11/sales/marinade') {
@@ -73,6 +73,12 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   const dialog = page.getByRole('dialog', { name: '每日腌制消耗', exact: true })
   await expect(dialog.getByRole('table', { name: '腌制消耗 2026-10-19 至 2026-10-25' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '导出 Excel', exact: true })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'AI 分析' }).click()
+  const preview = page.getByRole('dialog', { name: '腌制消耗分析' })
+  await expect(preview).toContainText('无销售记录的日期不计入日均')
+  await page.keyboard.press('Escape')
+  await expect(preview).toBeHidden()
+  await expect(dialog).toBeVisible()
   await dialog.getByRole('tab', { name: '待核对销售（1）' }).click()
   await expect(dialog.getByRole('tabpanel', { name: '待核对销售（1）' })).toContainText('未填写原料配方')
   await dialog.getByRole('tab', { name: '换算说明' }).click()
@@ -279,3 +285,50 @@ test('腌制消耗可重新打开已保存的查询，并导出周表、趋势�
   await expect(page.getByRole('button', { name: '导出 Excel', exact: true })).toHaveCount(0)
   expect(deleted).toBe(true)
 })
+
+for (const width of [1280, 320]) {
+  test(`腌制 AI 分析读取当前记录并区分本地结果（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 820 })
+    const id = 'd11fec2a-3b30-4345-a281-6ceff3374f2d'
+    const path = `/api/manyibao-accounts/11/sales/marinade/${id}`
+    const date = '2026-10-24'
+    await page.route(/^https?:\/\/[^/]+\/api\//, route => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: ['USER'], permissions: ['marinade:access', 'ai:use'], enabled: true } })
+      if (url.pathname === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
+      if (url.pathname === path + '/open') return route.fulfill({ json: {
+        record: { id, startDate: date, endDate: date, name: '周末腌制消耗', version: 3, lineCount: 1, savedAt: date },
+        report: { items: [{ name: '辣肉', unit: '包', rule: '25 片 / 包' }], days: [{ date, cached: true, quantities: ['3.2'] }], issues: [], details: [] },
+      } })
+      if (url.pathname === path + '/analysis') {
+        expect(url.searchParams.get('version')).toBe('3')
+        expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+        return route.fulfill({ json: {
+          facts: { period: date, metrics: ['有销售天数', '无销售天数', '非零品类', '待核对销售']
+            .map((label, i) => ({ label, value: [1, 0, 1, 0][i] })), details: ['辣肉（包）· 合计 3.2，日均 3.2，最高 3.2（2026-10-24）'] },
+          analysis: '', notice: '尚未配置 DeepSeek，当前仅展示本地统计。', retryable: false,
+        } })
+      }
+      return route.fulfill({ status: 404 })
+    })
+    await page.goto(`/marinade/accounts/11/records/${id}`)
+    await page.getByRole('button', { name: 'AI 分析' }).click()
+    const dialog = page.getByRole('dialog', { name: '腌制消耗分析' })
+    await dialog.getByRole('button', { name: '开始分析' }).click()
+    await expect(dialog).toContainText('仅展示本地统计')
+    await expect(dialog).toContainText('日均 3.2')
+    await expect(dialog.getByText('DeepSeek 解读')).toHaveCount(0)
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('marinade-ai.png'), animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await page.route('**/api/auth/me', route => route.fulfill({ json: {
+      id: 3, username: 'member', roles: ['USER'], permissions: ['marinade:access'], enabled: true,
+    } }))
+    await page.reload()
+    await expect(page.getByRole('heading', { name: '周末腌制消耗' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '导出 Excel' })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'AI 分析' })).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+}

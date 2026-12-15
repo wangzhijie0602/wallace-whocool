@@ -178,6 +178,13 @@ public class InventoryService {
         return ledgerView(ledger);
     }
 
+    /** 分析只读已保存的台账，不触发物料补录，不在模型请求期间持有数据库事务。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public InventoryModels.Ledger analysisSnapshot(long owner, long accountId, String id) {
+        account(owner, accountId);
+        return ledgerView(requireLedger(owner, accountId, id));
+    }
+
     /** 按历史原件校验输入行和备注，并使用同一版本原子保存；省略备注时兼容旧客户端。 */
     public InventoryModels.Ledger save(long owner, long accountId, String id, SaveInventoryLedgerRequest request) {
         return transactions.execute(status -> {
