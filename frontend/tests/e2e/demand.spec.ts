@@ -354,6 +354,8 @@ async function requestNextDemandPage(page: Page) {
 
 async function loadTwoPageFixture(page: Page) {
   await requestNextDemandPage(page)
+  // 第二页的货单合并到已有分组，两页加载前后都是 29 行，需等待分页真正结束。
+  await expect(page.getByTestId('demand-load-state')).toHaveText('已到底部')
   await expect(demandRows(page)).toHaveCount(29)
 }
 
@@ -379,7 +381,8 @@ test('YS driver orders group across pages and open details for all loaded delive
   await expect(row).toHaveCount(1)
   await row.getByRole('button', { name: `查看明细 ${orderNo} 9000` }).click()
   await expect(page.getByRole('dialog', { name: `${orderNo} · 货物明细` })).toBeVisible()
-  expect(summaries).toEqual([{ account: 11, ids: ['9000', '9001', '9030'] }])
+  // 弹窗可见时，明细请求可能还没到达路由拦截器。
+  await expect.poll(() => summaries).toEqual([{ account: 11, ids: ['9000', '9001', '9030'] }])
 })
 
 for (const date of ['2026-10-01T04:00:00Z', '2026-10-11T04:00:00Z', '2026-10-31T04:00:00Z']) {

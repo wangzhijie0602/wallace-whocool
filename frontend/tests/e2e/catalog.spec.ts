@@ -254,13 +254,18 @@ test('商品状态下拉枚举特殊状态，记录数量悬浮显示真实配�
   await page.getByLabel('2 条配方明细').hover()
   await expect(page.getByRole('tooltip')).toContainText('腿肉 × 1 片')
   await page.getByRole('button',{name:'编辑',exact:true}).first().click()
-  await page.getByRole('combobox',{name:'状态',exact:true}).press('Enter')
+  // 点击会等待弹窗中的控件位置稳定，避免入场动画期间下拉选项发生偏移。
+  const statusSelect = page.getByRole('dialog').locator('.el-select').filter({
+    has: page.getByRole('combobox', { name: '状态', exact: true }),
+  })
+  await statusSelect.getByText('自动：已记录', { exact: true }).click()
   for (const status of ['已下架','料包','无需记录','包材','礼品']) await expect(page.getByRole('option',{name:status,exact:true})).toBeVisible()
   await expect(page.getByRole('option',{name:'自动：已记录',exact:true})).toBeVisible()
   await expect(page.getByText('编码保持不变',{exact:false})).toHaveCount(0)
   await expect(page.getByText('由配方决定',{exact:false})).toHaveCount(0)
   await expect(page.getByRole('option',{name:'未记录',exact:true})).toHaveCount(0)
   await page.getByRole('option',{name:'已下架',exact:true}).click()
+  await expect(statusSelect).toContainText('已下架')
   const saved = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith('/admin/catalog/catalog_products'))
   await page.getByRole('button',{name:'保存',exact:true}).click()
   expect((await saved).postDataJSON().values.status).toBe('_已下架')
