@@ -41,6 +41,9 @@ import com.wallace.whocool.service.InventoryGateway;
 import com.wallace.whocool.service.ManyibaoPasswordCipher;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.InventoryModels;
+import com.wallace.whocool.vo.AiHistory;
+import com.wallace.whocool.vo.AnalysisReport;
+import com.wallace.whocool.service.AiConversationService;
 import com.wallace.whocool.vo.ScheduleModels;
 import com.wallace.whocool.vo.SalesModels;
 import java.math.BigDecimal;
@@ -93,6 +96,7 @@ class WallaceWhocoolApplicationTests {
     @Autowired private com.wallace.whocool.service.DemandSupplierService demandSuppliers;
     @Autowired private com.wallace.whocool.service.InventoryService inventories;
     @Autowired private com.wallace.whocool.service.MaterialPriceService materialPrices;
+    @Autowired private AiConversationService conversations;
     @MockitoSpyBean private AnalysisService analysisService;
     @MockitoBean private InventoryGateway inventoryGateway;
     @MockitoBean private com.wallace.whocool.service.DemandGateway demandGateway;
@@ -1186,6 +1190,123 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void aiHistoryIsScopedPagedAndRemovedWithItsSource() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("history-owner@example.com", userRoleId);
+        createAccount("history-other@example.com", userRoleId);
+        var first = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret-a"), "");
+        var second = businessAccounts.create(owner, "store-b", businessCipher.encrypt(owner, "store-b", "secret-b"), "");
+        configureInventoryGateway();
+        try (Browser member = new Browser(); Browser outsider = new Browser()) {
+            member.login("history-owner@example.com");
+            outsider.login("history-other@example.com");
+            String a = "/manyibao-accounts/" + first.id();
+            String b = "/manyibao-accounts/" + second.id();
+            String ledger = createHistoryLedger(member, a);
+            String otherLedger = createHistoryLedger(member, b);
+            String url = ledger + "/analysis?version=0";
+            String path = "/ai/inventory/conversations";
+            var contexts = new java.util.concurrent.CopyOnWriteArrayList<List<AiHistory.Turn>>();
+            doAnswer(call -> {
+                contexts.add(call.getArgument(3));
+                return new AnalysisReport(call.getArgument(1), "复核第" + contexts.size() + "轮", "", false);
+            }).when(analysisService).generate(eq(owner), any(), anyString(), any());
+            var initial = member.request("POST", url, null, true);
+            assertThat(initial.status()).isEqualTo(200);
+            String id = initial.body().path("conversationId").asString();
+            String detail = a + path + "/" + id;
+            String follow = "&conversationId=" + id;
+            assertThat(outsider.request("GET", detail, null, false).status()).isEqualTo(404);
+            assertThat(outsider.request("DELETE", detail, null, true).status()).isEqualTo(404);
+            assertThat(member.request("GET", b + path + "/" + id, null, false).status()).isEqualTo(404);
+            assertThat(member.request("GET", detail.replace("/inventory/", "/marinade/"), null, false).status())
+                    .isEqualTo(404);
+            assertThat(member.request("POST", otherLedger + "/analysis?version=0" + follow, null, true).status())
+                    .isEqualTo(404);
+            assertThat(member.request("GET", b + path, null, false).body().path("total").asInt()).isZero();
+            assertThat(member.request("POST", otherLedger + "/analysis?version=0", null, true).status()).isEqualTo(200);
+            for (int i = 0; i < 4; i++) {
+                var next = member.request("POST", url + follow, null, true);
+                assertThat(next.status()).isEqualTo(200);
+                assertThat(next.body().path("conversationId").asString()).isEqualTo(id);
+            }
+            assertThat(contexts).hasSize(6);
+            assertThat(contexts.get(1)).isEmpty();
+            assertThat(contexts.get(2)).extracting(AiHistory.Turn::answer).containsExactly("复核第1轮");
+            assertThat(contexts.getLast()).extracting(AiHistory.Turn::answer)
+                    .containsExactly("复核第3轮", "复核第4轮", "复核第5轮");
+            var response = member.request("GET", detail + "?page=2&size=2", null, false);
+            assertThat(response.status()).isEqualTo(200);
+            assertThat(response.raw()).doesNotContain("secret-a", "store-a", "sourceJson", "rawResponse");
+            var messages = response.body().path("messages");
+            assertThat(messages.path("total").asInt()).isEqualTo(5);
+            assertThat(messages.path("items").get(0).path("answer").asString()).isEqualTo("复核第4轮");
+            assertThat(member.request("POST", url, null, true).status()).isEqualTo(200);
+            var page = member.request("GET", a + path + "?page=2&size=1", null, false);
+            assertThat(page.status()).isEqualTo(200);
+            assertThat(page.body().path("total").asInt()).isEqualTo(2);
+            var summary = page.body().path("items").get(0);
+            assertThat(summary.path("id").asString()).isEqualTo(id);
+            assertThat(summary.path("status").asString()).isEqualTo("SUCCEEDED");
+            assertThat(summary.path("topic").asString()).contains("盘点");
+            assertThat(member.request("GET", a + path + "?size=101", null, false).status()).isEqualTo(400);
+            assertThat(member.request("DELETE", detail, null, false).status()).isEqualTo(403);
+            assertThat(member.request("DELETE", detail, null, true).status()).isEqualTo(204);
+            assertThat(member.request("GET", detail, null, false).status()).isEqualTo(404);
+            assertThat(member.request("POST", url + follow, null, true).status()).isEqualTo(404);
+            assertThat(member.request("DELETE", ledger + "?version=0", null, true).status()).isEqualTo(204);
+            assertThat(member.request("GET", a + path, null, false).body().path("total").asInt()).isZero();
+            assertThat(member.request("GET", b + path, null, false).body().path("total").asInt()).isOne();
+            access.clearRolePermissions(userRoleId);
+            grantUserPermission("ai:use");
+            assertThat(member.request("GET", b + path, null, false).status()).isEqualTo(403);
+        }
+    }
+
+    private String createHistoryLedger(Browser member, String root) throws Exception {
+        String path = root + "/inventory";
+        long document = member.request("POST", path + "/sync", null, true).body().get(0).path("id").asLong();
+        assertThat(member.request("POST", path + "/" + document + "/fetch", null, true).status()).isEqualTo(200);
+        var ledger = member.request("POST", path + "/" + document + "/ledgers", null, true);
+        assertThat(ledger.status()).isEqualTo(201);
+        return path + "/ledgers/" + ledger.body().path("id").asString();
+    }
+
+    @Test
+    void aiHistoryRecoversAbandonedTurnsAndPurgesExpiredConversations() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("history-expiry@example.com", userRoleId);
+        var account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "");
+        configureInventoryGateway();
+        try (Browser member = new Browser()) {
+            member.login("history-expiry@example.com");
+            String root = "/manyibao-accounts/" + account.id();
+            String url = createHistoryLedger(member, root) + "/analysis?version=0";
+            var initial = member.request("POST", url, null, true);
+            UUID id = UUID.fromString(initial.body().path("conversationId").asString());
+            String detail = root + "/ai/inventory/conversations/" + id;
+            String next = url + "&conversationId=" + id;
+            assertThat(member.request("GET", detail, null, false).raw()).contains("LOCAL");
+            // 在隔离测试库模拟进程中断和时间流逝，避免等待定时任务。
+            jdbc.update("UPDATE ai_messages SET status='RUNNING', answer='' WHERE conversation_id=?", id);
+            assertThat(member.request("POST", next, null, true).status()).isEqualTo(409);
+            jdbc.update("UPDATE ai_messages SET created_at=now()-interval '6 minutes' WHERE conversation_id=?", id);
+            conversations.recover();
+            assertThat(member.request("GET", detail, null, false).raw()).contains("FAILED", "生成中断");
+            assertThat(member.request("POST", next, null, true).status()).isEqualTo(200);
+            verify(analysisService, times(2)).generate(eq(owner), any(), anyString(), eq(List.of()));
+            jdbc.update("UPDATE ai_conversations SET record_version=1 WHERE id=?", id);
+            assertThat(member.request("POST", next, null, true).status()).isEqualTo(409);
+            jdbc.update("UPDATE ai_conversations SET updated_at=now()-interval '31 days' WHERE id=?", id);
+            assertThat(member.request("GET", detail, null, false).status()).isEqualTo(404);
+            assertThat(member.request("POST", next, null, true).status()).isEqualTo(404);
+            conversations.purge();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_messages WHERE conversation_id=?", Long.class, id))
+                    .isZero();
+        }
+    }
+
+    @Test
     void inventoryKeepsSameRemoteIdsAndGeneratedLedgersIndependentAcrossBusinessAccounts() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("inventory-owner@example.com", userRoleId);
@@ -1260,7 +1381,7 @@ class WallaceWhocoolApplicationTests {
             grantUserPermission("inventory:access");
             assertThat(browser.request("GET", path + "/ledgers/" + id, null, false).status()).isEqualTo(200);
             assertThat(browser.request("POST", analysisPath + 1, null, true).status()).isEqualTo(403);
-            verify(analysisService, times(1)).inventory(eq(owner), any());
+            verify(analysisService, times(1)).generate(eq(owner), any(), anyString(), any());
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-195.75");
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("H").asString())).isEqualByComparingTo("9");
             assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(409);
@@ -2871,7 +2992,12 @@ class WallaceWhocoolApplicationTests {
             assertThat(other.request("POST", analysisPath, null, true).status()).isEqualTo(404);
             assertThat(owner.request("POST", analysisPath, null, false).status()).isEqualTo(403);
             verifyNoInteractions(analysisService);
-            assertThat(owner.request("POST", analysisPath, null, true).status()).isEqualTo(200);
+            var analysis = owner.request("POST", analysisPath, null, true);
+            assertThat(analysis.status()).isEqualTo(200);
+            String conversation = "/manyibao-accounts/" + account + "/ai/marinade/conversations/"
+                    + analysis.body().path("conversationId").asString();
+            assertThat(owner.request("GET", conversation, null, false).raw()).contains("腌制消耗", "LOCAL");
+            assertThat(other.request("GET", conversation, null, false).status()).isEqualTo(404);
             assertThat(other.request("POST", openPath, null, true).status()).isEqualTo(404);
             assertThat(owner.request("POST", openPath, null, false).status()).isEqualTo(403);
             assertThat(owner.request("GET", recordPath, null, false).status()).isEqualTo(200);
@@ -2903,6 +3029,7 @@ class WallaceWhocoolApplicationTests {
             var cachedBefore = jdbc.queryForList("SELECT rows_json::text FROM daily_sales_cache WHERE account_id=? ORDER BY sales_date",
                 String.class, account);
             assertThat(owner.request("DELETE", recordPath, null, true).status()).isEqualTo(204);
+            assertThat(owner.request("GET", conversation, null, false).status()).isEqualTo(404);
             assertThat(owner.request("GET", recordPath, null, false).status()).isEqualTo(404);
             assertThat(owner.request("POST", openPath, null, true).status()).isEqualTo(404);
             assertThat(owner.request("GET", historyPath, null, false).body().path("total").asInt()).isEqualTo(1);

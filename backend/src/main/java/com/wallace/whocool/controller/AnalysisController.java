@@ -2,7 +2,7 @@ package com.wallace.whocool.controller;
 
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.security.SessionPrincipal;
-import com.wallace.whocool.service.AnalysisService;
+import com.wallace.whocool.service.AiConversationService;
 import com.wallace.whocool.service.InventoryService;
 import com.wallace.whocool.service.MarinadeService;
 import com.wallace.whocool.vo.AnalysisReport;
@@ -24,31 +24,33 @@ import org.springframework.web.bind.annotation.*;
 public class AnalysisController {
     private final InventoryService inventory;
     private final MarinadeService marinade;
-    private final AnalysisService analysis;
+    private final AiConversationService analysis;
 
-    public AnalysisController(InventoryService inventory, MarinadeService marinade, AnalysisService analysis) {
+    public AnalysisController(InventoryService inventory, MarinadeService marinade, AiConversationService analysis) {
         this.inventory = inventory;
         this.marinade = marinade;
         this.analysis = analysis;
     }
 
-    /** 仅分析当前用户在该门店已保存的台账，过期版本返回 409。 */
+    /** 仅分析当前用户在该门店已保存的台账，传入会话标识时续问，过期版本返回 409。 */
     @PostMapping("/inventory/ledgers/{id}/analysis")
     public ResponseEntity<AnalysisReport> inventory(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @PathVariable @Pattern(regexp = "[a-f0-9-]{36}") String id,
-            @RequestParam @PositiveOrZero long version) {
+            @RequestParam @PositiveOrZero long version,
+            @RequestParam(required = false) UUID conversationId) {
         var ledger = inventory.analysisSnapshot(user.id(), accountId, id);
         checkVersion(ledger.version(), version);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(analysis.inventory(user.id(), ledger));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(analysis.inventory(user.id(), ledger, conversationId));
     }
 
-    /** 仅读取已保存的逐日销售并按当前配方重算，不拉取上游数据或补录商品。 */
+    /** 仅读取已保存的逐日销售并按当前配方重算，传入会话标识时续问，不拉取上游数据。 */
     @PostMapping("/sales/marinade/{id}/analysis")
     public ResponseEntity<AnalysisReport> marinade(@AuthenticationPrincipal SessionPrincipal user,
-            @PathVariable @Positive long accountId, @PathVariable UUID id, @RequestParam @PositiveOrZero long version) {
+            @PathVariable @Positive long accountId, @PathVariable UUID id, @RequestParam @PositiveOrZero long version,
+            @RequestParam(required = false) UUID conversationId) {
         var saved = marinade.get(user.id(), accountId, id);
         checkVersion(saved.record().version(), version);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(analysis.marinade(user.id(), saved));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(analysis.marinade(user.id(), accountId, saved, conversationId));
     }
 
     private void checkVersion(long actual, long requested) {

@@ -1,0 +1,56 @@
+package com.wallace.whocool.controller;
+
+import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import com.wallace.whocool.security.SessionPrincipal;
+import com.wallace.whocool.service.AiConversationService;
+import com.wallace.whocool.vo.AiHistory.Detail;
+import com.wallace.whocool.vo.AiHistory.Summary;
+import com.wallace.whocool.vo.PageView;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Positive;
+import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+/** 模块限定为盘点和腌制。读取、删除历史时也必须具备当前的双重权限。 */
+@RestController
+@RequestMapping("/manyibao-accounts/{accountId}/ai/{module:inventory|marinade}/conversations")
+@PreAuthorize("hasAuthority('ai:use') and hasAuthority(#module + ':access')")
+public class AiHistoryController {
+    private final AiConversationService conversations;
+
+    public AiHistoryController(AiConversationService conversations) {
+        this.conversations = conversations;
+    }
+
+    /** 当前账号与模块的会话列表，从第一页开始。 */
+    @GetMapping
+    public ResponseEntity<PageView<Summary>> list(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable String module,
+            @RequestParam(defaultValue = "1") @Positive int page,
+            @RequestParam(defaultValue = "20") @Positive @Max(100) int size) {
+        var result = conversations.list(new Scope(user.id(), accountId, module), page, size);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    /** 读取统计摘要和消息页，不重新访问模型。 */
+    @GetMapping("/{id}")
+    public ResponseEntity<Detail> detail(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable String module, @PathVariable UUID id,
+            @RequestParam(defaultValue = "1") @Positive int page,
+            @RequestParam(defaultValue = "20") @Positive @Max(100) int size) {
+        var result = conversations.detail(new Scope(user.id(), accountId, module), id, page, size);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    /** 删除指定会话；无权访问的账号或会话返回 404。 */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable String module, @PathVariable UUID id) {
+        conversations.delete(new Scope(user.id(), accountId, module), id);
+        return ResponseEntity.noContent().build();
+    }
+}

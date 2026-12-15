@@ -1443,7 +1443,9 @@ for (const width of [1280, 320]) {
     const state = await setup(page)
     const ledger = state.books.get(11)![0]!
     let calls = 0
-    await page.route(`**/api/manyibao-accounts/11/inventory/ledgers/${ledger.id}/analysis?version=0`, route => {
+    const conversationId = '3a435a46-7cf6-4752-b62c-9bebb709c2ff'
+    await page.route(`**/api/manyibao-accounts/11/inventory/ledgers/${ledger.id}/analysis?version=0*`, route => {
+      expect(new URL(route.request().url()).searchParams.get('conversationId')).toBe(calls === 2 ? conversationId : null)
       expect(route.request().method()).toBe('POST')
       expect(route.request().postData()).toBeFalsy()
       expect(route.request().headers()['x-csrf-token']).toBeTruthy()
@@ -1452,7 +1454,8 @@ for (const width of [1280, 320]) {
         facts: { period: ledger.inventoryDate, metrics: ['物料行数', '负差异', '正差异', '无法计算']
           .map((label, i) => ({ label, value: [12, 2, 1, 0][i] })),
         details: ['鸡肉A · 应存 90千克，调整后现存 83千克，报废 2千克，调整后差异 -5千克'] },
-        analysis: '主要发现\n鸡肉A 存在负差异。\n建议核对\n请复核调拨记录和实际盘点数。', notice: '', retryable: false,
+        conversationId,
+        analysis: calls === 3 ? '追问结果，先核对调拨单。' : '主要发现\n鸡肉A 存在负差异。\n建议核对\n请复核调拨记录和实际盘点数。', notice: '', retryable: false,
       } })
     })
     await page.goto(`/inventory/accounts/11/ledgers/${ledger.id}`)
@@ -1460,6 +1463,7 @@ for (const width of [1280, 320]) {
     await trigger.click()
     const dialog = page.getByRole('dialog', { name: '盘点差异分析' })
     await expect(dialog).toContainText('不会发送账号')
+    await expect(dialog).toContainText('保留 30 天')
     expect(calls).toBe(0)
     await dialog.getByRole('button', { name: '开始分析' }).click()
     await expect(dialog.getByRole('alert')).toContainText('分析服务繁忙')
@@ -1467,10 +1471,12 @@ for (const width of [1280, 320]) {
     await expect(dialog).toContainText('请复核调拨记录')
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath('inventory-ai.png'), animations: 'disabled' })
+    await dialog.getByRole('button', { name: '追问核对步骤' }).click()
+    await expect(dialog).toContainText('先核对调拨单')
     await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
     await expect(dialog).toBeHidden()
     await page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true }).fill('invalid')
     await expect(trigger).toBeDisabled()
-    expect(calls).toBe(2)
+    expect(calls).toBe(3)
   })
 }

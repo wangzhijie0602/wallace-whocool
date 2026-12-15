@@ -42,7 +42,8 @@ async function generate() {
   loading.value = true
   error.value = ''
   try {
-    const data = await analyzeRecord(props.kind, props.accountId, props.record.id, props.record.version, controller.signal)
+    const data = await analyzeRecord(props.kind, props.accountId, props.record.id, props.record.version,
+      controller.signal, report.value?.conversationId)
     if (pending === controller) report.value = data
   } catch (cause) {
     if (pending === controller) error.value = errorMessage(cause)
@@ -68,7 +69,7 @@ async function generate() {
         <h3>{{ inventory ? '哪些物料值得优先复核？' : '哪些品类的消耗波动值得关注？' }}</h3>
         <p v-if="inventory">按已保存的台账统计调整后差异，列出正、负差异各前 5 行，并标出无法计算的行数。</p>
         <p v-else>按当前配方折算每日理论消耗，查看各品类的日均、峰值和负值天数。无销售记录的日期不计入日均。</p>
-        <p class="privacy">点击开始后，如已配置 DeepSeek，将向其发送日期、物料名称、单位和数量统计。不会发送账号、价格、备注或原始单据。分析不会修改记录。</p>
+        <p class="privacy">点击开始后，如已配置 DeepSeek，将向其发送日期、物料名称、单位和数量统计。不会发送账号、价格、备注或原始单据。分析不会修改记录。统计摘要和问答在本系统保存，最后一次分析或追问后保留 30 天。</p>
       </template>
       <template v-else>
         <dl class="metrics">
@@ -93,8 +94,8 @@ async function generate() {
     </div>
     <template #footer>
       <ElButton @click="reset">{{ loading ? '停止等待' : '关闭' }}</ElButton>
-      <ElButton v-if="!report || report.retryable" type="primary" :loading="loading" @click="generate">
-        {{ report || error ? '重试' : '开始分析' }}
+      <ElButton v-if="!report || report.retryable || (report.analysis && report.conversationId)" type="primary" :loading="loading" @click="generate">
+        {{ report?.analysis ? '追问核对步骤' : report || error ? '重试' : '开始分析' }}
       </ElButton>
     </template>
   </ElDialog>

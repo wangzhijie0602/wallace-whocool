@@ -1,6 +1,7 @@
 package com.wallace.whocool.service;
 
 import com.sun.net.httpserver.HttpServer;
+import com.wallace.whocool.vo.AiHistory.Turn;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.MarinadeModels;
 import java.math.BigDecimal;
@@ -41,14 +42,20 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void hidesCredentialLikeTextBeforeSavingFactsOrModelOutput() {
+        String token = "sk-" + "a".repeat(32);
+        assertThat(AnalysisFacts.maskCredentials("物料 " + token + " 备注")).isEqualTo("物料 [已隐藏] 备注");
+    }
+
+    @Test
     void localStatisticsSeparateMissingValuesAndUseAdjustedDifference() {
         var service = new AnalysisService(json, "", "deepseek-v4-pro", true);
-        var result = service.inventory(1, ledger());
+        var result = service.generate(1, AnalysisFacts.inventory(ledger()), "盘点复核", List.of());
         assertThat(result.facts().details()).singleElement().asString().contains("调整后差异 -3个");
         assertThat(result.facts().metrics().getLast().value()).isOne();
         assertThat(result.analysis()).isEmpty();
         assertThat(result.notice()).contains("尚未配置");
-        var usage = service.marinade(1, marinade());
+        var usage = service.generate(1, AnalysisFacts.marinade(marinade()), "腌制分析", List.of());
         assertThat(usage.facts().details()).singleElement().asString().contains("合计 9，日均 3，最高 10（2026-12-02），负值 1 天");
     }
 
@@ -77,8 +84,11 @@ class AnalysisServiceTests {
         receiver.start();
         try {
             var builder = DeepSeekApi.builder().baseUrl("http://127.0.0.1:" + receiver.getAddress().getPort());
+            var inventory = AnalysisFacts.inventory(ledger());
+            var consumption = AnalysisFacts.marinade(marinade());
             var disabled = new AnalysisService(json, "fixture-key", "deepseek-v4-pro", false, builder);
-            for (var report : List.of(disabled.inventory(1, ledger()), disabled.marinade(1, marinade()))) {
+            for (var report : List.of(disabled.generate(1, inventory, "盘点复核", List.of()),
+                    disabled.generate(1, consumption, "腌制分析", List.of()))) {
                 assertThat(report.facts().details()).isNotEmpty();
                 assertThat(report.analysis()).isEmpty();
                 assertThat(report.notice()).contains("已关闭");
@@ -87,12 +97,18 @@ class AnalysisServiceTests {
             assertThat(calls.get()).isZero();
 
             var service = new AnalysisService(json, "fixture-key", "deepseek-v4-pro", true, builder);
-            assertThat(service.inventory(1, ledger()).analysis()).isEqualTo("请核对数量");
+            assertThat(service.generate(1, inventory, "盘点复核", List.of()).analysis()).isEqualTo("请核对数量");
             assertThat(authorization.get()).isEqualTo("Bearer fixture-key");
             assertThat(body.get()).contains("deepseek-v4-pro", "调整后差异 -3个").doesNotContain("private-", "7654.32", "fixture-key");
-            assertThat(service.marinade(1, marinade()).analysis()).isEqualTo("请核对数量");
+            assertThat(service.generate(1, consumption, "腌制分析", List.of()).analysis()).isEqualTo("请核对数量");
             assertThat(body.get()).contains("日均 3").doesNotContain("private-");
-            var unavailable = service.inventory(1, ledger());
+            var previous = new Turn("盘点复核", "上次回答", "SUCCEEDED", day.atStartOfDay().atOffset(java.time.ZoneOffset.UTC));
+            var unavailable = service.generate(1, inventory, "追问", List.of(previous));
+            var messages = json.readTree(body.get()).path("messages");
+            assertThat(messages.get(1).path("content").asString()).isEqualTo("盘点复核");
+            assertThat(messages.get(2).path("role").asString()).isEqualTo("assistant");
+            assertThat(messages.get(2).path("content").asString()).isEqualTo("上次回答");
+            assertThat(messages.get(3).path("content").asString()).contains("追问", "调整后差异");
             assertThat(unavailable.analysis()).isEmpty();
             assertThat(unavailable.notice()).contains("重试").doesNotContain("private-");
             assertThat(calls.get()).isEqualTo(3);

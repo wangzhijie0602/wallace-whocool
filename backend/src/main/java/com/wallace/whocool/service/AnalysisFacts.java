@@ -66,7 +66,7 @@ final class AnalysisFacts {
                 }
                 if (peak.signum() == 0 && negatives == 0) continue;
                 var average = total.divide(BigDecimal.valueOf(days.size()), 2, RoundingMode.HALF_UP);
-                details.add("%s（%s）· 合计 %s，日均 %s，最高 %s（%s）%s".formatted(item.name(), item.unit(),
+                details.add("%s（%s）· 合计 %s，日均 %s，最高 %s（%s）%s".formatted(label(item.name()), label(item.unit()),
                         number(total), number(average), number(peak), peakDay, negatives == 0 ? "" : "，负值 " + negatives + " 天"));
             }
         }
@@ -80,9 +80,14 @@ final class AnalysisFacts {
         return value.stripTrailingZeros().toPlainString();
     }
 
+    // 业务名称和模型输出均可能夹带类似 API 密钥的文本，进入统计或历史前先遮盖。
+    static String maskCredentials(String text) {
+        return text.replaceAll("(?i)sk-[a-z0-9_-]{16,}", "[已隐藏]").replace("\0", "");
+    }
+
     private static String label(String value) {
         if (value == null) return "";
-        String text = value.replaceAll("[\\p{Cntrl}\\p{Cf}]", "").strip();
+        String text = maskCredentials(value).replaceAll("[\\p{Cntrl}\\p{Cf}]", "").strip();
         return text.substring(0, Math.min(text.length(), 64));
     }
 }
