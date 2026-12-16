@@ -1190,6 +1190,90 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void analysisStreamCancelsOnlyMatchingTurnAndDetectsDisconnect() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("stream-member@example.com", userRoleId);
+        createAccount("stream-other@example.com", userRoleId);
+        var account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "");
+        configureInventoryGateway();
+        try (Browser member = new Browser(); Browser other = new Browser()) {
+            member.login("stream-member@example.com");
+            other.login("stream-other@example.com");
+            String root = "/manyibao-accounts/" + account.id();
+            String url = createHistoryLedger(member, root) + "/analysis/stream?version=0";
+            String history = root + "/ai/inventory/conversations/";
+            assertThat(member.request("POST", url, null, false).status()).isEqualTo(403);
+            assertThat(other.request("POST", url, null, true).status()).isEqualTo(404);
+            var local = member.analysisStream(url);
+            try (var body = local.body()) {
+                assertThat(local.statusCode()).isEqualTo(200);
+                assertThat(local.headers().firstValue("X-Accel-Buffering")).contains("no");
+                assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                        .containsSubsequence("event:start", "event:done", "notice");
+            }
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            var stopped = new CountDownLatch(2);
+            doAnswer(call -> {
+                AiConversationService.Pending pending = call.getArgument(0);
+                java.util.function.Consumer<String> sink = call.getArgument(1);
+                reactor.core.publisher.Mono<Void> cancel = call.getArgument(2);
+                sink.accept("部分解读");
+                int number = calls.incrementAndGet();
+                if (number <= 2) {
+                    cancel.block(Duration.ofSeconds(15));
+                    stopped.countDown();
+                }
+                if (number == 3) return new AnalysisReport(pending.facts(), "", "模型中断", true);
+                return new AnalysisReport(pending.facts(), "完整解读", "", false);
+            }).when(analysisService).stream(any(), any(), any());
+            String conversation;
+            String cancel;
+            try (var lines = member.analysisLines(url)) {
+                var start = firstAnalysisDelta(lines);
+                conversation = start.path("conversationId").asString();
+                cancel = history + conversation + "/streams/" + start.path("requestId").asString() + "/cancel";
+                assertThat(other.request("POST", cancel, null, true).status()).isEqualTo(204);
+                assertThat(member.request("POST", cancel, null, false).status()).isEqualTo(403);
+                assertThat(member.request("GET", history + conversation, null, false).raw()).contains("RUNNING");
+                assertThat(member.request("POST", cancel, null, true).status()).isEqualTo(204);
+                assertThat(member.request("POST", cancel, null, true).status()).isEqualTo(204);
+                assertThat(lines.lines().toList()).doesNotContain("event:done");
+            }
+            var cancelled = member.request("GET", history + conversation, null, false);
+            assertThat(cancelled.raw()).contains("CANCELLED").doesNotContain("部分解读", "完整解读");
+            String follow = url + "&conversationId=" + conversation;
+            try (var lines = member.analysisLines(follow)) {
+                firstAnalysisDelta(lines);
+                assertThat(member.request("POST", cancel, null, true).status()).isEqualTo(204);
+                assertThat(member.request("GET", history + conversation, null, false).raw()).contains("RUNNING");
+                // 不调用本轮取消接口，直接断开 HTTP 响应。
+            }
+            assertThat(stopped.await(10, TimeUnit.SECONDS)).isTrue();
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(member.request("GET", history + conversation, null, false).raw()).doesNotContain("RUNNING"));
+            try (var body = member.analysisStream(follow).body()) {
+                assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                        .containsSubsequence("event:delta", "event:error", "模型中断").doesNotContain("event:done");
+            }
+            try (var body = member.analysisStream(follow).body()) {
+                assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                        .containsSubsequence("event:delta", "event:done", "完整解读");
+            }
+            var finalHistory = member.request("GET", history + conversation, null, false);
+            assertThat(finalHistory.raw()).contains("FAILED", "CANCELLED", "SUCCEEDED").doesNotContain("部分解读");
+        }
+    }
+
+    private JsonNode firstAnalysisDelta(java.io.BufferedReader lines) throws Exception {
+        assertThat(lines.readLine()).isEqualTo("event:start");
+        var start = JSON.readTree(lines.readLine().substring("data:".length()));
+        assertThat(lines.readLine()).isEmpty();
+        assertThat(lines.readLine()).isEqualTo("event:delta");
+        assertThat(lines.readLine()).contains("部分解读");
+        return start;
+    }
+
+    @Test
     void aiHistoryIsScopedPagedAndRemovedWithItsSource() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("history-owner@example.com", userRoleId);
@@ -2998,6 +3082,12 @@ class WallaceWhocoolApplicationTests {
                     + analysis.body().path("conversationId").asString();
             assertThat(owner.request("GET", conversation, null, false).raw()).contains("腌制消耗", "LOCAL");
             assertThat(other.request("GET", conversation, null, false).status()).isEqualTo(404);
+            var stream = owner.analysisStream(recordPath + "/analysis/stream?version=0");
+            try (var body = stream.body()) {
+                assertThat(stream.statusCode()).isEqualTo(200);
+                assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                        .containsSubsequence("event:start", "腌制消耗", "event:done", "notice");
+            }
             assertThat(other.request("POST", openPath, null, true).status()).isEqualTo(404);
             assertThat(owner.request("POST", openPath, null, false).status()).isEqualTo(403);
             assertThat(owner.request("GET", recordPath, null, false).status()).isEqualTo(200);
@@ -3424,6 +3514,20 @@ class WallaceWhocoolApplicationTests {
 
         Response request(String method, String path, Object body, boolean csrf) throws Exception {
             return request(method, path, body, csrf, false);
+        }
+
+        java.io.BufferedReader analysisLines(String path) throws Exception {
+            return new java.io.BufferedReader(new java.io.InputStreamReader(analysisStream(path).body(),
+                    java.nio.charset.StandardCharsets.UTF_8));
+        }
+
+        HttpResponse<java.io.InputStream> analysisStream(String path) throws Exception {
+            var csrf = request("GET", "/auth/csrf", null, false).body();
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                    .timeout(Duration.ofSeconds(10)).header("Accept", "text/event-stream, application/json")
+                    .header(csrf.path("headerName").asString(), csrf.path("token").asString())
+                    .POST(HttpRequest.BodyPublishers.noBody()).build();
+            return client.send(request, HttpResponse.BodyHandlers.ofInputStream());
         }
 
         HttpResponse<java.io.InputStream> backgroundEvents() throws Exception {

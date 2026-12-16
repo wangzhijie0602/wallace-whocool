@@ -10,6 +10,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindException;
 import org.springframework.web.ErrorResponse;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -23,6 +24,12 @@ import org.springframework.web.servlet.HandlerMapping;
 public class ApiExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
     private static final ApiError INVALID_REQUEST = new ApiError("INVALID_REQUEST", "请求格式或字段不符合要求");
+
+    // 异步连接已不可写，不能再向已提交的 SSE 响应追加 JSON 错误。
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    void disconnected() {
+        log.debug("异步响应连接已断开");
+    }
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> businessError(ApiException error) {

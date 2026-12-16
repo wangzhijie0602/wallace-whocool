@@ -1430,12 +1430,55 @@ for (const width of [1280, 320]) {
     await trigger.click()
     const dialog = page.getByRole('dialog', { name: '盘点差异分析' })
     await page.route('**/api/auth/me', route => route.fulfill({ json: { ...user, permissions: ['inventory:access'] } }))
-    await page.route('**/analysis?version=0', route => route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }))
+    await page.route('**/analysis/stream?version=0', route => route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }))
     await dialog.getByRole('button', { name: '开始分析' }).click()
     await expect(trigger).toHaveCount(0)
     await expect(dialog).toBeHidden()
     await expect(page.getByRole('textbox', { name: '第1行 鸡肉A 进货', exact: true })).toBeEditable()
     expect(await page.evaluate(() => window.document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+
+  test(`盘点分片显示并停止生成（${width}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 })
+    const state = await setup(page)
+    const ledger = state.books.get(11)![0]!
+    let cancels = 0
+    await page.route('**/ai/inventory/conversations/session/streams/request/cancel', route => {
+      expect(route.request().headers()['x-csrf-token']).toBeTruthy()
+      expect(route.request().method()).toBe('POST')
+      cancels++
+      return route.fulfill({ status: 204 })
+    })
+    await page.addInitScript(() => {
+      const original = window.fetch
+      window.fetch = async (input, init) => {
+        const request = new Request(input, init)
+        if (!request.url.includes('/analysis/stream')) return original(input, init)
+        const start = { conversationId: 'session', requestId: 'request',
+          facts: { period: '2026-10', metrics: [], details: ['本地差异'] } }
+        const bytes = new TextEncoder().encode(`event: start\r\ndata: ${JSON.stringify(start)}\r\n\r\n:ping\n\n` +
+          'event:delta\ndata:{"text":"首段"}\n\nevent:delta\ndata:{"text":"解读"}\n\n')
+        const stream = new ReadableStream({
+          start(controller) {
+            for (const byte of bytes) controller.enqueue(Uint8Array.of(byte))
+            request.signal.addEventListener('abort', () => controller.error(new DOMException('取消', 'AbortError')))
+          },
+        })
+        return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+    })
+    await page.goto(`/inventory/accounts/11/ledgers/${ledger.id}`)
+    await page.getByRole('button', { name: 'AI 分析' }).click()
+    const dialog = page.getByRole('dialog', { name: '盘点差异分析' })
+    await dialog.getByRole('button', { name: '开始分析' }).click()
+    await expect(dialog).toContainText('首段解读')
+    await dialog.getByRole('button', { name: '停止生成' }).click()
+    await expect(dialog).toContainText('已停止生成')
+    await expect(dialog).toContainText('本地差异')
+    await expect(dialog).not.toContainText('首段解读')
+    await expect.poll(() => cancels).toBe(1)
+    await expect(dialog.getByRole('button', { name: '重试' })).toBeEnabled()
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
   })
 
   test(`盘点 AI 分析只提交已保存版本并可重试（${width}）`, async ({ page }, info) => {
@@ -1444,19 +1487,22 @@ for (const width of [1280, 320]) {
     const ledger = state.books.get(11)![0]!
     let calls = 0
     const conversationId = '3a435a46-7cf6-4752-b62c-9bebb709c2ff'
-    await page.route(`**/api/manyibao-accounts/11/inventory/ledgers/${ledger.id}/analysis?version=0*`, route => {
+    await page.route(`**/api/manyibao-accounts/11/inventory/ledgers/${ledger.id}/analysis/stream?version=0*`, route => {
       expect(new URL(route.request().url()).searchParams.get('conversationId')).toBe(calls === 2 ? conversationId : null)
       expect(route.request().method()).toBe('POST')
       expect(route.request().postData()).toBeFalsy()
       expect(route.request().headers()['x-csrf-token']).toBeTruthy()
       if (++calls === 1) return route.fulfill({ status: 503, json: { message: '分析服务繁忙' } })
-      return route.fulfill({ json: {
+      const result = {
         facts: { period: ledger.inventoryDate, metrics: ['物料行数', '负差异', '正差异', '无法计算']
           .map((label, i) => ({ label, value: [12, 2, 1, 0][i] })),
         details: ['鸡肉A · 应存 90千克，调整后现存 83千克，报废 2千克，调整后差异 -5千克'] },
         conversationId,
         analysis: calls === 3 ? '追问结果，先核对调拨单。' : '主要发现\n鸡肉A 存在负差异。\n建议核对\n请复核调拨记录和实际盘点数。', notice: '', retryable: false,
-      } })
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body:
+        `event:start\ndata:${JSON.stringify({ ...result, requestId: 'request' })}\n\n` +
+        `event:done\ndata:${JSON.stringify(result)}\n\n` })
     })
     await page.goto(`/inventory/accounts/11/ledgers/${ledger.id}`)
     const trigger = page.getByRole('button', { name: 'AI 分析' })

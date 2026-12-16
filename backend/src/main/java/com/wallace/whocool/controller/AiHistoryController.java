@@ -3,6 +3,7 @@ package com.wallace.whocool.controller;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
 import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.AiConversationService;
+import com.wallace.whocool.service.AiStreamService;
 import com.wallace.whocool.vo.AiHistory.Detail;
 import com.wallace.whocool.vo.AiHistory.Summary;
 import com.wallace.whocool.vo.PageView;
@@ -21,8 +22,10 @@ import org.springframework.web.bind.annotation.*;
 @PreAuthorize("hasAuthority('ai:use') and hasAuthority(#module + ':access')")
 public class AiHistoryController {
     private final AiConversationService conversations;
+    private final AiStreamService streams;
 
-    public AiHistoryController(AiConversationService conversations) {
+    public AiHistoryController(AiConversationService conversations, AiStreamService streams) {
+        this.streams = streams;
         this.conversations = conversations;
     }
 
@@ -44,6 +47,15 @@ public class AiHistoryController {
             @RequestParam(defaultValue = "20") @Positive @Max(100) int size) {
         var result = conversations.detail(new Scope(user.id(), accountId, module), id, page, size);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    /** 只停止当前用户指定会话的本轮请求。无匹配、重复取消或已结束均返回 204。 */
+    @PostMapping("/{id}/streams/{requestId}/cancel")
+    public ResponseEntity<Void> cancel(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable String module,
+            @PathVariable UUID id, @PathVariable UUID requestId) {
+        streams.cancel(new Scope(user.id(), accountId, module), id, requestId);
+        return ResponseEntity.noContent().build();
     }
 
     /** 删除指定会话；无权访问的账号或会话返回 404。 */

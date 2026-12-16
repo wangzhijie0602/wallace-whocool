@@ -300,14 +300,16 @@ for (const width of [1280, 320]) {
         record: { id, startDate: date, endDate: date, name: '周末腌制消耗', version: 3, lineCount: 1, savedAt: date },
         report: { items: [{ name: '辣肉', unit: '包', rule: '25 片 / 包' }], days: [{ date, cached: true, quantities: ['3.2'] }], issues: [], details: [] },
       } })
-      if (url.pathname === path + '/analysis') {
+      if (url.pathname === path + '/analysis/stream') {
         expect(url.searchParams.get('version')).toBe('3')
         expect(route.request().headers()['x-csrf-token']).toBe('csrf')
-        return route.fulfill({ json: {
+        const result = {
+          conversationId: id,
           facts: { period: date, metrics: ['有销售天数', '无销售天数', '非零品类', '待核对销售']
             .map((label, i) => ({ label, value: [1, 0, 1, 0][i] })), details: ['辣肉（包）· 合计 3.2，日均 3.2，最高 3.2（2026-10-24）'] },
           analysis: '', notice: '尚未配置 DeepSeek，当前仅展示本地统计。', retryable: false,
-        } })
+        }
+        return route.fulfill({ contentType: 'text/event-stream', body: `event:done\ndata:${JSON.stringify(result)}\n\n` })
       }
       return route.fulfill({ status: 404 })
     })

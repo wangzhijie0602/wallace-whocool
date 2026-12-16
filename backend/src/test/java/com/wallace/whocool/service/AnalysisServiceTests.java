@@ -1,6 +1,14 @@
 package com.wallace.whocool.service;
 
 import com.sun.net.httpserver.HttpServer;
+import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import com.wallace.whocool.vo.AnalysisReport;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import com.wallace.whocool.vo.AiHistory.Turn;
 import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.MarinadeModels;
@@ -39,6 +47,80 @@ class AnalysisServiceTests {
                 List.of(new MarinadeModels.Day(day, true, null), new MarinadeModels.Day(day.plusDays(1), true, List.of("10")),
                         new MarinadeModels.Day(day.plusDays(2), true, List.of("0")),
                         new MarinadeModels.Day(day.plusDays(3), true, List.of("-1"))), List.of(), List.of()));
+    }
+
+    @Test
+    void streamingDeepSeekReleasesSlotsOnCancelAndRejectsTruncation() throws Exception {
+        var receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var requests = new AtomicInteger();
+        var release = new CountDownLatch(1);
+        var request = new AtomicReference<String>();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            receiver.setExecutor(executor);
+            receiver.createContext("/", exchange -> {
+                try (exchange) {
+                    int index = requests.incrementAndGet();
+                    request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                    exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                    exchange.sendResponseHeaders(200, 0);
+                    var output = exchange.getResponseBody();
+                    output.write(chunk("第一段", null));
+                    output.flush();
+                    if (index <= 4) {
+                        try {
+                            release.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    output.write(chunk("第二段sk-", null));
+                    output.write(chunk("a".repeat(32) + "。", index == 5 ? "stop" : "length"));
+                    output.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
+                }
+            });
+            receiver.start();
+            try {
+                var builder = DeepSeekApi.builder().baseUrl("http://127.0.0.1:" + receiver.getAddress().getPort());
+                var service = new AnalysisService(json, "fixture-key", "deepseek-v4-pro", true, builder);
+                var facts = AnalysisFacts.inventory(ledger());
+                var first = new CountDownLatch(4);
+                var stop = Sinks.<Void>empty();
+                var jobs = new java.util.ArrayList<java.util.concurrent.Future<AnalysisReport>>();
+                for (int i = 1; i <= 4; i++) {
+                    var pending = new AiConversationService.Pending(new Scope(i, 1, "inventory"), facts,
+                            UUID.randomUUID(), 1, "盘点复核", List.of());
+                    jobs.add(executor.submit(() -> service.stream(pending, text -> first.countDown(), stop.asMono())));
+                }
+                assertThat(first.await(8, TimeUnit.SECONDS)).isTrue();
+                assertThat(json.readTree(request.get()).path("stream").asBoolean()).isTrue();
+                assertThat(service.generate(1, facts, "盘点", List.of()).notice()).contains("进行");
+                assertThat(service.generate(5, facts, "盘点", List.of()).notice()).contains("繁忙");
+                stop.tryEmitEmpty();
+                stop.tryEmitEmpty();
+                for (var job : jobs) assertThat(job.get(3, TimeUnit.SECONDS).analysis()).isEmpty();
+                var pending = new AiConversationService.Pending(new Scope(1, 1, "inventory"), facts,
+                        UUID.randomUUID(), 1, "盘点复核", List.of());
+                var text = new StringBuilder();
+                var result = service.stream(pending, text::append, Mono.never());
+                assertThat(result.analysis()).isEqualTo("第一段第二段[已隐藏]。");
+                assertThat(text.toString()).isEqualTo(result.analysis());
+                var truncated = service.stream(pending, ignored -> { }, Mono.never());
+                assertThat(truncated.analysis()).isEmpty();
+                assertThat(truncated.retryable()).isTrue();
+                assertThat(requests.get()).isEqualTo(6);
+            } finally {
+                release.countDown();
+                receiver.stop(0);
+            }
+        }
+    }
+
+    private byte[] chunk(String text, String finish) {
+        String reason = finish == null ? "null" : "\"" + finish + "\"";
+        return """
+                data: {"id":"demo","model":"deepseek-v4-pro","object":"chat.completion.chunk","created":123,"choices":[{"index":0,"delta":{"role":"assistant","content":"%s"},"finish_reason":%s}]}
+
+                """.formatted(text, reason).getBytes(StandardCharsets.UTF_8);
     }
 
     @Test

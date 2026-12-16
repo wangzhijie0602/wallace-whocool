@@ -26,6 +26,12 @@ public class CurrentUserFilter extends OncePerRequestFilter {
         this.access = access;
     }
 
+    /** SSE 结束时容器会重新分派到原业务路径。必须重新装载权限，否则响应已提交后会被拒绝。 */
+    @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {

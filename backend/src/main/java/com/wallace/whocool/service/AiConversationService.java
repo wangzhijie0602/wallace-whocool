@@ -40,31 +40,44 @@ public class AiConversationService {
         this.json = json;
     }
 
-    private record Pending(UUID id, long message, String question, List<Turn> context) { }
+    /** 一轮分析的服务端快照。消息主键只在服务内使用，隔离同一会话的不同请求。 */
+    public record Pending(Scope scope, Facts facts, UUID id, long message, String question, List<Turn> context) { }
 
-    /** 分析已授权台账。会话标识为空时新建，否则只可续问同一台账。 */
-    public AnalysisReport inventory(long owner, InventoryModels.Ledger ledger, UUID conversationId) {
-        return generate(new Scope(owner, ledger.accountId(), "inventory"), ledger.id(), ledger.version(),
-                AnalysisFacts.inventory(ledger), conversationId, "哪些物料值得优先复核？");
+    /** 校验并登记已授权台账的本轮请求。会话标识为空时新建。 */
+    public Pending inventory(long owner, InventoryModels.Ledger ledger, UUID conversationId) {
+        var scope = new Scope(owner, ledger.accountId(), "inventory");
+        var facts = AnalysisFacts.inventory(ledger);
+        return transactions.execute(tx -> start(scope, ledger.id(), ledger.version(), facts,
+                conversationId, "哪些物料值得优先复核？"));
     }
 
-    /** 分析已授权腌制记录。配方变化导致统计不同时必须新建会话。 */
-    public AnalysisReport marinade(long owner, long account, MarinadeModels.SavedReport saved, UUID conversationId) {
-        return generate(new Scope(owner, account, "marinade"), saved.record().id().toString(), saved.record().version(),
-                AnalysisFacts.marinade(saved), conversationId, "哪些品类的消耗波动值得关注？");
+    /** 校验并登记已授权的腌制分析，配方导致统计变化时必须新建会话。 */
+    public Pending marinade(long owner, long account, MarinadeModels.SavedReport saved, UUID conversationId) {
+        var scope = new Scope(owner, account, "marinade");
+        var facts = AnalysisFacts.marinade(saved);
+        return transactions.execute(tx -> start(scope, saved.record().id().toString(), saved.record().version(),
+                facts, conversationId, "哪些品类的消耗波动值得关注？"));
     }
 
-    private AnalysisReport generate(Scope scope, String record, long version, Facts facts, UUID conversationId,
-            String question) {
-        // 两个短事务之间不持有数据库连接或行锁。删除会话后，迟到的响应不能重建历史。
-        Pending pending = transactions.execute(tx -> start(scope, record, version, facts, conversationId, question));
-        var report = analysis.generate(scope.owner(), facts, pending.question(), pending.context());
+    /** 保留原 JSON 调用。模型请求始终在登记事务提交后执行。 */
+    public AnalysisReport generate(Pending pending) {
+        var report = analysis.generate(pending.scope().owner(), pending.facts(), pending.question(), pending.context());
+        return finish(pending, report);
+    }
+
+    /** 已删除或已结束的消息不能被迟到的模型响应覆盖。 */
+    AnalysisReport finish(Pending pending, AnalysisReport report) {
         String status = report.retryable() ? "FAILED" : "LOCAL";
         if (!report.analysis().isEmpty()) status = "SUCCEEDED";
         String answer = report.analysis().isEmpty() ? report.notice() : report.analysis();
         int changed = history.finish(pending.id(), pending.message(), status, answer);
         if (changed == 0) throw conflict("会话已删除或生成已中断，请刷新后重试。");
-        return new AnalysisReport(facts, report.analysis(), report.notice(), report.retryable(), pending.id());
+        return new AnalysisReport(pending.facts(), report.analysis(), report.notice(), report.retryable(), pending.id());
+    }
+
+    // 取消时不保存半截回答，重复取消或已完成时不再修改状态。
+    void cancel(Pending pending) {
+        history.finish(pending.id(), pending.message(), "CANCELLED", "生成已停止。");
     }
 
     private Pending start(Scope scope, String record, long version, Facts facts, UUID conversationId, String question) {
@@ -86,7 +99,7 @@ public class AiConversationService {
         }
         Long message = history.begin(id, question);
         if (message == null) throw conflict("本会话已有分析正在进行。");
-        return new Pending(id, message, question, context);
+        return new Pending(scope, facts, id, message, question, context);
     }
 
     /** 按最近活动时间倒序分页，同一快照下读取总数与列表。 */

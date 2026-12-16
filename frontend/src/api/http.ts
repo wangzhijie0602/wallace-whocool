@@ -22,9 +22,13 @@ http.interceptors.request.use(async (request) => {
 
 http.interceptors.response.use(
   (response) => response,
-  (error: unknown) => {
+  async (error: unknown) => {
     if (!axios.isAxiosError<{ code?: unknown }>(error)) return Promise.reject(error)
 
+    // 流式接口在建立连接前仍返回普通 JSON 错误，先解析才能复用撤权刷新与错误提示。
+    if (error.response && error.config?.responseType === 'stream' && error.response.data instanceof ReadableStream) {
+      error.response.data = await new Response(error.response.data).json().catch(() => ({}))
+    }
     const status = error.response?.status
     const requestUrl = error.config?.url ?? ''
     if (status === 401 && !['/auth/login', '/auth/me'].includes(requestUrl)) {

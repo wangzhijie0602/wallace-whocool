@@ -21,6 +21,17 @@ const error = ref('')
 const report = ref<AnalysisReport>()
 let pending: AbortController | undefined
 
+function stop() {
+  pending?.abort()
+  pending = undefined
+  loading.value = false
+  if (report.value) {
+    report.value = { ...report.value, analysis: '', notice: '已停止生成，未完成的解读不会用于追问。', retryable: true }
+  } else {
+    error.value = '已停止生成。'
+  }
+}
+
 function reset() {
   pending?.abort()
   pending = undefined
@@ -38,15 +49,22 @@ onBeforeUnmount(reset)
 async function generate() {
   if (!allowed.value || props.disabled || pending) return
   const controller = new AbortController()
+  const previous = report.value
   pending = controller
   loading.value = true
   error.value = ''
   try {
     const data = await analyzeRecord(props.kind, props.accountId, props.record.id, props.record.version,
-      controller.signal, report.value?.conversationId)
+      controller.signal, partial => {
+        if (pending === controller) report.value = partial
+      }, previous?.conversationId)
     if (pending === controller) report.value = data
   } catch (cause) {
-    if (pending === controller) error.value = errorMessage(cause)
+    if (pending === controller) {
+      if (report.value && report.value !== previous) {
+        report.value = { ...report.value, analysis: '', notice: '分析连接已中断，请重试。', retryable: true }
+      } else error.value = errorMessage(cause)
+    }
   } finally {
     if (pending === controller) {
       pending = undefined
@@ -90,11 +108,12 @@ async function generate() {
         </section>
       </template>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <p v-if="loading" role="status">正在分析已保存的数据…</p>
+      <p v-if="loading" role="status">{{ report?.analysis ? '正在生成解读…' : '正在分析已保存的数据…' }}</p>
     </div>
     <template #footer>
-      <ElButton @click="reset">{{ loading ? '停止等待' : '关闭' }}</ElButton>
-      <ElButton v-if="!report || report.retryable || (report.analysis && report.conversationId)" type="primary" :loading="loading" @click="generate">
+      <ElButton v-if="loading" @click="stop">停止生成</ElButton>
+      <ElButton v-else @click="reset">关闭</ElButton>
+      <ElButton v-if="!loading && (!report || report.retryable || report.analysis)" type="primary" @click="generate">
         {{ report?.analysis ? '追问核对步骤' : report || error ? '重试' : '开始分析' }}
       </ElButton>
     </template>
