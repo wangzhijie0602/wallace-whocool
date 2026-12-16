@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
-import { analyzeRecord, type AnalysisKind, type AnalysisReport } from '../api/analysis'
-import { errorMessage } from '../api/errors'
+import type { AnalysisKind } from '../api/analysis'
+import { useAnalysisRun } from '../composables/useAnalysisRun'
 import { useAuthStore } from '../stores/auth'
 
 const props = defineProps<{
@@ -16,61 +16,20 @@ const inventory = computed(() => props.kind === 'inventory')
 const allowed = computed(() => auth.can('ai:use') && auth.can(inventory.value ? 'inventory:access' : 'marinade:access'))
 const title = computed(() => inventory.value ? '盘点差异分析' : '腌制消耗分析')
 const open = ref(false)
-const loading = ref(false)
-const error = ref('')
-const report = ref<AnalysisReport>()
-let pending: AbortController | undefined
-
-function stop() {
-  pending?.abort()
-  pending = undefined
-  loading.value = false
-  if (report.value) {
-    report.value = { ...report.value, analysis: '', notice: '已停止生成，未完成的解读不会用于追问。', retryable: true }
-  } else {
-    error.value = '已停止生成。'
-  }
-}
+const run = useAnalysisRun()
+const { loading, error, report, stop } = run
 
 function reset() {
-  pending?.abort()
-  pending = undefined
-  loading.value = false
-  report.value = undefined
-  error.value = ''
+  run.reset()
   open.value = false
 }
 
 // 撤权或切换用户、门店和记录时立即丢弃旧结果，避免迟到响应覆盖当前分析。
 watch([allowed, () => auth.user?.id, () => props.accountId, () => props.kind, () => props.record.id, () => props.record.version,
   () => props.disabled], reset, { flush: 'sync' })
-onBeforeUnmount(reset)
 
-async function generate() {
-  if (!allowed.value || props.disabled || pending) return
-  const controller = new AbortController()
-  const previous = report.value
-  pending = controller
-  loading.value = true
-  error.value = ''
-  try {
-    const data = await analyzeRecord(props.kind, props.accountId, props.record.id, props.record.version,
-      controller.signal, partial => {
-        if (pending === controller) report.value = partial
-      }, previous?.conversationId)
-    if (pending === controller) report.value = data
-  } catch (cause) {
-    if (pending === controller) {
-      if (report.value && report.value !== previous) {
-        report.value = { ...report.value, analysis: '', notice: '分析连接已中断，请重试。', retryable: true }
-      } else error.value = errorMessage(cause)
-    }
-  } finally {
-    if (pending === controller) {
-      pending = undefined
-      loading.value = false
-    }
-  }
+function generate() {
+  if (allowed.value && !props.disabled) void run.generate(props.kind, props.accountId, props.record)
 }
 </script>
 

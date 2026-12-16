@@ -7,6 +7,7 @@ import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 import ManyibaoAccountDialog from '../components/ManyibaoAccountDialog.vue'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
+import AiAssistant from '../components/AiAssistant.vue'
 import BackgroundTaskBell from '../components/BackgroundTaskBell.vue'
 import HomeIcon from '../components/HomeIcon.vue'
 import { errorMessage } from '../api/errors'
@@ -19,6 +20,8 @@ const props = defineProps<{ beforeStoreChange?: () => Promise<boolean> }>()
 const router = useRouter()
 const route = useRoute()
 const standaloneDetail = computed(() => route.meta.standaloneDetail === true)
+// 独立详情页可能从另一门店的新标签打开，不能复用工作区上次选择的账号。
+const assistantAccount = computed(() => standaloneDetail.value ? Number(route.params.accountId) : stores.selectedAccount?.id)
 const siteIcon = `${import.meta.env.BASE_URL}favicon.svg`
 // 悬停只用于宽屏且支持悬停的设备，窄屏和触屏始终使用点按。
 const hoverNavigation = useMediaQuery('(min-width: 761px) and (hover: hover)')
@@ -132,6 +135,8 @@ async function accountAction(command: string) {
             </ElDropdownMenu>
           </template>
         </ElDropdown>
+        <AiAssistant v-if="auth.user && assistantAccount && auth.can('ai:use') && (auth.can('inventory:access') || auth.can('marinade:access'))"
+          :key="auth.user.id" :account-id="assistantAccount" :standalone="standaloneDetail" @change-store="changeStore" />
         <BackgroundTaskBell v-if="auth.user" :key="auth.user.id" />
         <ElDropdown ref="profileDropdown" trigger="click" placement="bottom-end" popper-class="header-profile-popper" :show-arrow="false" :disabled="leaving" @command="accountAction">
           <ElButton class="profile-menu-trigger" aria-label="账号菜单" :title="auth.user?.username" :disabled="leaving" @keydown.esc.stop="profileDropdown?.handleClose()">
