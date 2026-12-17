@@ -32,6 +32,7 @@ const groups = [
     items: [
       { label: '用户管理', name: 'users', icon: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4m-4-7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm3-4a4 4 0 0 1 0 8' },
       { label: '角色管理', name: 'roles', icon: 'M12 22s7-3 7-9V6l-7-3-7 3v7c0 6 7 9 7 9Zm-3-10 2 2 4-4' },
+      { label: 'AI 调用设置', name: 'ai-settings', icon: 'M4 6h8m4 0h4M4 12h3m4 0h9M4 18h9m4 0h3M14 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4M15 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4' },
       { label: '货物资料', name: 'catalog', icon: 'M3 4h18v5H3zM5 9v11h14V9m-9 4h4' },
     ],
   },

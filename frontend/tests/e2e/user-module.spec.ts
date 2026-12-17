@@ -515,3 +515,63 @@ test('超级管理员可在个人主页修改用户名并重新登录', async ({
   await expect(page).toHaveURL('/login')
   expect(mutations[0]?.body).toEqual({ username: 'renamed-owner', currentPassword: 'Current-password-42!' })
 })
+
+for (const width of [1280, 320]) {
+  test('超级管理员调整 AI 调用设置并处理并发编辑 ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 })
+    await setup(page)
+    let settings = { dailyLimit: 100, userConcurrency: 1, instanceConcurrency: 4, maxTokens: 900, resetMinute: 0, version: 0 }
+    await page.route('**/api/admin/ai-settings', async route => {
+      if (route.request().method() === 'PUT') {
+        const input = route.request().postDataJSON()
+        if (input.version !== settings.version)
+          return route.fulfill({ status: 409, json: { message: '设置已在其他窗口修改，请重新加载后再保存。' } })
+        settings = { ...input, version: settings.version + 1 }
+      }
+      await route.fulfill({ json: settings })
+    })
+    await page.goto('/')
+    await page.locator('.home-directory').getByRole('link', { name: 'AI 调用设置' }).click()
+    const save = page.getByRole('button', { name: '保存设置' })
+    await expect(page.getByLabel('每人每日调用次数')).toHaveValue('100')
+    await expect(save).toBeDisabled()
+    await page.getByLabel('每人并发上限').fill('5')
+    await expect(page.getByText('每人并发上限不能超过单实例并发上限。')).toBeVisible()
+    await expect(save).toBeDisabled()
+    await page.getByRole('button', { name: '放弃修改' }).click()
+    await expect(page.getByLabel('每人并发上限')).toHaveValue('1')
+    await page.getByLabel('每人每日调用次数').fill('60')
+    await page.getByLabel('每日重置时间').fill('06:30')
+    await page.getByLabel('每人并发上限').fill('2')
+    await page.getByLabel('单实例并发上限').fill('6')
+    await page.getByLabel('单次最大输出').fill('1200')
+    await expect(page.getByText(/修改重置时间会立即/)).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await save.click()
+    await expect(page.getByText(/设置已保存/)).toBeVisible()
+    expect(settings).toEqual({ dailyLimit: 60, userConcurrency: 2, instanceConcurrency: 6, maxTokens: 1200, resetMinute: 390, version: 1 })
+    await page.reload()
+    await expect(page.getByLabel('每日重置时间')).toHaveValue('06:30')
+    settings = { ...settings, version: 2, dailyLimit: 50 }
+    await page.getByLabel('每人每日调用次数').fill('70')
+    await save.click()
+    await expect(page.getByText(/设置已在其他窗口修改/)).toBeVisible()
+    await page.getByRole('button', { name: '重新加载' }).click()
+    await expect(page.getByLabel('每人每日调用次数')).toHaveValue('50')
+    await page.screenshot({ path: test.info().outputPath('ai-settings.png'), fullPage: true })
+  })
+}
+
+test('普通管理员无法打开 AI 调用设置', async ({ page }) => {
+  await setup(page, manager)
+  let requested = false
+  await page.route('**/api/admin/ai-settings', route => {
+    requested = true
+    return route.abort()
+  })
+  await page.goto('/ai-settings')
+  await expect(page).toHaveURL('/')
+  await expect(page.locator('.home-directory')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'AI 调用设置' })).toHaveCount(0)
+  expect(requested).toBe(false)
+})

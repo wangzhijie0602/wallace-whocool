@@ -140,6 +140,12 @@ const router = createRouter({
       component: () => import('../views/RolesView.vue'),
       meta: { requiresAuth: true, superAdminOnly: true, permissionLabel: '角色管理' },
     },
+    {
+      path: '/ai-settings',
+      name: 'ai-settings',
+      component: () => import('../views/AiSettingsView.vue'),
+      meta: { requiresAuth: true, superAdminOnly: true, permissionLabel: 'AI 调用设置' },
+    },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

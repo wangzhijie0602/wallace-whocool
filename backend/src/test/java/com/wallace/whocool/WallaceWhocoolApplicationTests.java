@@ -29,6 +29,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import com.wallace.whocool.mapper.AiUsageMapper;
+import com.wallace.whocool.service.AiSettingsService;
+import com.wallace.whocool.vo.AiSettings;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -81,6 +85,9 @@ class WallaceWhocoolApplicationTests {
 
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private org.apache.ibatis.session.SqlSessionFactory sessions;
+    @Autowired private AiUsageMapper aiUsage;
+    @Autowired private AiSettingsService aiSettings;
     @Autowired private com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper businessCacheMapper;
     @Autowired private BackgroundTaskService tasks;
     @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
@@ -137,6 +144,7 @@ class WallaceWhocoolApplicationTests {
         assertThat(access.findRolePermissions(access.findRoleByCode("SUPER_ADMIN").id())).isEmpty();
         jdbc.update("DELETE FROM spring_session");
         jdbc.update("DELETE FROM app_user_roles");
+        jdbc.execute("TRUNCATE ai_settings");
         jdbc.execute("TRUNCATE app_users CASCADE");
         jdbc.execute("TRUNCATE manyibao_business_cache");
         jdbc.update("DELETE FROM app_roles WHERE code NOT IN ('ADMIN', 'SUPER_ADMIN', 'USER')");
@@ -1294,7 +1302,8 @@ class WallaceWhocoolApplicationTests {
             doAnswer(call -> {
                 contexts.add(call.getArgument(3));
                 return new AnalysisReport(call.getArgument(1), "复核第" + contexts.size() + "轮", "", false);
-            }).when(analysisService).generate(eq(owner), any(), anyString(), any());
+            }).when(analysisService).generate(argThat(scope -> scope.owner() == owner),
+                    any(), anyString(), any());
             var initial = member.request("POST", url, null, true);
             assertThat(initial.status()).isEqualTo(200);
             String id = initial.body().path("conversationId").asString();
@@ -1357,6 +1366,114 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void onlySuperAdminCanReadAndChangeLiveAiLimits() throws Exception {
+        String path = "/admin/ai-settings";
+        createAccount("settings-manager@example.com", adminRoleId);
+        var limits = Map.of("dailyLimit", 7, "userConcurrency", 2, "instanceConcurrency", 5,
+                "maxTokens", 600, "resetMinute", 390, "version", 0);
+        try (Browser manager = new Browser(); Browser admin = new Browser()) {
+            manager.login("settings-manager@example.com");
+            admin.login("admin");
+            assertThat(manager.request("GET", path, null, false).status()).isEqualTo(403);
+            assertThat(manager.request("PUT", path, limits, true).status()).isEqualTo(403);
+            assertThat(admin.request("GET", path, null, false).body().path("version").asInt()).isZero();
+            assertThat(admin.request("PUT", path, limits, false).status()).isEqualTo(403);
+            var invalid = new java.util.HashMap<>(limits);
+            invalid.put("userConcurrency", 6);
+            assertThat(admin.request("PUT", path, invalid, true).status()).isEqualTo(400);
+            invalid.put("resetMinute", 1440);
+            invalid.put("userConcurrency", 1);
+            assertThat(admin.request("PUT", path, invalid, true).status()).isEqualTo(400);
+            var saved = admin.request("PUT", path, limits, true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("version").asInt()).isOne();
+            assertThat(aiSettings.get(adminId).dailyLimit()).isEqualTo(7);
+            // 同一事务可读取自己的修改，但回滚后其他请求仍须看到原配置。
+            transactions.executeWithoutResult(status -> {
+                aiSettings.save(adminId, new AiSettings(99, 2, 5, 600, 390, 1L));
+                assertThat(aiSettings.get(adminId).dailyLimit()).isEqualTo(99);
+                status.setRollbackOnly();
+            });
+            assertThat(aiSettings.get(adminId).dailyLimit()).isEqualTo(7);
+            assertThat(admin.request("PUT", path, limits, true).status()).isEqualTo(409);
+            var next = new java.util.HashMap<>(limits);
+            next.put("version", 1);
+            next.put("dailyLimit", 12);
+            assertThat(admin.request("PUT", path, next, true).status()).isEqualTo(200);
+            var current = admin.request("GET", path, null, false).body();
+            assertThat(current.path("dailyLimit").asInt()).isEqualTo(12);
+            assertThat(current.path("resetMinute").asInt()).isEqualTo(390);
+            assertThat(current.path("version").asInt()).isEqualTo(2);
+            assertThat(admin.request("PUT", path, next, true).status()).isEqualTo(409);
+        }
+    }
+
+    @Test
+    void aiQuotaUsesConfiguredShanghaiResetMinute() {
+        // 以数据库当前时分选择尚未到达或已到达的重置点，避免依赖 JVM 默认时区。
+        var scope = new Scope(adminId, 200, "inventory");
+        for (int minute : List.of(1, 1439)) {
+            var id = UUID.randomUUID();
+            assertThat(aiUsage.reserve(id, scope, "fixture", 100, minute)).isOne();
+            assertThat(jdbc.queryForObject("""
+                    SELECT usage_day = CASE WHEN local_start::time < make_time(?, ?, 0)
+                        THEN local_start::date - 1 ELSE local_start::date END
+                    FROM (SELECT usage_day, started_at AT TIME ZONE 'Asia/Shanghai' AS local_start
+                          FROM ai_call_usage WHERE id=?) calls
+                    """, Boolean.class, minute / 60, minute % 60, id)).isTrue();
+        }
+    }
+
+    @Test
+    void aiQuotaIsAtomicAcrossIndependentSessionsAndResetsOnShanghaiDay() throws Exception {
+        long owner = createAccount("ai-quota@example.com", userRoleId);
+        // 昨日已满，今天的首次插入和最后一个名额都需要能在多实例下正确竞争。
+        jdbc.update("""
+                INSERT INTO ai_daily_calls VALUES (?, (now() AT TIME ZONE 'Asia/Shanghai')::date - 1, 3)
+                """, owner);
+        var start = new CountDownLatch(1);
+        var ready = new CountDownLatch(8);
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var jobs = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i = 0; i < 8; i++) {
+                var scope = new Scope(owner, 100 + i, "inventory");
+                jobs.add(executor.submit(() -> {
+                    // 各自持有独立的自动提交会话，不共享本地锁或事务。
+                    try (var session = sessions.openSession(true)) {
+                        var mapper = session.getMapper(AiUsageMapper.class);
+                        ready.countDown();
+                        if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("等待并发开始超时");
+                        return mapper.reserve(UUID.randomUUID(), scope, "model-a", 3, 0);
+                    }
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            int admitted = 0;
+            for (var job : jobs) admitted += job.get(10, TimeUnit.SECONDS);
+            assertThat(admitted).isEqualTo(3);
+        }
+        assertThat(aiUsage.reserve(UUID.randomUUID(), new Scope(owner, 200, "marinade"), "model-b", 3, 0)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM ai_call_usage WHERE owner_id=? AND model='model-a'
+                    AND account_id BETWEEN 100 AND 107 AND usage_day=(now() AT TIME ZONE 'Asia/Shanghai')::date
+                """, Integer.class, owner)).isEqualTo(3);
+        var id = UUID.randomUUID();
+        assertThat(aiUsage.reserve(id, new Scope(adminId, 200, "inventory"), "model-b", 3, 0)).isOne();
+        assertThat(aiUsage.finish(id, 0, null, 42, "FAILED")).isOne();
+        assertThat(aiUsage.finish(id, 1, 1, 43, "SUCCEEDED")).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT input_tokens=0 AND output_tokens IS NULL AND duration_ms=42 AND outcome='FAILED'
+                FROM ai_call_usage WHERE id=?
+                """, Boolean.class, id)).isTrue();
+        jdbc.update("UPDATE ai_call_usage SET started_at=now()-interval '6 minutes' WHERE owner_id=?", owner);
+        conversations.recover();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM ai_call_usage WHERE owner_id=? AND outcome='INTERRUPTED' AND duration_ms IS NULL
+                """, Integer.class, owner)).isEqualTo(3);
+    }
+
+    @Test
     void aiHistoryRecoversAbandonedTurnsAndPurgesExpiredConversations() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("history-expiry@example.com", userRoleId);
@@ -1378,7 +1495,7 @@ class WallaceWhocoolApplicationTests {
             conversations.recover();
             assertThat(member.request("GET", detail, null, false).raw()).contains("FAILED", "生成中断");
             assertThat(member.request("POST", next, null, true).status()).isEqualTo(200);
-            verify(analysisService, times(2)).generate(eq(owner), any(), anyString(), eq(List.of()));
+            verify(analysisService, times(2)).generate(eq(new Scope(owner, account.id(), "inventory")), any(), anyString(), eq(List.of()));
             jdbc.update("UPDATE ai_conversations SET record_version=1 WHERE id=?", id);
             assertThat(member.request("POST", next, null, true).status()).isEqualTo(409);
             jdbc.update("UPDATE ai_conversations SET updated_at=now()-interval '31 days' WHERE id=?", id);
@@ -1465,7 +1582,7 @@ class WallaceWhocoolApplicationTests {
             grantUserPermission("inventory:access");
             assertThat(browser.request("GET", path + "/ledgers/" + id, null, false).status()).isEqualTo(200);
             assertThat(browser.request("POST", analysisPath + 1, null, true).status()).isEqualTo(403);
-            verify(analysisService, times(1)).generate(eq(owner), any(), anyString(), any());
+            verify(analysisService, times(1)).generate(eq(new Scope(owner, account.id(), "inventory")), any(), anyString(), any());
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-195.75");
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("H").asString())).isEqualByComparingTo("9");
             assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(409);

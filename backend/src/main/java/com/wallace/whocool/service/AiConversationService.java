@@ -3,6 +3,7 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.mapper.AiConversationMapper;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import com.wallace.whocool.mapper.AiUsageMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.AiHistory.Detail;
 import com.wallace.whocool.vo.AiHistory.Summary;
@@ -26,14 +27,16 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class AiConversationService {
     private final AiConversationMapper history;
+    private final AiUsageMapper usage;
     private final ManyibaoAccountMapper accounts;
     private final AnalysisService analysis;
     private final TransactionTemplate transactions;
     private final JsonMapper json;
 
-    public AiConversationService(AiConversationMapper history, ManyibaoAccountMapper accounts,
+    public AiConversationService(AiConversationMapper history, AiUsageMapper usage, ManyibaoAccountMapper accounts,
             AnalysisService analysis, TransactionTemplate transactions, JsonMapper json) {
         this.history = history;
+        this.usage = usage;
         this.accounts = accounts;
         this.analysis = analysis;
         this.transactions = transactions;
@@ -61,7 +64,7 @@ public class AiConversationService {
 
     /** 保留原 JSON 调用。模型请求始终在登记事务提交后执行。 */
     public AnalysisReport generate(Pending pending) {
-        var report = analysis.generate(pending.scope().owner(), pending.facts(), pending.question(), pending.context());
+        var report = analysis.generate(pending.scope(), pending.facts(), pending.question(), pending.context());
         return finish(pending, report);
     }
 
@@ -128,6 +131,7 @@ public class AiConversationService {
     @Scheduled(fixedDelay = 60000)
     public void recover() {
         history.interruptStale();
+        usage.recover();
     }
 
     /** 访问时已经过滤过期会话，定时清除物理记录及级联消息。 */

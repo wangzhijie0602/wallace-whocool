@@ -41,6 +41,7 @@ const navigationGroups = computed(() => [
   { label: '网站管理', items: [
     { label: '用户管理', name: 'users' },
     { label: '角色管理', name: 'roles' },
+    { label: 'AI 调用设置', name: 'ai-settings' },
     { label: '货物资料', name: 'catalog' },
   ] },
 ].map(group => ({
