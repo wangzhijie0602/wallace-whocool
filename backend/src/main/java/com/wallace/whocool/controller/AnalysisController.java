@@ -8,6 +8,7 @@ import com.wallace.whocool.service.AiStreamService;
 import com.wallace.whocool.service.InventoryService;
 import com.wallace.whocool.service.MarinadeService;
 import com.wallace.whocool.service.SalesRecordService;
+import com.wallace.whocool.service.ScrapRecordService;
 import com.wallace.whocool.vo.AnalysisReport;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -28,13 +29,15 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/manyibao-accounts/{accountId}")
 public class AnalysisController {
     private final InventoryService inventory;
+    private final ScrapRecordService scrap;
     private final SalesRecordService sales;
     private final MarinadeService marinade;
     private final AiConversationService analysis;
     private final AiStreamService streams;
 
     public AnalysisController(InventoryService inventory, MarinadeService marinade, AiConversationService analysis,
-            SalesRecordService sales, AiStreamService streams) {
+            SalesRecordService sales, ScrapRecordService scrap, AiStreamService streams) {
+        this.scrap = scrap;
         this.sales = sales;
         this.streams = streams;
         this.inventory = inventory;
@@ -65,6 +68,29 @@ public class AnalysisController {
         var ledger = inventory.analysisSnapshot(owner, accountId, id);
         checkVersion(ledger.current().version(), version);
         return analysis.inventory(owner, ledger, conversationId);
+    }
+
+    /** 只分析已保存报废快照，缺少同期销售时保留分组统计。 */
+    @PostMapping("/scrap/records/{id}/analysis")
+    public ResponseEntity<AnalysisReport> scrap(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(analysis.generate(prepareScrap(user.id(), accountId, id, version, conversationId)));
+    }
+
+    /** 报废流式分析，建流前检查归属和版本。 */
+    @PostMapping("/scrap/records/{id}/analysis/stream")
+    public ResponseEntity<SseEmitter> scrapStream(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return stream(prepareScrap(user.id(), accountId, id, version, conversationId));
+    }
+
+    private Pending prepareScrap(long owner, long account, long id, long version, UUID conversationId) {
+        var snapshot = scrap.analysisSnapshot(owner, account, id);
+        checkVersion(snapshot.version(), version);
+        return analysis.scrap(owner, account, snapshot, conversationId);
     }
 
     /** 比较本期和紧邻等长基期，缺少完整基期时只返回本期统计和补取提示。 */

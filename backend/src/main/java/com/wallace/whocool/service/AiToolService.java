@@ -40,6 +40,7 @@ public class AiToolService {
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
             case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
+            case "scrap" -> definition("scrapCoverage", "复核报废审批状态、同期销售覆盖与报废率口径");
             case "sales" -> definition("salesCoverage", "复核销售比较周期、重复与重叠记录及退货口径");
             case "marinade" -> definition("marinadeCoverage", "复核当前腌制记录的统计天数、日均分母和待核对销售");
             default -> throw new IllegalArgumentException("未知分析业务");
@@ -56,6 +57,9 @@ public class AiToolService {
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
                 authorization.requireAuthority(scope.owner(), scope.module() + ":access");
+                if ("scrap".equals(scope.module()) && ScrapAnalysis.usesSales(facts)) {
+                    authorization.requireAuthority(scope.owner(), "sales:access");
+                }
                 if (accounts.findView(scope.owner(), scope.account()) == null) {
                     throw new IllegalStateException("门店不可用");
                 }
@@ -99,6 +103,12 @@ public class AiToolService {
             int missing = metric(facts, "无法计算");
             return new Coverage("已保存盘点台账", facts.period(), "调整后差异 N 已计入报废与调整，缺少输入不按零计算",
                     Map.of("物料行数", rows, "可计算行数", rows - missing), Map.of("无法计算行数", missing));
+        }
+        if ("scrap".equals(module)) {
+            return new Coverage("已保存报废快照", facts.period(), "仅所选已通过报废量除以同期销售折算的同物料同单位耗用",
+                    Map.of("所选单据", metric(facts, "所选单据"), "已通过单据", metric(facts, "已通过单据"),
+                            "同期销售记录", metric(facts, "同期销售记录"), "异常高值组", metric(facts, "异常高值组")),
+                    Map.of());
         }
         if ("sales".equals(module)) {
             return new Coverage("已保存销售记录", facts.period(), "本期取选定记录，前一等长基期取同段最新记录，净销量含退货",

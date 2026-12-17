@@ -1,6 +1,7 @@
 import { http } from './http'
 import type { AnalysisKind, AnalysisReport } from './analysis'
 import { inventoryApi, type PageResult } from './inventory'
+import { scrapApi } from './scrap'
 import { salesApi } from './sales'
 import { listMarinadeRecords } from './marinade'
 
@@ -43,6 +44,12 @@ export async function analysisSources(account: number, kind: AnalysisKind, page:
     const { data } = await inventoryApi.ledgers(account, page, signal)
     return { ...data, items: data.items.map(({ id, name, version, inventoryDate }) =>
       ({ id, name, version, period: inventoryDate })) }
+  }
+  if (kind === 'scrap') {
+    // 报废快照使用数字主键，会话接口统一以字符串标识来源。
+    const { data } = await scrapApi.records(account, page, signal)
+    return { ...data, items: data.items.map(({ id, name, version, startDate, endDate }) =>
+      ({ id: String(id), name, version, period: startDate === endDate ? startDate : `${startDate} 至 ${endDate}` })) }
   }
   const { data } = kind === 'sales' ? await salesApi.list(account, page, signal)
     : await listMarinadeRecords(account, page, signal)

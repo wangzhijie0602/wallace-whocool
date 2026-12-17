@@ -59,9 +59,16 @@ public class AiConversationService {
         var ledger = snapshot.current();
         var scope = new Scope(owner, ledger.accountId(), "inventory");
         var facts = InventoryComparison.facts(snapshot);
-        var amounts = canViewPrices(owner) ? InventoryComparison.amounts(ledger) : List.<String>of();
+        var amounts = canViewPrices(scope) ? InventoryComparison.amounts(ledger) : List.<String>of();
         return transactions.execute(tx -> start(scope, ledger.id(), ledger.version(), facts,
                 conversationId, "哪些物料值得优先复核？", amounts));
+    }
+
+    /** 报废分析仅绑定所选快照，销售或配方变化导致统计改变后需新建会话。 */
+    public Pending scrap(long owner, long account, ScrapRecordService.AnalysisSnapshot snapshot, UUID conversationId) {
+        var scope = new Scope(owner, account, "scrap");
+        return transactions.execute(tx -> start(scope, Long.toString(snapshot.id()), snapshot.version(), snapshot.facts(),
+                conversationId, "哪些报废物料和审批状态需要复核，报废率是否异常？", snapshot.amounts()));
     }
 
     /** 基期或覆盖情况引起摘要变化时，追问必须另开会话。 */
@@ -93,15 +100,15 @@ public class AiConversationService {
         int changed = history.finish(pending.id(), pending.message(), status, answer);
         if (changed == 0) throw conflict("会话已删除或生成已中断，请刷新后重试。");
         // 金额不进模型、工具、流式首帧或历史。生成期间可能撤权，最终输出前再次校验。
-        var amounts = !pending.amountReview().isEmpty() && canViewPrices(pending.scope().owner())
+        var amounts = !pending.amountReview().isEmpty() && canViewPrices(pending.scope())
                 ? pending.amountReview() : List.<String>of();
         return new AnalysisReport(pending.facts(), report.analysis(), report.notice(), report.retryable(), pending.id(), amounts);
     }
 
-    private boolean canViewPrices(long owner) {
-        var permissions = access.findUserPermissions(owner);
+    private boolean canViewPrices(Scope scope) {
+        var permissions = access.findUserPermissions(scope.owner());
         return permissions.contains("goods:price:view") && permissions.contains("ai:use")
-                && permissions.contains("inventory:access");
+                && permissions.contains(scope.module() + ":access");
     }
 
     // 取消时不保存半截回答，重复取消或已完成时不再修改状态。
@@ -117,6 +124,7 @@ public class AiConversationService {
             history.create(scope, id, "inventory".equals(scope.module()) ? record : null,
                     "marinade".equals(scope.module()) ? UUID.fromString(record) : null,
                     "sales".equals(scope.module()) ? record : null,
+                    "scrap".equals(scope.module()) ? Long.valueOf(record) : null,
                     version, json.writeValueAsString(facts));
         } else {
             var snapshot = history.lock(scope, id);
@@ -146,7 +154,13 @@ public class AiConversationService {
         var snapshot = history.find(scope, id);
         if (snapshot == null) throw missing();
         var turns = history.messages(id, size, (long) (page - 1) * size);
-        return new Detail(json.readValue(snapshot.facts(), Facts.class),
+        var facts = json.readValue(snapshot.facts(), Facts.class);
+        // 旧回答可能引用销售耗用，销售权限撤销后不可再读取这类问答。
+        if ("scrap".equals(scope.module()) && ScrapAnalysis.usesSales(facts)
+                && !access.findUserPermissions(scope.owner()).contains("sales:access")) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "SALES_ACCESS_REQUIRED", "该会话包含销售分析，需要销售权限。");
+        }
+        return new Detail(facts,
                 new PageView<>(turns, history.messageCount(id), page, size));
     }
 

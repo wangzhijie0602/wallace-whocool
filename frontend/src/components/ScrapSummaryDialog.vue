@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
-import type { ScrapSummary } from '../types/scrap'
+import RecordAnalysis from './RecordAnalysis.vue'
+import type { ScrapSavedRecord, ScrapSummary } from '../types/scrap'
 import { formatAmount, formatUnitPrice } from '../utils/demand-price'
 import { scrapPricedTotal, scrapQuantity, scrapStatus } from '../utils/scrap'
 import { useAuthStore } from '../stores/auth'
@@ -9,7 +10,7 @@ import { viewUnitPricePermission } from '../utils/roles'
 
 const auth = useAuthStore()
 const showPrices = computed(() => auth.can(viewUnitPricePermission))
-const props = defineProps<{ open: boolean; title: string; summary: ScrapSummary | null; loading: boolean; error: string }>()
+const props = defineProps<{ record?: ScrapSavedRecord; accountId?: number | null; open: boolean; title: string; summary: ScrapSummary | null; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources'>('goods'), search = ref('')
 watch(() => auth.showDebugInfo, enabled => {
@@ -33,6 +34,8 @@ watch(() => props.open, open => { if (open) { tab.value = 'goods'; search.value 
           <ElButton role="tab" :aria-selected="tab === 'goods'" :type="tab === 'goods' ? 'primary' : 'default'" @click="tab = 'goods'">品类汇总</ElButton>
           <ElButton v-if="auth.showDebugInfo" role="tab" :aria-selected="tab === 'sources'" :type="tab === 'sources' ? 'primary' : 'default'" @click="tab = 'sources'">报废明细</ElButton>
         </div>
+        <RecordAnalysis v-if="open && record && accountId" kind="scrap" :account-id="accountId"
+          :record="{ id: String(record.id), name: record.name, version: record.version }" />
         <input v-model="search" type="search" aria-label="搜索报废物料" placeholder="搜索品类编号、编码、名称或单号" />
       </div>
       <div class="summary-scroll mobile-record-scroll">

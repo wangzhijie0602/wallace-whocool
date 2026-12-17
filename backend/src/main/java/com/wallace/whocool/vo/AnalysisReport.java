@@ -15,7 +15,7 @@ public record AnalysisReport(Facts facts, String analysis, String notice, boolea
     /** 只允许这些汇总字段进入模型，不传原始单据、身份、价格或用户备注。 */
     public record Facts(String topic, String period, List<Metric> metrics, List<String> details,
             @JsonInclude(JsonInclude.Include.NON_NULL) InventoryReview review) {
-        /** 腌制和旧版盘点快照均不含跨月复核信息。 */
+        /** 除跨月盘点外，各模块均不含跨月复核信息。 */
         public Facts(String topic, String period, List<Metric> metrics, List<String> details) {
             this(topic, period, metrics, details, null);
         }

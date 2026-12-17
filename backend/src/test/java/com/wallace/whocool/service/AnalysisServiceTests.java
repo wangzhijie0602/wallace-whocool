@@ -288,6 +288,21 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void scrapToolChecksSalesAccessOnlyWhenUsingSalesAndSendsNoLines() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var scope = new Scope(1, 1, "scrap");
+        var summary = new com.wallace.whocool.vo.ScrapModels.Summary(0, 0, 0, 0, List.of(), List.of());
+        LocalDate day = LocalDate.parse("2026-11-01");
+        var local = ScrapAnalysis.summarize(summary, day, day, false, null);
+        assertThat(tools.bind(scope, local.facts()).call("{}")).contains("所选单据").doesNotContain("无销售权限");
+        var empty = new com.wallace.whocool.vo.SalesModels.Detail(null, List.of(), null, "");
+        var withSales = ScrapAnalysis.summarize(summary, day, day, true, empty);
+        assertThat(tools.bind(scope, withSales.facts()).call("{}")).contains("同期销售记录").doesNotContain("同期无销量");
+        verify(authorization).requireAuthority(1, "sales:access");
+        verify(authorization, times(2)).requireAuthority(1, "scrap:access");
+    }
+
+    @Test
     void toolsRejectForeignScopeFreeTextAndInjectedInstructions() {
         var source = AnalysisFacts.inventory(ledger());
         var injected = new AnalysisReport.Facts(source.topic(), source.period(), source.metrics(),

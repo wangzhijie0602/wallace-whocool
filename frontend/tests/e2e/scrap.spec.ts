@@ -40,7 +40,7 @@ function scrapRows(page: Page) {
   return page.getByRole('table', { name: '报废单据' }).locator('tbody').getByRole('row')
 }
 
-async function setup(page: Page, options: { dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[]; hidePrices?: boolean; debug?: boolean } = {}) {
+async function setup(page: Page, options: { ai?: boolean; dates?: string[]; total?: number; failPage?: number; duplicate?: boolean; delayPage?: number; summaryFail?: boolean; emptyAccounts?: boolean; pending?: boolean; zero?: boolean; reference?: boolean; lines?: ScrapLine[]; hidePrices?: boolean; debug?: boolean } = {}) {
   if (options.debug) await page.addInitScript(() => localStorage.setItem('wallace-whocool:show-debug:3', 'true'))
   const calls: { account: number; page: number }[] = [], summaries: { account: number; ids: string[] }[] = []
   const dateQueries: string[] = []
@@ -53,7 +53,8 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.debug ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.debug ?? false, permissions: options.hidePrices ? ['scrap:access'] : ['scrap:access', 'goods:price:view'], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.debug ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.debug ?? false, permissions: ['scrap:access', ...(options.hidePrices ? [] : ['goods:price:view']),
+      ...(options.ai ? ['ai:use', 'inventory:access', 'sales:access', 'marinade:access'] : [])], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
     const query = path.match(/^\/manyibao-accounts\/(\d+)\/scrap\/query$/)
@@ -73,6 +74,20 @@ async function setup(page: Page, options: { dates?: string[]; total?: number; fa
       const items = matches.slice((current - 1) * 10, current * 10)
       if (options.duplicate && current === 2) items[0] = bill(0, account)
       return route.fulfill({ json: { items, total: matches.length, page: current, size: 10 } })
+    }
+    if (path === '/manyibao-accounts/11/scrap/records/1/analysis/stream') {
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      expect(url.searchParams.get('version')).toBe('0')
+      const result = {
+        facts: { period: '2026-10-29 至 2026-10-29', topic: '报废分析',
+          metrics: [{ label: '所选单据', value: 1 }, { label: '已通过单据', value: 1 }, { label: '状态物料组', value: 1 },
+            { label: '同期销售记录', value: 1 }, { label: '异常高值组', value: 1 }],
+          details: ['督导审批通过 · 鸡米花，报废 1份，同期耗用 0.5份，报废率 200%（异常高值）'] },
+        amountReview: ['鸡米花（份）：0 元'],
+        analysis: url.searchParams.has('conversationId') ? '请核对配方和报废单' : '所选报废量超过同期理论耗用',
+        conversationId: 'scrap-session', retryable: false,
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body: `event:done\ndata:${JSON.stringify(result)}\n\n` })
     }
     const recordRoute = path.match(/^\/manyibao-accounts\/(\d+)\/scrap\/records(?:\/(\d+)(?:\/name)?)?$/)
     if (recordRoute) {
@@ -516,3 +531,44 @@ test('审核中报废显示全部有价明细合计，搜索与切换页签不�
   await page.getByRole('button', { name: '查看明细 BF1 9001', exact: true }).click()
   await expect(total).toHaveText('合计（元）：10.00')
 })
+
+for (const width of [1280, 320]) {
+  test(`已保存报废分析、金额权限和助手追问（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await setup(page, { total: 1, ai: true, zero: true, hidePrices: width === 320 })
+    await page.goto('/scrap?accountId=11')
+    await page.getByRole('button', { name: '前往报废' }).click()
+    await page.getByRole('button', { name: '高级模式', exact: true }).click()
+    await page.getByRole('button', { name: '查看明细 BF0 9000', exact: true }).click()
+    const live = page.getByRole('dialog', { name: 'BF0 · 报废明细' })
+    await expect(live.getByText('鸡米花')).toBeVisible()
+    await expect(live.getByText('AI 分析')).toHaveCount(0)
+    await live.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('tab', { name: '我的报废', exact: true }).click()
+    await page.getByRole('button', { name: '查看记录' }).click()
+    const saved = page.getByRole('dialog', { name: '门店11 2026-10-29 报废' })
+    await saved.getByRole('button', { name: 'AI 分析' }).click()
+    const dialog = page.getByRole('dialog', { name: '报废分析', exact: true })
+    await dialog.getByRole('button', { name: '开始分析' }).click()
+    await expect(dialog).toContainText('报废率 200%')
+    if (width === 320) await expect(dialog).not.toContainText('报废金额复核')
+    else {
+      await dialog.getByText('报废金额复核').click()
+      await expect(dialog.getByText('鸡米花（份）：0 元')).toBeVisible()
+    }
+    await page.screenshot({ path: info.outputPath('scrap-analysis.png'), animations: 'disabled' })
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await expect(dialog).toBeHidden()
+    await saved.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    await expect(drawer.getByRole('button', { name: '报废分析' })).toHaveAttribute('aria-pressed', 'true')
+    await drawer.getByText('门店11 2026-10-29 报废').click()
+    await drawer.getByRole('button', { name: '开始分析' }).click()
+    await drawer.getByRole('button', { name: '追问核对步骤' }).click()
+    await expect(drawer).toContainText('请核对配方和报废单')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('scrap-assistant.png'), animations: 'disabled' })
+  })
+}

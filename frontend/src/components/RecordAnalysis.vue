@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { analysisCopy } from './analysisCopy'
+import ScrapAmountReview from './ScrapAmountReview.vue'
 import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton, ElDialog } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
@@ -62,6 +63,7 @@ function generate() {
         </section>
         <p v-if="report.notice" role="status" class="privacy">{{ report.notice }}</p>
         <InventoryAnalysisReview v-if="inventory" :review="report.facts.review" :amounts="report.amountReview" />
+        <ScrapAmountReview v-if="kind === 'scrap'" :amounts="report.amountReview" />
         <section v-if="report.facts.details.length">
           <h3>{{ copy.details }}</h3>
           <p v-if="kind === 'marinade'">按当前配方折算，日均仅计有销售的日期。</p>

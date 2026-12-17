@@ -42,6 +42,14 @@ public interface SalesRecordMapper {
     Coverage coverage(@Param("owner") long owner, @Param("account") long account,
             @Param("previous") LocalDate previous, @Param("start") LocalDate start, @Param("end") LocalDate end);
 
+    /** 只匹配完整同期原件，重复获取取最新一份，无记录时返回空。 */
+    @Select("""
+            SELECT id FROM sales_records WHERE owner_id=#{owner} AND account_id=#{account}
+                AND start_date=#{start} AND end_date=#{end} ORDER BY fetched_at DESC, id DESC LIMIT 1
+            """)
+    String latestPeriod(@Param("owner") long owner, @Param("account") long account,
+            @Param("start") LocalDate start, @Param("end") LocalDate end);
+
     record Ingredient(String code, String status, String materialCode, String materialName,
                       String unit, BigDecimal quantity) { }
 

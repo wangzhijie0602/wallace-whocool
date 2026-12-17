@@ -3301,6 +3301,60 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    @Test
+    void scrapAnalysisSeparatesPricesAndChecksSalesAccessOnHistory() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("scrap-ai@example.com", userRoleId);
+        long account = businessAccounts.create(owner, "scrap-ai", businessCipher.encrypt(owner, "scrap-ai", "secret"), "").id();
+        long other = businessAccounts.create(owner, "elsewhere", businessCipher.encrypt(owner, "elsewhere", "secret"), "").id();
+        String snapshot = """
+                {"billCount":1,"lineCount":1,"cachedCount":1,"fetchedCount":0,"goods":[],"sources":[
+                  {"previouslyCached":true,"fetchedAt":"2026-03-02T12:00:00Z",
+                   "info":{"id":"11","billDate":"2026-03-01","status":"approved","reason":"private-reason"},
+                   "lines":[{"id":"22","materialId":"33","code":"scrap-ai-m","name":"鸡肉","unit":"克",
+                             "quantity":"6","price":"7.25","amount":null}]}]}
+                """;
+        long id = jdbc.queryForObject("""
+                INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'报废','2026-03-01','2026-03-01',1,1,?::jsonb) RETURNING id
+                """, Long.class, owner, account, snapshot);
+        jdbc.update("INSERT INTO catalog_products(code,name) VALUES('private-code','鸡堡')");
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('scrap-ai-m','鸡肉','克')");
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('private-code','scrap-ai-m',2)");
+        salesSample(owner, other, "2026-03-01", "2026-03-01", 4, 500);
+        salesSample(owner, account, "2026-03-01", "2026-03-02", 2, 300);
+        String root = "/manyibao-accounts/" + account;
+        String url = root + "/scrap/records/" + id + "/analysis?version=0";
+        try (Browser member = new Browser()) {
+            member.login("scrap-ai@example.com");
+            assertThat(member.request("POST", url.replace("version=0", "version=1"), null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", url, null, true).raw()).contains("缺少同店同起止日");
+            salesSample(owner, account, "2026-03-01", "2026-03-01", 0, 600);
+            salesSample(owner, account, "2026-03-01", "2026-03-01", 1, 2);
+            var report = member.request("POST", url, null, true);
+            assertThat(report.status()).isEqualTo(200);
+            try (var body = member.analysisStream(url.replace("/analysis?", "/analysis/stream?")).body()) {
+                String events = new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                assertThat(events).containsSubsequence("event:start", "报废率 150%", "event:done", "43.5 元");
+                assertThat(events.substring(0, events.indexOf("event:done"))).doesNotContain("amountReview", "43.5", "7.25");
+            }
+            assertThat(report.raw()).contains("报废率 150%", "异常高值", "43.5 元").doesNotContain("private-reason");
+            String conversation = report.body().path("conversationId").asString();
+            String history = root + "/ai/scrap/conversations/" + conversation;
+            assertThat(member.request("GET", history, null, false).raw()).contains("150%")
+                    .doesNotContain("amountReview", "7.25", "43.5");
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code IN ('goods:price:view','sales:access'))", userRoleId);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", url + "&conversationId=" + conversation, null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", url, null, true).raw()).contains("无销售权限").doesNotContain("150%", "43.5", "amountReview");
+            jdbc.update("DELETE FROM scrap_records WHERE id=?", id);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(404);
+            verifyNoInteractions(salesClient);
+        }
+    }
+
     private String salesSample(long owner, long account, String start, String end, int order, int quantity) {
         String id = UUID.randomUUID().toString();
         String raw = """
