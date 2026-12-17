@@ -204,7 +204,7 @@ browse(false)
       </div>
     </div>
     <footer v-if="selected && !busy && !error && !confirming && (loading || action)">
-      <small>启用 DeepSeek 时会发送统计摘要和相关问答，可能产生费用。会话保留 30 天，解读请人工核实。</small>
+      <small>启用 DeepSeek 后会发送统计摘要和相关问答。每次生成或追问最多扣 2 次额度（含工具核对），可能产生费用。会话保留 30 天，请人工核实。</small>
       <ElButton v-if="loading" @click="run.stop">停止生成</ElButton>
       <ElButton v-else type="primary" @click="generate">{{ action }}</ElButton>
     </footer>

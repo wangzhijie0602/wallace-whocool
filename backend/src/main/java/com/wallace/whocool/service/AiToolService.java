@@ -1,0 +1,116 @@
+package com.wallace.whocool.service;
+
+import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.vo.AnalysisReport.Facts;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 只允许复核当前记录的统计口径。工具按请求绑定，模型无法选择身份、门店、日期或记录。 */
+@Service
+public class AiToolService {
+    private static final Duration TIMEOUT = Duration.ofSeconds(2);
+    private static final Pattern CALL_ID = Pattern.compile("[a-zA-Z0-9_-]{1,128}");
+    private static final Pattern EMPTY_INPUT = Pattern.compile("[ \\t\\r\\n]*\\{[ \\t\\r\\n]*}[ \\t\\r\\n]*");
+    private static final String SCHEMA = """
+            {"type":"object","properties":{},"additionalProperties":false}
+            """;
+    private final AccountAuthorization authorization;
+    private final ManyibaoAccountMapper accounts;
+    private final JsonMapper json;
+
+    public AiToolService(AccountAuthorization authorization, ManyibaoAccountMapper accounts, JsonMapper json) {
+        this.authorization = authorization;
+        this.accounts = accounts;
+        this.json = json;
+    }
+
+    /** 只注册当前业务的一项工具。复用盘点与腌制服务生成的已授权快照，不重查原始记录或上游。 */
+    ToolCallback bind(Scope scope, Facts facts) {
+        var definition = switch (scope.module()) {
+            case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
+            case "marinade" -> definition("marinadeCoverage", "复核当前腌制记录的统计天数、日均分母和待核对销售");
+            default -> throw new IllegalArgumentException("未知分析业务");
+        };
+        return new ToolCallback() {
+            @Override
+            public ToolDefinition getToolDefinition() {
+                return definition;
+            }
+
+            @Override
+            public String call(String input) {
+                // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
+                validateInput(input);
+                authorization.requireAuthority(scope.owner(), "ai:use");
+                authorization.requireAuthority(scope.owner(), scope.module() + ":access");
+                if (accounts.findView(scope.owner(), scope.account()) == null) {
+                    throw new IllegalStateException("门店不可用");
+                }
+                return json.writeValueAsString(coverage(scope.module(), facts));
+            }
+        };
+    }
+
+    private static ToolDefinition definition(String name, String description) {
+        return ToolDefinition.builder().name(name).description(description).inputSchema(SCHEMA).build();
+    }
+
+    private static void validateInput(String input) {
+        if (input == null || input.length() > 64 || !EMPTY_INPUT.matcher(input).matches()) {
+            throw new IllegalArgumentException("工具参数无效");
+        }
+    }
+
+    /** 在模型计量结束前拒绝非法工具请求。第二轮不再有可用工具。 */
+    static void validate(ToolCallback callback, ToolCall call) {
+        if (callback == null || !callback.getToolDefinition().name().equals(call.name())
+                || !"function".equals(call.type()) || call.id() == null || !CALL_ID.matcher(call.id()).matches()) {
+            throw new IllegalArgumentException("工具请求无效");
+        }
+        validateInput(call.arguments());
+    }
+
+    /** 仅接收单个白名单调用。停止或超时后不把迟到结果发送给模型。 */
+    static ToolResponseMessage execute(ToolCallback callback, ToolCall call, Mono<Void> stopped) {
+        validate(callback, call);
+        String result = Mono.fromCallable(() -> callback.call(call.arguments()))
+                .subscribeOn(Schedulers.boundedElastic()).timeout(TIMEOUT).takeUntilOther(stopped)
+                .blockOptional().orElseThrow(() -> new IllegalStateException("工具调用已停止"));
+        return ToolResponseMessage.builder().responses(List.of(new ToolResponse(call.id(), call.name(), result))).build();
+    }
+
+    // 仅读取服务端生成的固定指标。业务名称、明细文本与历史回答均不参与工具选择或结果拼接。
+    private static Coverage coverage(String module, Facts facts) {
+        if ("inventory".equals(module)) {
+            int rows = metric(facts, "物料行数");
+            int missing = metric(facts, "无法计算");
+            return new Coverage("已保存盘点台账", facts.period(), "调整后差异 N 已计入报废与调整，缺少输入不按零计算",
+                    Map.of("物料行数", rows, "可计算行数", rows - missing), Map.of("无法计算行数", missing));
+        }
+        int days = metric(facts, "有销售天数");
+        int missing = metric(facts, "无销售天数");
+        return new Coverage("已保存逐日销售与当前配方", facts.period(), "理论消耗日均仅计有销售日期，保留零值与负值",
+                Map.of("期间天数", days + missing, "日均分母天数", days),
+                Map.of("无销售天数", missing, "待核对销售", metric(facts, "待核对销售")));
+    }
+
+    private static int metric(Facts facts, String label) {
+        return facts.metrics().stream().filter(metric -> label.equals(metric.label()))
+                .findFirst().orElseThrow(() -> new IllegalStateException("缺少统计指标")).value();
+    }
+
+    private record Coverage(String source, String period, String definition,
+            Map<String, Integer> metrics, Map<String, Integer> missing) { }
+}
