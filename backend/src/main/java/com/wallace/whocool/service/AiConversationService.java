@@ -1,6 +1,7 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.common.ApiException;
+import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.AiConversationMapper;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
 import com.wallace.whocool.mapper.AiUsageMapper;
@@ -10,7 +11,6 @@ import com.wallace.whocool.vo.AiHistory.Summary;
 import com.wallace.whocool.vo.AiHistory.Turn;
 import com.wallace.whocool.vo.AnalysisReport;
 import com.wallace.whocool.vo.AnalysisReport.Facts;
-import com.wallace.whocool.vo.InventoryModels;
 import com.wallace.whocool.vo.MarinadeModels;
 import com.wallace.whocool.vo.PageView;
 import java.util.List;
@@ -26,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** 会话仅基于服务器已授权的记录生成，不接收客户端提供的历史消息或业务正文。 */
 @Service
 public class AiConversationService {
+    private final AccessMapper access;
     private final AiConversationMapper history;
     private final AiUsageMapper usage;
     private final ManyibaoAccountMapper accounts;
@@ -34,7 +35,8 @@ public class AiConversationService {
     private final JsonMapper json;
 
     public AiConversationService(AiConversationMapper history, AiUsageMapper usage, ManyibaoAccountMapper accounts,
-            AnalysisService analysis, TransactionTemplate transactions, JsonMapper json) {
+            AnalysisService analysis, TransactionTemplate transactions, JsonMapper json, AccessMapper access) {
+        this.access = access;
         this.history = history;
         this.usage = usage;
         this.accounts = accounts;
@@ -44,14 +46,22 @@ public class AiConversationService {
     }
 
     /** 一轮分析的服务端快照。消息主键只在服务内使用，隔离同一会话的不同请求。 */
-    public record Pending(Scope scope, Facts facts, UUID id, long message, String question, List<Turn> context) { }
+    public record Pending(Scope scope, Facts facts, UUID id, long message, String question, List<Turn> context,
+            List<String> amountReview) {
+        /** 无金额明细的请求。 */
+        public Pending(Scope scope, Facts facts, UUID id, long message, String question, List<Turn> context) {
+            this(scope, facts, id, message, question, context, List.of());
+        }
+    }
 
     /** 校验并登记已授权台账的本轮请求。会话标识为空时新建。 */
-    public Pending inventory(long owner, InventoryModels.Ledger ledger, UUID conversationId) {
+    public Pending inventory(long owner, InventoryService.AnalysisSnapshot snapshot, UUID conversationId) {
+        var ledger = snapshot.current();
         var scope = new Scope(owner, ledger.accountId(), "inventory");
-        var facts = AnalysisFacts.inventory(ledger);
+        var facts = InventoryComparison.facts(snapshot);
+        var amounts = canViewPrices(owner) ? InventoryComparison.amounts(ledger) : List.<String>of();
         return transactions.execute(tx -> start(scope, ledger.id(), ledger.version(), facts,
-                conversationId, "哪些物料值得优先复核？"));
+                conversationId, "哪些物料值得优先复核？", amounts));
     }
 
     /** 校验并登记已授权的腌制分析，配方导致统计变化时必须新建会话。 */
@@ -59,7 +69,7 @@ public class AiConversationService {
         var scope = new Scope(owner, account, "marinade");
         var facts = AnalysisFacts.marinade(saved);
         return transactions.execute(tx -> start(scope, saved.record().id().toString(), saved.record().version(),
-                facts, conversationId, "哪些品类的消耗波动值得关注？"));
+                facts, conversationId, "哪些品类的消耗波动值得关注？", List.of()));
     }
 
     /** 保留原 JSON 调用。模型请求始终在登记事务提交后执行。 */
@@ -75,7 +85,16 @@ public class AiConversationService {
         String answer = report.analysis().isEmpty() ? report.notice() : report.analysis();
         int changed = history.finish(pending.id(), pending.message(), status, answer);
         if (changed == 0) throw conflict("会话已删除或生成已中断，请刷新后重试。");
-        return new AnalysisReport(pending.facts(), report.analysis(), report.notice(), report.retryable(), pending.id());
+        // 金额不进模型、工具、流式首帧或历史。生成期间可能撤权，最终输出前再次校验。
+        var amounts = !pending.amountReview().isEmpty() && canViewPrices(pending.scope().owner())
+                ? pending.amountReview() : List.<String>of();
+        return new AnalysisReport(pending.facts(), report.analysis(), report.notice(), report.retryable(), pending.id(), amounts);
+    }
+
+    private boolean canViewPrices(long owner) {
+        var permissions = access.findUserPermissions(owner);
+        return permissions.contains("goods:price:view") && permissions.contains("ai:use")
+                && permissions.contains("inventory:access");
     }
 
     // 取消时不保存半截回答，重复取消或已完成时不再修改状态。
@@ -83,7 +102,8 @@ public class AiConversationService {
         history.finish(pending.id(), pending.message(), "CANCELLED", "生成已停止。");
     }
 
-    private Pending start(Scope scope, String record, long version, Facts facts, UUID conversationId, String question) {
+    private Pending start(Scope scope, String record, long version, Facts facts, UUID conversationId, String question,
+            List<String> amounts) {
         UUID id = conversationId == null ? UUID.randomUUID() : conversationId;
         List<Turn> context = List.of();
         if (conversationId == null) {
@@ -102,7 +122,7 @@ public class AiConversationService {
         }
         Long message = history.begin(id, question);
         if (message == null) throw conflict("本会话已有分析正在进行。");
-        return new Pending(scope, facts, id, message, question, context);
+        return new Pending(scope, facts, id, message, question, context, amounts);
     }
 
     /** 按最近活动时间倒序分页，同一快照下读取总数与列表。 */

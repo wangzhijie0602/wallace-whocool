@@ -11,7 +11,11 @@ export interface AnalysisReport {
     period: string
     metrics: { label: string; value: number }[]
     details: string[]
+    /** 旧版盘点快照及腌制分析不含此字段。 */
+    review?: { basis: string; signals: string[]; checks: string[] }
   }
+  /** 仅本次有查看单价权限的盘点终态返回，不进历史。 */
+  amountReview?: string[]
   analysis: string
   notice: string
   retryable: boolean

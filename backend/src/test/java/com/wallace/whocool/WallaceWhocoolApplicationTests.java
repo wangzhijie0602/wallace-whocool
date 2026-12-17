@@ -1552,6 +1552,61 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void inventoryAnalysisSelectsSameStoreMonthlySnapshotsAndKeepsAmountsOutOfHistory() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("comparison@example.com", userRoleId);
+        var account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "");
+        configureInventoryGateway();
+        try (Browser browser = new Browser()) {
+            browser.login("comparison@example.com");
+            String root = "/manyibao-accounts/" + account.id();
+            String path = createHistoryLedger(browser, root);
+            String id = path.substring(path.lastIndexOf('/') + 1);
+            var inputs = Map.of("0", Map.of("C", "0", "E", "0", "G", "93", "I", "2", "O", "2.25"));
+            assertThat(browser.request("PUT", path, Map.of("version", 0, "inputs", inputs), true).status()).isEqualTo(200);
+            seedPriorLedger(id, "101", "2026-07-31", 99, 1);
+            seedPriorLedger(id, "101", "2026-08-31", 80, 2);
+            String latest = seedPriorLedger(id, "101", "2026-08-31", 98, 3);
+            seedPriorLedger(id, "202", "2026-08-31", 50, 4);
+            seedPriorLedger(id, "101", "2026-09-29", 60, 5);
+            String url = path + "/analysis?version=1";
+            var first = browser.request("POST", url, null, true);
+            assertThat(first.status()).isEqualTo(200);
+            assertThat(first.body().path("facts").toString()).contains("连续 3 期负差异", "-1 → -2 → -5", "报废单")
+                    .doesNotContain("2.25", "11.25");
+            assertThat(first.body().path("amountReview").toString()).contains("-11.25 元");
+            String conversation = first.body().path("conversationId").asString();
+            var history = browser.request("GET", root + "/ai/inventory/conversations/" + conversation, null, false);
+            assertThat(history.raw()).contains("连续 3 期负差异").doesNotContain("amountReview", "2.25", "11.25");
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='goods:price:view')", userRoleId);
+            String follow = url + "&conversationId=" + conversation;
+            var restricted = browser.request("POST", follow, null, true);
+            assertThat(restricted.status()).isEqualTo(200);
+            assertThat(restricted.raw()).doesNotContain("amountReview", "2.25", "11.25");
+            jdbc.update("DELETE FROM inventory_ledgers WHERE id=?", latest);
+            assertThat(browser.request("POST", follow, null, true).status()).isEqualTo(409);
+        }
+    }
+
+    private String seedPriorLedger(String current, String store, String date, int quantity, int order) {
+        String id = UUID.randomUUID().toString();
+        var info = new InventoryModels.Summary("900", store, "门店A", "ORG", LocalDate.parse(date), "INV900", "");
+        var snapshot = NativeReplies.inventory(info, List.of(new InventoryModels.Material(0, "M1", "鸡肉", "千克",
+                new BigDecimal("100"), null, null, null)));
+        jdbc.update("""
+                INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,raw_source_json,inputs_json,
+                    source_store_id,source_remote_id,source_store_name,inventory_date,updated_at)
+                SELECT ?,owner_id,account_id,document_id,?::jsonb,?::jsonb,?,source_remote_id,source_store_name,
+                    ?::date, timestamp '2026-10-01' + ? * interval '1 minute'
+                FROM inventory_ledgers WHERE id=?
+                """, id, snapshot.rawResponseJson(), JSON.writeValueAsString(Map.of("0", Map.of("C", 0, "E", 0, "G", quantity))),
+                store, date, order, current);
+        return id;
+    }
+
+    @Test
     void inventorySavesPreciseInputsRejectsStaleVersionsAndNeverOverwritesAnExistingLedger() throws Exception {
         grantUserPermission("ai:use");
         long owner=createAccount("inventory-editor@example.com",userRoleId);

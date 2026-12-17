@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
 import {
@@ -152,7 +153,7 @@ browse(false)
           <div class="suggestion">
             <small>推荐问题</small>
             <h3>{{ question }}</h3>
-            <p>{{ inventory ? '根据调整后的正负差异，找出需要复核的物料。' : '根据当前配方折算理论消耗，查看日均、峰值与缺失日期。' }}</p>
+            <p>{{ inventory ? '比较同店近三期月盘，查找连续负差异和突变。' : '根据当前配方折算理论消耗，查看日均、峰值与缺失日期。' }}</p>
           </div>
           <h4>选择一份已保存的{{ inventory ? '台账' : '腌制记录' }}</h4>
           <button v-for="source in sources" :key="source.id" type="button" class="row" @click="selected = source">
@@ -174,7 +175,8 @@ browse(false)
         <p class="hint">{{ selected.period }} · 已保存版本 {{ selected.version }}</p>
         <p v-if="!session && !report?.analysis" class="question">{{ question }}</p>
         <template v-if="!session && !report">
-          <p>仅分析这份已保存的{{ inventory ? '盘点台账' : '腌制记录' }}，不会修改数据或重新同步。</p>
+          <p v-if="inventory">对比同店本期和前两个月的已保存台账。金额仅向有单价权限的用户展示，不发送给模型。</p>
+          <p v-else>仅分析这份已保存的腌制记录，不会修改数据或重新同步。</p>
         </template>
         <p v-if="loading" role="status">正在生成解读…</p>
         <div v-if="report?.analysis" class="answer"><small>DeepSeek 解读</small><p>{{ report.analysis }}</p></div>
@@ -191,6 +193,7 @@ browse(false)
             </div>
           </article>
         </template>
+        <InventoryAnalysisReview v-if="inventory && facts" :review="facts.review" :amounts="report?.amountReview" />
         <details v-if="facts" :open="!session">
           <summary>本地统计</summary>
           <p v-for="metric in facts.metrics" :key="metric.label">{{ metric.label }} · {{ metric.value }}</p>

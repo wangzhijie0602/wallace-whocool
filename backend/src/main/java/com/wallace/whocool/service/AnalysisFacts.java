@@ -76,7 +76,7 @@ final class AnalysisFacts {
                 saved.record().startDate() + " 至 " + saved.record().endDate(), metrics, details);
     }
 
-    private static String number(BigDecimal value) {
+    static String number(BigDecimal value) {
         return value.stripTrailingZeros().toPlainString();
     }
 
@@ -85,7 +85,7 @@ final class AnalysisFacts {
         return text.replaceAll("(?i)sk-[a-z0-9_-]{16,}", "[已隐藏]").replace("\0", "");
     }
 
-    private static String label(String value) {
+    static String label(String value) {
         if (value == null) return "";
         String text = maskCredentials(value).replaceAll("[\\p{Cntrl}\\p{Cf}]", "").strip();
         return text.substring(0, Math.min(text.length(), 64));

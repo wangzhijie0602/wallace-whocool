@@ -178,11 +178,18 @@ public class InventoryService {
         return ledgerView(ledger);
     }
 
-    /** 分析只读已保存的台账，不触发物料补录，不在模型请求期间持有数据库事务。 */
+    /** 本期与前两个月的同店月盘来自同一只读事务，缺月不向前递补。 */
+    public record AnalysisSnapshot(InventoryModels.Ledger current, List<InventoryModels.Ledger> previous) { }
+
+    /** 分析不触发物料补录，历史期仅重算数量，不读取参考价。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public InventoryModels.Ledger analysisSnapshot(long owner, long accountId, String id) {
+    public AnalysisSnapshot analysisSnapshot(long owner, long accountId, String id) {
         account(owner, accountId);
-        return ledgerView(requireLedger(owner, accountId, id));
+        var current = requireLedger(owner, accountId, id);
+        var month = current.inventoryDate().withDayOfMonth(1);
+        var previous = data.comparisonLedgers(owner, accountId, current.sourceStoreId(), month.minusMonths(2), month)
+                .stream().map(ledger -> ledgerView(ledger, Map.of())).toList();
+        return new AnalysisSnapshot(ledgerView(current), previous);
     }
 
     /** 按历史原件校验输入行和备注，并使用同一版本原子保存；省略备注时兼容旧客户端。 */
@@ -244,10 +251,13 @@ public class InventoryService {
     }
 
     private InventoryModels.Ledger ledgerView(InventoryLedger ledger) {
+        return ledgerView(ledger, prices.prices());
+    }
+
+    private InventoryModels.Ledger ledgerView(InventoryLedger ledger, Map<String, MaterialPriceService.Price> materialPrices) {
         var source = snapshot(ledger);
         Map<String, Map<String, BigDecimal>> inputs = json.readValue(ledger.inputsJson(), new TypeReference<>() { });
         Map<String, String> remarks = json.readValue(ledger.remarksJson(), new TypeReference<>() { });
-        var materialPrices=prices.prices();
         var rows = source.rows().stream().map(row -> {
             String index = Integer.toString(row.index());
             return calculator.row(row, inputs.getOrDefault(index, Map.of()),

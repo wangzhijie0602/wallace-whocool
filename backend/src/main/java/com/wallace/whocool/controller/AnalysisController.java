@@ -39,7 +39,7 @@ public class AnalysisController {
         this.analysis = analysis;
     }
 
-    /** 仅分析当前用户在该门店已保存的台账，传入会话标识时续问，过期版本返回 409。 */
+    /** 分析当前用户在同店已保存的本期及前两个月台账，传入会话标识时续问，过期版本返回 409。 */
     @PostMapping("/inventory/ledgers/{id}/analysis")
     public ResponseEntity<AnalysisReport> inventory(@AuthenticationPrincipal SessionPrincipal user,
             @PathVariable @Positive long accountId, @PathVariable @Pattern(regexp = "[a-f0-9-]{36}") String id,
@@ -60,7 +60,7 @@ public class AnalysisController {
 
     private Pending prepareInventory(long owner, long accountId, String id, long version, UUID conversationId) {
         var ledger = inventory.analysisSnapshot(owner, accountId, id);
-        checkVersion(ledger.version(), version);
+        checkVersion(ledger.current().version(), version);
         return analysis.inventory(owner, ledger, conversationId);
     }
 

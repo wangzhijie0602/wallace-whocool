@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton, ElDialog } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
 import { useAnalysisRun } from '../composables/useAnalysisRun'
@@ -44,7 +45,7 @@ function generate() {
       <p class="record">{{ record.name }}<template v-if="report"> · {{ report.facts.period }}</template></p>
       <template v-if="!report">
         <h3>{{ inventory ? '哪些物料值得优先复核？' : '哪些品类的消耗波动值得关注？' }}</h3>
-        <p v-if="inventory">按已保存的台账统计调整后差异，列出正、负差异各前 5 行，并标出无法计算的行数。</p>
+        <p v-if="inventory">对比同店本期和前两个月的已保存台账，标出连续负差异和突变。拥有查看单价权限时，另列本期负差异金额。</p>
         <p v-else>按当前配方折算每日理论消耗，查看各品类的日均、峰值和负值天数。无销售记录的日期不计入日均。</p>
         <p class="privacy">点击开始后，如已配置 DeepSeek，将向其发送日期、物料名称、单位和数量统计。不会发送账号、价格、备注或原始单据。分析只读。核对统计口径时会再请求一次模型，每次生成或追问最多扣 2 次额度。统计摘要和问答在本系统保存，最后一次分析或追问后保留 30 天。</p>
       </template>
@@ -60,6 +61,7 @@ function generate() {
           <small>AI 生成，仅供参考，请结合原始记录核实。</small>
         </section>
         <p v-if="report.notice" role="status" class="privacy">{{ report.notice }}</p>
+        <InventoryAnalysisReview v-if="inventory" :review="report.facts.review" :amounts="report.amountReview" />
         <section v-if="report.facts.details.length">
           <h3>{{ inventory ? '调整后差异明细' : '理论消耗明细' }}</h3>
           <p v-if="!inventory">按当前配方折算，日均仅计有销售的日期。</p>

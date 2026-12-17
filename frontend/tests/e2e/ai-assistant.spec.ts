@@ -5,7 +5,8 @@ const ledger = '7b1c2ce1-a5c1-43f2-a635-a53cdd66ddb7'
 const id = '8320458e-a24e-461a-af02-339db94ecaca'
 const period = '2026-12-14'
 const time = '2026-12-14T08:30:00+08:00'
-const facts = { period, topic: '盘点台账', metrics: [{ label: '负差异', value: 2 }], details: ['鸡腿 · 调整后差异 -3 个'] }
+const facts = { period, topic: '盘点台账',
+  review: { basis: '上期可比 1 行', signals: ['鸡腿 · 连续 2 期负差异'], checks: ['核对调拨单'] }, metrics: [{ label: '负差异', value: 2 }], details: ['鸡腿 · 调整后差异 -3 个'] }
 const session = { id, period, topic: '盘点台账', recordId: ledger, version: 2, status: 'SUCCEEDED', updatedAt: time }
 const history = `${root}/11/ai/inventory/conversations`
 const stream = `${root}/11/inventory/ledgers/${ledger}/analysis/stream`
@@ -45,7 +46,7 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
       expect(req.headers()['x-csrf-token']).toBe('csrf')
       expect(url.searchParams.get('version')).toBe('2')
       calls.push(url.searchParams.get('conversationId') ?? 'new')
-      const result = { facts, conversationId: id, notice: '', analysis: '请复核城东店调拨数量', retryable: false }
+      const result = { facts, amountReview: ['仅有权限时展示的金额'], conversationId: id, notice: '', analysis: '请复核城东店调拨数量', retryable: false }
       return route.fulfill({ contentType: 'text/event-stream', body: `event:done\ndata:${JSON.stringify(result)}\n\n` })
     }
     return route.fulfill({ status: 404 })
@@ -76,6 +77,9 @@ for (const width of [1280, 320]) {
     await page.screenshot({ path: info.outputPath('assistant-quota.png'), animations: 'disabled' })
     await button('开始分析').click()
     await expect(drawer).toContainText('请复核城东店调拨数量')
+    await expect(drawer).toContainText('连续 2 期负差异')
+    await expect(drawer).not.toContainText('仅有权限时展示的金额')
+    await expect(drawer).not.toContainText('负差异金额复核')
     await button('历史会话').click()
     await drawer.getByText(period, { exact: true }).click()
     await expect(drawer).toContainText('城东店历史回答')
