@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { analysisCopy } from './analysisCopy'
-import ScrapAmountReview from './ScrapAmountReview.vue'
+import AnalysisPriceReview from './AnalysisPriceReview.vue'
 import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
@@ -178,7 +178,7 @@ browse(false)
         <p v-if="!session && !report?.analysis" class="question">{{ copy.question }}</p>
         <template v-if="!session && !report">
           <p v-if="inventory">对比同店本期和前两个月的已保存台账。金额仅向有单价权限的用户展示，不发送给模型。</p>
-          <p v-else-if="kind === 'scrap'">{{ copy.scope }}</p>
+          <p v-else-if="kind === 'scrap' || kind === 'demand'">{{ copy.scope }}</p>
           <p v-else-if="kind === 'sales'">{{ copy.scope }}发送的摘要包含商品名称和数量统计。</p>
           <p v-else>仅分析这份已保存的腌制记录，不会修改数据或重新同步。</p>
         </template>
@@ -198,7 +198,7 @@ browse(false)
           </article>
         </template>
         <InventoryAnalysisReview v-if="inventory && facts" :review="facts.review" :amounts="report?.amountReview" />
-        <ScrapAmountReview v-if="kind === 'scrap'" :amounts="report?.amountReview" />
+        <AnalysisPriceReview v-if="kind === 'scrap' || kind === 'demand'" :kind="kind" :amounts="report?.amountReview" />
         <details v-if="facts" :open="!session">
           <summary>本地统计</summary>
           <p v-for="metric in facts.metrics" :key="metric.label">{{ metric.label }} · {{ metric.value }}</p>

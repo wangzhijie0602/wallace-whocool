@@ -3,7 +3,10 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.dto.RenameDemandRecordRequest;
 import com.wallace.whocool.entity.ManyibaoAccount;
+import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.InventoryMapper;
+import com.wallace.whocool.vo.AnalysisReport.Facts;
+import java.time.temporal.ChronoUnit;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.DemandModels;
 import com.wallace.whocool.vo.PageView;
@@ -26,7 +29,13 @@ public class DemandRecordService {
     private final InventoryMapper inventory;
     private final JsonMapper json;
 
-    public DemandRecordService(DemandRecordMapper mapper, ManyibaoAccountMapper accounts, InventoryMapper inventory, JsonMapper json) {
+    private final AccessMapper access;
+    private final MaterialPriceService prices;
+
+    public DemandRecordService(DemandRecordMapper mapper, ManyibaoAccountMapper accounts, InventoryMapper inventory,
+            JsonMapper json, AccessMapper access, MaterialPriceService prices) {
+        this.access = access;
+        this.prices = prices;
         this.mapper = mapper;
         this.accounts = accounts;
         this.inventory = inventory;
@@ -73,6 +82,23 @@ public class DemandRecordService {
         String snapshot = mapper.snapshot(owner, account, id);
         if (snapshot == null) throw DemandService.missing();
         return json.readValue(snapshot, DemandModels.Snapshot.class);
+    }
+
+    /** 数量摘要可存入会话，采购价与共享参考价仅用于本次有权限的终态。 */
+    public record AnalysisSnapshot(long id, long version, Facts facts, List<String> prices) { }
+
+    /** 在同一只读事务中读取同店两期快照，不重新同步配送单，也不更新物料价格。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AnalysisSnapshot analysisSnapshot(long owner, long account, long id) {
+        requireAccount(owner, account);
+        var current = mapper.analysis(owner, account, id);
+        if (current == null) throw DemandService.missing();
+        var previous = mapper.previous(owner, account, current.start(), ChronoUnit.DAYS.between(current.start(), current.end()));
+        boolean showPrices = access.findUserPermissions(owner).contains("goods:price:view");
+        var result = DemandAnalysis.compare(json.readValue(current.summary(), DemandModels.Summary.class), current.period(),
+                previous == null ? null : json.readValue(previous.summary(), DemandModels.Summary.class),
+                previous == null ? null : previous.period(), showPrices, showPrices ? prices.prices() : java.util.Map.of());
+        return new AnalysisSnapshot(id, current.version(), result.facts(), result.prices());
     }
 
     /** 按当前版本更新名称，只在凭证匹配时提交，保留历史快照内容。 */

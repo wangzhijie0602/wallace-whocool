@@ -3301,6 +3301,68 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    private long demandSample(long owner, long account, String start, String end, int quantity, int amount) {
+        String snapshot = """
+                {"summary":{"orderCount":1,"deliveryCount":1,"lineCount":1,"cachedCount":0,"fetchedCount":1,
+                 "goods":[{"code":"D","name":"鸡肉","unit":"箱","specification":"1kg","quantity":"%d",
+                 "missingQuantityLines":0,"priceVaries":false,"amount":"%d","mapping":{"materialCode":"ai-dm",
+                 "materialName":"鸡肉","standardUnit":"千克","quantity":"%d","factor":"1","conversionUnit":"千克",
+                 "status":"已匹配"}}],"stock":[],"sources":[{"previouslyCached":false,"info":{"id":"secret-id",
+                 "deliverDate":"%s","supplierName":"secret-supplier"},"lines":[{"code":"D","unit":"箱","specification":"1kg"}]}]}}
+                """.formatted(quantity, amount, quantity, start);
+        return jdbc.queryForObject("""
+                INSERT INTO demand_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'要货',?::date,?::date,1,1,?::jsonb) RETURNING id
+                """, Long.class, owner, account, start, end, snapshot);
+    }
+
+    @Test
+    void demandAnalysisScopesSnapshotsAndKeepsPricesOutOfHistoryAndStreamStart() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("demand-ai@example.com", userRoleId);
+        long account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "").id();
+        long other = businessAccounts.create(owner, "store-b", businessCipher.encrypt(owner, "store-b", "secret"), "").id();
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit,unit_price) VALUES('ai-dm','鸡肉','千克',85.75)");
+        demandSample(owner, account, "2026-03-01", "2026-03-02", 2, 90);
+        demandSample(owner, account, "2026-03-03", "2026-03-03", 1, 999);
+        demandSample(owner, other, "2026-03-02", "2026-03-03", 1, 998);
+        demandSample(owner, account, "2026-03-03", "2026-03-04", 1, 997);
+        long id = demandSample(owner, account, "2026-03-04", "2026-03-05", 4, 216);
+        String root = "/manyibao-accounts/" + account;
+        String path = "/demand/records/" + id + "/analysis";
+        String url = root + path + "?version=0";
+        try (Browser member = new Browser()) {
+            member.login("demand-ai@example.com");
+            assertThat(member.request("POST", "/manyibao-accounts/" + other + path + "?version=0", null, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", root + path + "?version=1", null, true).status()).isEqualTo(409);
+            var first = member.request("POST", url, null, true);
+            assertThat(first.status()).isEqualTo(200);
+            assertThat(first.raw()).contains("2026-03-01 至 2026-03-02", "采购量变化 +2", "本店基期 45，本期 54",
+                    "进价变化 +9（20%）", "共享参考价 85.75").doesNotContain("secret-supplier", "secret-id");
+            String conversation = first.body().path("conversationId").asString();
+            String history = root + "/ai/demand/conversations/" + conversation;
+            assertThat(member.request("GET", history, null, false).raw()).contains("采购量变化")
+                    .doesNotContain("amountReview", "进价变化", "85.75", "secret-supplier");
+            try (var body = member.analysisStream(root + path + "/stream?version=0").body()) {
+                String events = new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                assertThat(events).containsSubsequence("event:start", "采购量变化", "event:done", "85.75");
+                assertThat(events.substring(0, events.indexOf("event:done"))).doesNotContain("amountReview", "进价变化", "85.75");
+            }
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='goods:price:view')", userRoleId);
+            String follow = url + "&conversationId=" + conversation;
+            var restricted = member.request("POST", follow, null, true);
+            assertThat(restricted.status()).isEqualTo(200);
+            assertThat(restricted.raw()).contains("采购量变化").doesNotContain("amountReview", "进价变化", "85.75");
+            demandSample(owner, account, "2026-03-02", "2026-03-03", 3, 150);
+            assertThat(member.request("POST", follow, null, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM demand_records WHERE id=?", id);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(404);
+            verifyNoInteractions(demandGateway);
+        }
+    }
+
     @Test
     void scrapAnalysisSeparatesPricesAndChecksSalesAccessOnHistory() throws Exception {
         grantUserPermission("ai:use");

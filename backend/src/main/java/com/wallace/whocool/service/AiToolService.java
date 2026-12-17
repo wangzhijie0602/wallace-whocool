@@ -40,6 +40,7 @@ public class AiToolService {
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
             case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
+            case "demand" -> definition("demandCoverage", "复核进货标准数量、可比物料和规格变化");
             case "scrap" -> definition("scrapCoverage", "复核报废审批状态、同期销售覆盖与报废率口径");
             case "sales" -> definition("salesCoverage", "复核销售比较周期、重复与重叠记录及退货口径");
             case "marinade" -> definition("marinadeCoverage", "复核当前腌制记录的统计天数、日均分母和待核对销售");
@@ -103,6 +104,11 @@ public class AiToolService {
             int missing = metric(facts, "无法计算");
             return new Coverage("已保存盘点台账", facts.period(), "调整后差异 N 已计入报废与调整，缺少输入不按零计算",
                     Map.of("物料行数", rows, "可计算行数", rows - missing), Map.of("无法计算行数", missing));
+        }
+        if ("demand".equals(module)) {
+            return new Coverage("已保存要货记录", facts.period(), "同店等长且不重叠，按保存时的标准数量比较",
+                    Map.of("本期货单", metric(facts, "本期货单"), "可比物料", metric(facts, "可比物料")),
+                    Map.of("规格变化", metric(facts, "规格变化"), "未匹配项", metric(facts, "未匹配项")));
         }
         if ("scrap".equals(module)) {
             return new Coverage("已保存报废快照", facts.period(), "仅所选已通过报废量除以同期销售折算的同物料同单位耗用",

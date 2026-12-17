@@ -64,6 +64,13 @@ public class AiConversationService {
                 conversationId, "哪些物料值得优先复核？", amounts));
     }
 
+    /** 进货追问仅复用数量及规格摘要，价格按本轮权限重新生成。 */
+    public Pending demand(long owner, long account, DemandRecordService.AnalysisSnapshot snapshot, UUID conversationId) {
+        var scope = new Scope(owner, account, "demand");
+        return transactions.execute(tx -> start(scope, Long.toString(snapshot.id()), snapshot.version(), snapshot.facts(),
+                conversationId, "哪些物料采购量变化明显，哪些规格需要核对？", snapshot.prices()));
+    }
+
     /** 报废分析仅绑定所选快照，销售或配方变化导致统计改变后需新建会话。 */
     public Pending scrap(long owner, long account, ScrapRecordService.AnalysisSnapshot snapshot, UUID conversationId) {
         var scope = new Scope(owner, account, "scrap");
@@ -125,6 +132,7 @@ public class AiConversationService {
                     "marinade".equals(scope.module()) ? UUID.fromString(record) : null,
                     "sales".equals(scope.module()) ? record : null,
                     "scrap".equals(scope.module()) ? Long.valueOf(record) : null,
+                    "demand".equals(scope.module()) ? Long.valueOf(record) : null,
                     version, json.writeValueAsString(facts));
         } else {
             var snapshot = history.lock(scope, id);

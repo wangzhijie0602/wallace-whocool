@@ -288,6 +288,16 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void demandToolUsesOnlyCoverageAndRequiresDemandPermission() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var summary = new com.wallace.whocool.vo.DemandModels.Summary(1, 1, 0, 0, 0, List.of(), List.of(), List.of());
+        var result = DemandAnalysis.compare(summary, "2026-03-01", null, null, false, Map.of());
+        var tool = tools.bind(new Scope(1, 1, "demand"), result.facts());
+        assertThat(tool.call("{}")).contains("可比物料", "本期货单").doesNotContain("参考价", "进价", "仅展示本期");
+        verify(authorization).requireAuthority(1, "demand:access");
+    }
+
+    @Test
     void scrapToolChecksSalesAccessOnlyWhenUsingSalesAndSendsNoLines() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var scope = new Scope(1, 1, "scrap");

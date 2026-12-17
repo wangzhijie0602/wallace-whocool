@@ -5,6 +5,7 @@ import com.wallace.whocool.security.SessionPrincipal;
 import com.wallace.whocool.service.AiConversationService.Pending;
 import com.wallace.whocool.service.AiConversationService;
 import com.wallace.whocool.service.AiStreamService;
+import com.wallace.whocool.service.DemandRecordService;
 import com.wallace.whocool.service.InventoryService;
 import com.wallace.whocool.service.MarinadeService;
 import com.wallace.whocool.service.SalesRecordService;
@@ -29,6 +30,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/manyibao-accounts/{accountId}")
 public class AnalysisController {
     private final InventoryService inventory;
+    private final DemandRecordService demand;
     private final ScrapRecordService scrap;
     private final SalesRecordService sales;
     private final MarinadeService marinade;
@@ -36,7 +38,8 @@ public class AnalysisController {
     private final AiStreamService streams;
 
     public AnalysisController(InventoryService inventory, MarinadeService marinade, AiConversationService analysis,
-            SalesRecordService sales, ScrapRecordService scrap, AiStreamService streams) {
+            SalesRecordService sales, ScrapRecordService scrap, DemandRecordService demand, AiStreamService streams) {
+        this.demand = demand;
         this.scrap = scrap;
         this.sales = sales;
         this.streams = streams;
@@ -68,6 +71,29 @@ public class AnalysisController {
         var ledger = inventory.analysisSnapshot(owner, accountId, id);
         checkVersion(ledger.current().version(), version);
         return analysis.inventory(owner, ledger, conversationId);
+    }
+
+    /** 只分析已保存进货快照，缺少基期时只展示本期。 */
+    @PostMapping("/demand/records/{id}/analysis")
+    public ResponseEntity<AnalysisReport> demand(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(analysis.generate(prepareDemand(user.id(), accountId, id, version, conversationId)));
+    }
+
+    /** 进货流式分析，建流前检查归属和版本。 */
+    @PostMapping("/demand/records/{id}/analysis/stream")
+    public ResponseEntity<SseEmitter> demandStream(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Positive long id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return stream(prepareDemand(user.id(), accountId, id, version, conversationId));
+    }
+
+    private Pending prepareDemand(long owner, long account, long id, long version, UUID conversationId) {
+        var snapshot = demand.analysisSnapshot(owner, account, id);
+        checkVersion(snapshot.version(), version);
+        return analysis.demand(owner, account, snapshot, conversationId);
     }
 
     /** 只分析已保存报废快照，缺少同期销售时保留分组统计。 */

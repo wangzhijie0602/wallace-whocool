@@ -30,6 +30,28 @@ public interface DemandRecordMapper {
     @Select("SELECT count(*) FROM demand_records WHERE owner_id=#{owner} AND account_id=#{account}")
     long count(@Param("owner") long owner, @Param("account") long account);
 
+    /** 只读取要货汇总，不把台账、联系方式等传给分析服务。 */
+    record AnalysisRow(long version, LocalDate start, LocalDate end, String summary) {
+        /** 返回包含首尾配送日的快照日期范围。 */
+        public String period() {
+            return start + " 至 " + end;
+        }
+    }
+
+    String ANALYSIS = "SELECT version,start_date,end_date,(snapshot->'summary')::text FROM demand_records "
+            + "WHERE owner_id=#{owner} AND account_id=#{account} ";
+
+    @Select(ANALYSIS + "AND id=#{id}")
+    AnalysisRow analysis(@Param("owner") long owner, @Param("account") long account, @Param("id") long id);
+
+    /** 配送日期不连续，取早于本期且跨度相同的最近一份，重复保存按时间和主键降序取一份。 */
+    @Select(ANALYSIS + """
+            AND end_date < #{start} AND end_date - start_date = #{days}
+            ORDER BY end_date DESC, saved_at DESC, id DESC LIMIT 1
+            """)
+    AnalysisRow previous(@Param("owner") long owner, @Param("account") long account,
+            @Param("start") LocalDate start, @Param("days") long days);
+
     record History(long id, String name, long version, OffsetDateTime savedAt, LocalDate startDate,
                    LocalDate endDate, int orderCount, int lineCount, String dates) { }
 

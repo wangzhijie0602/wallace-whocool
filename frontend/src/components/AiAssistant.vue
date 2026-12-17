@@ -21,6 +21,7 @@ const modules = [
   { kind: 'marinade', label: '腌制消耗' },
   { kind: 'sales', label: '销售分析' },
   { kind: 'scrap', label: '报废分析' },
+  { kind: 'demand', label: '进货价格' },
 ] as const
 const allowed = computed(() => modules.filter(item => auth.can(`${item.kind}:access`)))
 const kind = ref<AnalysisKind>('inventory')
@@ -117,6 +118,7 @@ p { margin: 0; color: #476155; overflow-wrap: anywhere; }
 }
 @media (max-width: 760px) {
   .modules:has(button:nth-child(4)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modules button:nth-child(5) { grid-column: 1 / -1; }
   .modules button, select { min-height: 44px; }
 }
 @media (max-width: 400px) {

@@ -136,7 +136,7 @@ async function accountAction(command: string) {
             </ElDropdownMenu>
           </template>
         </ElDropdown>
-        <AiAssistant v-if="auth.user && assistantAccount && auth.can('ai:use') && (auth.can('inventory:access') || auth.can('marinade:access') || auth.can('sales:access') || auth.can('scrap:access'))"
+        <AiAssistant v-if="auth.user && assistantAccount && auth.can('ai:use') && (auth.can('inventory:access') || auth.can('marinade:access') || auth.can('sales:access') || auth.can('scrap:access') || auth.can('demand:access'))"
           :key="auth.user.id" :account-id="assistantAccount" :standalone="standaloneDetail" @change-store="changeStore" />
         <BackgroundTaskBell v-if="auth.user" :key="auth.user.id" />
         <ElDropdown ref="profileDropdown" trigger="click" placement="bottom-end" popper-class="header-profile-popper" :show-arrow="false" :disabled="leaving" @command="accountAction">
