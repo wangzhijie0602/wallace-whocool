@@ -1,6 +1,6 @@
 # 后端
 
-Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.8.2、MyBatis-Plus 和 PostgreSQL。
+Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.9.4、MyBatis-Plus 和 PostgreSQL。
 已实现账号密码登录、数据库持久化会话和角色权限管理。公开注册已关闭，旧 `/auth/register` 地址及其子路径在安全配置中对所有身份禁止访问，且不再包含注册创建逻辑。
 
 已支持个人资料/密码维护、单用户授权、管理员创建/重置密码/封禁/删除用户，以及固定内置超级管理员，见 [用户模块说明](../docs/development/user-module.md)。
