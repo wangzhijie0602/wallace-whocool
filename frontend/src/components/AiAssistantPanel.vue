@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { analysisCopy } from './analysisCopy'
 import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
@@ -12,7 +13,7 @@ import { useAnalysisRun } from '../composables/useAnalysisRun'
 
 const props = defineProps<{ accountId: number; kind: AnalysisKind }>()
 const inventory = computed(() => props.kind === 'inventory')
-const question = computed(() => inventory.value ? '哪些物料值得优先复核？' : '哪些品类的消耗波动值得关注？')
+const copy = computed(() => analysisCopy[props.kind])
 const statusNames: Record<TurnStatus, string> = {
   SUCCEEDED: '已完成', CANCELLED: '已停止', FAILED: '未完成', LOCAL: '本地统计', RUNNING: '生成中',
 }
@@ -152,14 +153,14 @@ browse(false)
         <template v-if="!history">
           <div class="suggestion">
             <small>推荐问题</small>
-            <h3>{{ question }}</h3>
-            <p>{{ inventory ? '比较同店近三期月盘，查找连续负差异和突变。' : '根据当前配方折算理论消耗，查看日均、峰值与缺失日期。' }}</p>
+            <h3>{{ copy.question }}</h3>
+            <p>{{ copy.intro }}</p>
           </div>
-          <h4>选择一份已保存的{{ inventory ? '台账' : '腌制记录' }}</h4>
+          <h4>选择一份已保存的{{ copy.source }}</h4>
           <button v-for="source in sources" :key="source.id" type="button" class="row" @click="selected = source">
             <span><strong>{{ source.name }}</strong><small>{{ source.period }}</small></span><span aria-hidden="true">›</span>
           </button>
-          <p v-if="!sources.length" class="empty">该门店暂无{{ inventory ? '盘点台账，请先在盘点页生成台账。' : '腌制记录，请先在腌制页查询消耗。' }}</p>
+          <p v-if="!sources.length" class="empty">该门店暂无{{ copy.empty }}</p>
         </template>
         <template v-else>
           <p class="hint">按最近活动排序 · 仅保留最近 30 天内有更新的会话</p>
@@ -173,9 +174,10 @@ browse(false)
       <template v-else>
         <h3>{{ selected.name }}</h3>
         <p class="hint">{{ selected.period }} · 已保存版本 {{ selected.version }}</p>
-        <p v-if="!session && !report?.analysis" class="question">{{ question }}</p>
+        <p v-if="!session && !report?.analysis" class="question">{{ copy.question }}</p>
         <template v-if="!session && !report">
           <p v-if="inventory">对比同店本期和前两个月的已保存台账。金额仅向有单价权限的用户展示，不发送给模型。</p>
+          <p v-else-if="kind === 'sales'">{{ copy.scope }}发送的摘要包含商品名称和数量统计。</p>
           <p v-else>仅分析这份已保存的腌制记录，不会修改数据或重新同步。</p>
         </template>
         <p v-if="loading" role="status">正在生成解读…</p>

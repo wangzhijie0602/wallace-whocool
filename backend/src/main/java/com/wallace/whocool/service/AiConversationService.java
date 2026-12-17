@@ -64,6 +64,13 @@ public class AiConversationService {
                 conversationId, "哪些物料值得优先复核？", amounts));
     }
 
+    /** 基期或覆盖情况引起摘要变化时，追问必须另开会话。 */
+    public Pending sales(long owner, long account, SalesRecordService.AnalysisSnapshot snapshot, UUID conversationId) {
+        var scope = new Scope(owner, account, "sales");
+        return transactions.execute(tx -> start(scope, snapshot.id(), snapshot.version(), snapshot.facts(),
+                conversationId, "哪些商品对净销量变化贡献最大，销售结构有何变化？", List.of()));
+    }
+
     /** 校验并登记已授权的腌制分析，配方导致统计变化时必须新建会话。 */
     public Pending marinade(long owner, long account, MarinadeModels.SavedReport saved, UUID conversationId) {
         var scope = new Scope(owner, account, "marinade");
@@ -107,8 +114,9 @@ public class AiConversationService {
         UUID id = conversationId == null ? UUID.randomUUID() : conversationId;
         List<Turn> context = List.of();
         if (conversationId == null) {
-            boolean inventory = "inventory".equals(scope.module());
-            history.create(scope, id, inventory ? record : null, inventory ? null : UUID.fromString(record),
+            history.create(scope, id, "inventory".equals(scope.module()) ? record : null,
+                    "marinade".equals(scope.module()) ? UUID.fromString(record) : null,
+                    "sales".equals(scope.module()) ? record : null,
                     version, json.writeValueAsString(facts));
         } else {
             var snapshot = history.lock(scope, id);

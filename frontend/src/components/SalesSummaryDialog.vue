@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog } from 'element-plus'
+import RecordAnalysis from './RecordAnalysis.vue'
 import SavedRecordName from './SavedRecordName.vue'
 import { salesApi, type SalesRecord, type SalesReport } from '../api/sales'
 import { useAuthStore } from '../stores/auth'
@@ -50,6 +51,7 @@ async function exportFile(format: 'excel' | 'pdf') {
           <span v-else>{{ report.record.name }}</span>
         </div>
         <div v-if="report && !loading" class="summary-downloads">
+          <RecordAnalysis v-if="open && accountId" kind="sales" :account-id="accountId" :record="report.record" />
           <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportFile('excel')">导出 Excel</ElButton>
           <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportFile('pdf')">导出 PDF</ElButton>
         </div></div>
@@ -150,7 +152,7 @@ async function exportFile(format: 'excel' | 'pdf') {
 .sales-summary-name { min-width: 0; overflow-wrap: anywhere; }
 .summary-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .summary-header .description { margin:0; font-size:14px; }
-.summary-downloads { display:flex; gap:8px; margin-left:auto; flex-shrink:0; }
+.summary-downloads { display:flex; gap:8px; margin-left:auto; max-width:100%; flex-wrap:wrap; }
 .summary-downloads :deep(.el-button + .el-button) { margin-left:0; }
 .summary-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin:18px 0 14px; }
 .summary-toolbar [role='tablist'] { display:flex; flex-wrap:wrap; }
@@ -166,5 +168,5 @@ async function exportFile(format: 'excel' | 'pdf') {
 .summary-table .numeric { text-align:right; font-variant-numeric:tabular-nums; }
 .summary-empty { padding:36px; text-align:center; color:#718177; }
 
-@media(max-width:760px) { .summary-header { flex-wrap:wrap; } .summary-downloads { flex-wrap:wrap; } .summary-toolbar input { width:100%; } }
+@media(max-width:760px) { .summary-header { flex-wrap:wrap; } .summary-downloads :deep(.el-button) { min-height:44px; } .summary-toolbar input { width:100%; } }
 </style>

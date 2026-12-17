@@ -36,10 +36,11 @@ public class AiToolService {
         this.json = json;
     }
 
-    /** 只注册当前业务的一项工具。复用盘点与腌制服务生成的已授权快照，不重查原始记录或上游。 */
+    /** 只注册当前业务的一项工具。复用业务服务生成的已授权快照，不重查原始记录或上游。 */
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
             case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
+            case "sales" -> definition("salesCoverage", "复核销售比较周期、重复与重叠记录及退货口径");
             case "marinade" -> definition("marinadeCoverage", "复核当前腌制记录的统计天数、日均分母和待核对销售");
             default -> throw new IllegalArgumentException("未知分析业务");
         };
@@ -98,6 +99,12 @@ public class AiToolService {
             int missing = metric(facts, "无法计算");
             return new Coverage("已保存盘点台账", facts.period(), "调整后差异 N 已计入报废与调整，缺少输入不按零计算",
                     Map.of("物料行数", rows, "可计算行数", rows - missing), Map.of("无法计算行数", missing));
+        }
+        if ("sales".equals(module)) {
+            return new Coverage("已保存销售记录", facts.period(), "本期取选定记录，前一等长基期取同段最新记录，净销量含退货",
+                    Map.of("每期天数", metric(facts, "每期天数"), "基期记录数", metric(facts, "基期记录数"),
+                            "本期退货行", metric(facts, "本期退货行"), "本期零值行", metric(facts, "本期零值行")),
+                    Map.of("同段重复记录", metric(facts, "同段重复记录"), "其他重叠记录", metric(facts, "其他重叠记录")));
         }
         int days = metric(facts, "有销售天数");
         int missing = metric(facts, "无销售天数");

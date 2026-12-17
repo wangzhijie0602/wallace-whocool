@@ -3301,6 +3301,62 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    private String salesSample(long owner, long account, String start, String end, int order, int quantity) {
+        String id = UUID.randomUUID().toString();
+        String raw = """
+                {"status":0,"data":{"columns":[{"id":"item_num"},{"id":"item_name"},{"id":"item_count"}],
+                "rows":[{"item_num":"private-code","item_name":"鸡堡","item_count":%d}]}}
+                """.formatted(quantity);
+        jdbc.update("""
+                INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,name,raw_response_json)
+                VALUES(?,?,?,?::date,?::date,now() + ? * interval '1 day',1,'私人备注',?)
+                """, id, owner, account, start, end, order, raw);
+        return id;
+    }
+
+    @Test
+    void salesAnalysisUsesSelectedAndLatestExactPeriodsAndScopesHistory() throws Exception {
+        long owner = createAccount("sales-ai@example.com", userRoleId);
+        long account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "").id();
+        long other = businessAccounts.create(owner, "store-b", businessCipher.encrypt(owner, "store-b", "secret"), "").id();
+        String id = salesSample(owner, account, "2026-03-01", "2026-03-02", 0, 12);
+        salesSample(owner, account, "2026-03-01", "2026-03-02", 1, 500);
+        salesSample(owner, account, "2026-02-27", "2026-02-28", 0, 501);
+        salesSample(owner, account, "2026-02-27", "2026-02-28", 1, 8);
+        salesSample(owner, account, "2026-02-28", "2026-03-01", 2, 502);
+        salesSample(owner, other, "2026-02-27", "2026-02-28", 3, 503);
+        String root = "/manyibao-accounts/" + account;
+        String path = root + "/sales/" + id + "/analysis?version=0";
+        try (Browser member = new Browser()) {
+            member.login("sales-ai@example.com");
+            assertThat(member.request("POST", path, null, true).status()).isEqualTo(403);
+        }
+        grantUserPermission("ai:use");
+        try (Browser member = new Browser()) {
+            member.login("sales-ai@example.com");
+            assertThat(member.request("POST", "/manyibao-accounts/" + other + "/sales/" + id +
+                    "/analysis?version=0", null, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", path.replace("version=0", "version=1"), null, true).status()).isEqualTo(409);
+            var response = member.request("POST", path, null, true);
+            assertThat(response.status()).isEqualTo(200);
+            var facts = response.body().path("facts");
+            assertThat(facts.path("details").toString()).contains("增长率 +50%", "贡献 +4", "2026-02-27")
+                    .doesNotContain("private-code", "私人备注", "503");
+            assertThat(facts.path("metrics").get(5).path("value").asInt()).isEqualTo(2);
+            assertThat(facts.path("metrics").get(6).path("value").asInt()).isEqualTo(1);
+            String conversation = response.body().path("conversationId").asString();
+            String history = root + "/ai/sales/conversations/" + conversation;
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(200);
+            String follow = path + "&conversationId=" + conversation;
+            assertThat(member.request("POST", follow, null, true).status()).isEqualTo(200);
+            salesSample(owner, account, "2026-02-27", "2026-02-28", 4, 0);
+            assertThat(member.request("POST", follow, null, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM sales_records WHERE id=?", id);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(404);
+            verifyNoInteractions(salesClient);
+        }
+    }
+
     @Test
     void salesRecordsPersistOriginalJsonRecalculateRecipesAndStayAccountScoped() throws Exception {
         createAccount("sales-owner@example.com",userRoleId);createAccount("sales-other@example.com",userRoleId);

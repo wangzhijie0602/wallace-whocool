@@ -19,6 +19,7 @@ const open = ref(false)
 const modules = [
   { kind: 'inventory', label: '盘点差异' },
   { kind: 'marinade', label: '腌制消耗' },
+  { kind: 'sales', label: '销售分析' },
 ] as const
 const allowed = computed(() => modules.filter(item => auth.can(`${item.kind}:access`)))
 const kind = ref<AnalysisKind>('inventory')

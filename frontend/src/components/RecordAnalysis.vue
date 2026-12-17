@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { analysisCopy } from './analysisCopy'
 import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton, ElDialog } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
@@ -14,8 +15,8 @@ const props = defineProps<{
 }>()
 const auth = useAuthStore()
 const inventory = computed(() => props.kind === 'inventory')
-const allowed = computed(() => auth.can('ai:use') && auth.can(inventory.value ? 'inventory:access' : 'marinade:access'))
-const title = computed(() => inventory.value ? '盘点差异分析' : '腌制消耗分析')
+const allowed = computed(() => auth.can('ai:use') && auth.can(`${props.kind}:access`))
+const copy = computed(() => analysisCopy[props.kind])
 const open = ref(false)
 const run = useAnalysisRun()
 const { loading, error, report, stop } = run
@@ -36,18 +37,17 @@ function generate() {
 
 <template>
   <ElButton v-if="allowed" class="analysis-trigger" type="primary" plain :disabled="disabled"
-    :title="disabled && inventory ? '等待台账保存成功后再分析' : title" @click="open = true">
+    :title="disabled && inventory ? '等待台账保存成功后再分析' : copy.title" @click="open = true">
     AI 分析
   </ElButton>
-  <ElDialog v-if="allowed" v-model="open" :title="title" width="min(620px, 94vw)" append-to-body align-center
+  <ElDialog v-if="allowed" v-model="open" :title="copy.title" width="min(620px, 94vw)" append-to-body align-center
     destroy-on-close :close-on-click-modal="false" class="record-analysis" @close="reset">
     <div class="analysis-body" :aria-busy="loading">
       <p class="record">{{ record.name }}<template v-if="report"> · {{ report.facts.period }}</template></p>
       <template v-if="!report">
-        <h3>{{ inventory ? '哪些物料值得优先复核？' : '哪些品类的消耗波动值得关注？' }}</h3>
-        <p v-if="inventory">对比同店本期和前两个月的已保存台账，标出连续负差异和突变。拥有查看单价权限时，另列本期负差异金额。</p>
-        <p v-else>按当前配方折算每日理论消耗，查看各品类的日均、峰值和负值天数。无销售记录的日期不计入日均。</p>
-        <p class="privacy">点击开始后，如已配置 DeepSeek，将向其发送日期、物料名称、单位和数量统计。不会发送账号、价格、备注或原始单据。分析只读。核对统计口径时会再请求一次模型，每次生成或追问最多扣 2 次额度。统计摘要和问答在本系统保存，最后一次分析或追问后保留 30 天。</p>
+        <h3>{{ copy.question }}</h3>
+        <p>{{ copy.scope }}</p>
+        <p class="privacy">点击开始后，如已配置 DeepSeek，将向其发送日期、{{ kind === 'sales' ? '商品名称' : '物料名称、单位' }}和数量统计。不会发送账号、价格、备注或原始单据。分析只读。核对统计口径时会再请求一次模型，每次生成或追问最多扣 2 次额度。统计摘要和问答在本系统保存，最后一次分析或追问后保留 30 天。</p>
       </template>
       <template v-else>
         <dl class="metrics">
@@ -63,8 +63,8 @@ function generate() {
         <p v-if="report.notice" role="status" class="privacy">{{ report.notice }}</p>
         <InventoryAnalysisReview v-if="inventory" :review="report.facts.review" :amounts="report.amountReview" />
         <section v-if="report.facts.details.length">
-          <h3>{{ inventory ? '调整后差异明细' : '理论消耗明细' }}</h3>
-          <p v-if="!inventory">按当前配方折算，日均仅计有销售的日期。</p>
+          <h3>{{ copy.details }}</h3>
+          <p v-if="kind === 'marinade'">按当前配方折算，日均仅计有销售的日期。</p>
           <ul><li v-for="(line, index) in report.facts.details" :key="index">{{ line }}</li></ul>
         </section>
       </template>

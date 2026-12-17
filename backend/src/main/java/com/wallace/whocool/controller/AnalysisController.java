@@ -7,6 +7,7 @@ import com.wallace.whocool.service.AiConversationService;
 import com.wallace.whocool.service.AiStreamService;
 import com.wallace.whocool.service.InventoryService;
 import com.wallace.whocool.service.MarinadeService;
+import com.wallace.whocool.service.SalesRecordService;
 import com.wallace.whocool.vo.AnalysisReport;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -27,12 +28,14 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/manyibao-accounts/{accountId}")
 public class AnalysisController {
     private final InventoryService inventory;
+    private final SalesRecordService sales;
     private final MarinadeService marinade;
     private final AiConversationService analysis;
     private final AiStreamService streams;
 
     public AnalysisController(InventoryService inventory, MarinadeService marinade, AiConversationService analysis,
-            AiStreamService streams) {
+            SalesRecordService sales, AiStreamService streams) {
+        this.sales = sales;
         this.streams = streams;
         this.inventory = inventory;
         this.marinade = marinade;
@@ -62,6 +65,29 @@ public class AnalysisController {
         var ledger = inventory.analysisSnapshot(owner, accountId, id);
         checkVersion(ledger.current().version(), version);
         return analysis.inventory(owner, ledger, conversationId);
+    }
+
+    /** 比较本期和紧邻等长基期，缺少完整基期时只返回本期统计和补取提示。 */
+    @PostMapping("/sales/{id}/analysis")
+    public ResponseEntity<AnalysisReport> sales(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Pattern(regexp = "[a-f0-9-]{36}") String id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(analysis.generate(prepareSales(user.id(), accountId, id, version, conversationId)));
+    }
+
+    /** 销售流式分析，建流前校验归属和本期版本，版本过期返回 409。 */
+    @PostMapping("/sales/{id}/analysis/stream")
+    public ResponseEntity<SseEmitter> salesStream(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Pattern(regexp = "[a-f0-9-]{36}") String id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return stream(prepareSales(user.id(), accountId, id, version, conversationId));
+    }
+
+    private Pending prepareSales(long owner, long account, String id, long version, UUID conversationId) {
+        var snapshot = sales.analysisSnapshot(owner, account, id);
+        checkVersion(snapshot.version(), version);
+        return analysis.sales(owner, account, snapshot, conversationId);
     }
 
     /** 仅读取已保存的逐日销售并按当前配方重算，传入会话标识时续问，不拉取上游数据。 */

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import type { SalesRecord, SalesReport } from '../../src/types/sales'
 
-async function setup(page: Page, options: { empty?: boolean; fail?: boolean; delay?: boolean; noAccounts?: boolean; initial?: number; detailDelay?: boolean; superAdmin?: boolean } = {}) {
+async function setup(page: Page, options: { ai?: boolean; empty?: boolean; fail?: boolean; delay?: boolean; noAccounts?: boolean; initial?: number; detailDelay?: boolean; superAdmin?: boolean } = {}) {
   const calls: { accountId: string; startDate: string; endDate: string }[] = [], reads: string[] = []
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -22,9 +22,21 @@ async function setup(page: Page, options: { empty?: boolean; fail?: boolean; del
   }
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
-    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.superAdmin ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.superAdmin ?? false, permissions: ['sales:access'], directPermissions: [], enabled: true } })
+    if (path === '/auth/me') return route.fulfill({ json: { id: 3, username: 'member', roles: [options.superAdmin ? 'SUPER_ADMIN' : 'USER'], superAdmin: options.superAdmin ?? false, permissions: options.ai ? ['sales:access', 'ai:use'] : ['sales:access'], directPermissions: [], enabled: true } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.noAccounts ? [] : [11, 22].map(id => ({ id, username: `store${id}`, remark: `门店${id}`, createdAt: '', updatedAt: '' })), total: options.noAccounts ? 0 : 2 } })
+    if (path === '/manyibao-accounts/11/sales/11-saved-0/analysis/stream') {
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      expect(url.searchParams.get('version')).toBe('0')
+      const result = {
+        facts: { period: '2026-10-01 至 2026-10-19', topic: '销售分析',
+          metrics: [{ label: '每期天数', value: 19 }, { label: '其他重叠记录', value: 1 }],
+          details: ['本期正向 13，退货 -1，净销量 12。', '鸡堡：净 8，占比 80% → 净 12，占比 100%，贡献 +4'] },
+        analysis: url.searchParams.get('conversationId') === 'sales-session' ? '请核对退货明细' : '鸡堡净销量增加 4 份',
+        conversationId: 'sales-session', retryable: false,
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body: `event:done\ndata:${JSON.stringify(result)}\n\n` })
+    }
     const listing = path.match(/^\/manyibao-accounts\/(\d+)\/sales$/)
     if (listing) {
       const all = records.get(listing[1]!) || [], current = Number(url.searchParams.get('page') || 1)
@@ -443,3 +455,32 @@ test('销售重命名冲突保留输入并显示错误', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('销售名称已更新，请刷新')
   await expect(page.getByRole('textbox', { name: '销售名称', exact: true })).toHaveValue('我的新名称')
 })
+
+for (const width of [1280, 320]) {
+  test(`销售详情和助手可比较等长周期并追问（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, { initial: 1, ai: true })
+    await page.goto('/sales?accountId=11')
+    await page.getByRole('button', { name: '查看销售 11-saved-0' }).click()
+    await page.getByRole('button', { name: 'AI 分析' }).click()
+    const dialog = page.getByRole('dialog', { name: '销售分析' })
+    await expect(dialog).toContainText('缺少基期')
+    await dialog.getByRole('button', { name: '开始分析' }).click()
+    await expect(dialog).toContainText('贡献 +4')
+    await page.screenshot({ path: info.outputPath('sales-ai.png'), animations: 'disabled' })
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await dialog.getByRole('button', { name: '追问核对步骤' }).click()
+    await expect(dialog).toContainText('请核对退货明细')
+    await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await expect(dialog).toBeHidden()
+    await close(page)
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    await expect(drawer).toContainText('销售分析')
+    await expect(drawer).not.toContainText('盘点差异')
+    await drawer.getByText('门店11 销售记录 0').click()
+    await drawer.getByRole('button', { name: '开始分析' }).click()
+    await expect(drawer).toContainText('鸡堡净销量增加')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+}

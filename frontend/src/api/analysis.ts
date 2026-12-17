@@ -1,7 +1,7 @@
 import { http } from './http'
 import { inventoryLedgerPath } from './inventory'
 
-export type AnalysisKind = 'inventory' | 'marinade'
+export type AnalysisKind = 'inventory' | 'marinade' | 'sales'
 
 /** 统计由服务端生成。模型未启用或失败时，analysis 为空，notice 提供原因。 */
 export interface AnalysisReport {
@@ -11,7 +11,7 @@ export interface AnalysisReport {
     period: string
     metrics: { label: string; value: number }[]
     details: string[]
-    /** 旧版盘点快照及腌制分析不含此字段。 */
+    /** 旧版盘点快照、销售及腌制分析不含此字段。 */
     review?: { basis: string; signals: string[]; checks: string[] }
   }
   /** 仅本次有查看单价权限的盘点终态返回，不进历史。 */
@@ -57,7 +57,7 @@ export async function analyzeRecord(kind: AnalysisKind, accountId: number, id: s
   signal: AbortSignal, progress: (report: AnalysisReport) => void, conversationId?: string) {
   const path = kind === 'inventory'
     ? inventoryLedgerPath(accountId, id)
-    : `/manyibao-accounts/${accountId}/sales/marinade/${id}`
+    : `/manyibao-accounts/${accountId}/sales/${kind === 'marinade' ? 'marinade/' : ''}${id}`
   const { data } = await http.post<ReadableStream<Uint8Array>>(`${path}/analysis/stream`, undefined, {
     params: { version, conversationId }, signal, timeout: 55000, adapter: 'fetch', responseType: 'stream',
     headers: { Accept: 'text/event-stream, application/json' },

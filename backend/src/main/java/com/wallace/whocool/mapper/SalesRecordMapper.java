@@ -21,6 +21,27 @@ public interface SalesRecordMapper {
         }
     }
 
+    /** 两期相交记录按整段匹配分类，跨越分界的记录只计一次。无完整基期时 previousId 为空。 */
+    record Coverage(int currentCount, int previousCount, int overlaps, String previousId) { }
+
+    @Select("""
+            WITH candidates AS (
+                SELECT id, fetched_at, CASE
+                    WHEN start_date=#{start} AND end_date=#{end} THEN 'current'
+                    WHEN start_date=#{previous} AND end_date=#{start} - 1 THEN 'previous'
+                    ELSE 'overlap' END AS kind
+                FROM sales_records WHERE owner_id=#{owner} AND account_id=#{account}
+                    AND start_date <= #{end} AND end_date >= #{previous}
+            )
+            SELECT count(*) FILTER (WHERE kind='current') AS current_count,
+                   count(*) FILTER (WHERE kind='previous') AS previous_count,
+                   count(*) FILTER (WHERE kind='overlap') AS overlaps,
+                   (SELECT id FROM candidates WHERE kind='previous' ORDER BY fetched_at DESC, id DESC LIMIT 1) AS previous_id
+            FROM candidates
+            """)
+    Coverage coverage(@Param("owner") long owner, @Param("account") long account,
+            @Param("previous") LocalDate previous, @Param("start") LocalDate start, @Param("end") LocalDate end);
+
     record Ingredient(String code, String status, String materialCode, String materialName,
                       String unit, BigDecimal quantity) { }
 

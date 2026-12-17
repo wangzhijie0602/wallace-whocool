@@ -22,21 +22,22 @@ public interface AiConversationMapper {
 
     String VISIBLE = " FROM ai_conversations WHERE owner_id=#{scope.owner} AND account_id=#{scope.account}"
             + " AND module=#{scope.module} AND updated_at > CURRENT_TIMESTAMP - INTERVAL '30 days'";
-    String SNAPSHOT = "SELECT coalesce(ledger_id, marinade_id::text), record_version, facts::text"
+    String SNAPSHOT = "SELECT coalesce(ledger_id, marinade_id::text,sales_id), record_version, facts::text"
             + VISIBLE + " AND id=#{id}";
     String TURNS = "SELECT question,answer,status,created_at FROM ai_messages WHERE conversation_id=#{id}";
 
     @Insert("""
-            INSERT INTO ai_conversations(id,owner_id,account_id,module,ledger_id,marinade_id,record_version,facts)
-            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{version},CAST(#{facts} AS jsonb))
+            INSERT INTO ai_conversations(id,owner_id,account_id,module,ledger_id,marinade_id,sales_id,record_version,facts)
+            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{sales},#{version},CAST(#{facts} AS jsonb))
             """)
     void create(@Param("scope") Scope scope, @Param("id") UUID id, @Param("ledger") String ledger,
-                @Param("marinade") UUID marinade, @Param("version") long version, @Param("facts") String facts);
+                @Param("marinade") UUID marinade, @Param("sales") String sales,
+                @Param("version") long version, @Param("facts") String facts);
 
     @Select("SELECT count(*)" + VISIBLE)
     long count(@Param("scope") Scope scope);
 
-    @Select("SELECT id,coalesce(ledger_id,marinade_id::text),record_version,facts->>'topic' AS topic,facts->>'period' AS period,"
+    @Select("SELECT id,coalesce(ledger_id,marinade_id::text,sales_id),record_version,facts->>'topic' AS topic,facts->>'period' AS period,"
             + "(SELECT status FROM ai_messages WHERE conversation_id=ai_conversations.id ORDER BY id DESC LIMIT 1),"
             + "updated_at" + VISIBLE + " ORDER BY updated_at DESC,id DESC LIMIT #{size} OFFSET #{offset}")
     List<Summary> page(@Param("scope") Scope scope, @Param("size") int size, @Param("offset") long offset);

@@ -12,6 +12,7 @@ import java.util.stream.Stream;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.vo.AnalysisReport.Facts;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.SalesModels;
 import org.springframework.http.HttpStatus;
@@ -83,6 +84,26 @@ public class SalesRecordService {
         var report = SalesReportProtocol.parse(json.readTree(saved.raw()), record.startDate(), record.endDate());
         return detail(record, report.rows(), saved.raw());
     }
+    /** 同一快照中的本期版本和两期统计，模型调用在只读事务结束后执行。 */
+    public record AnalysisSnapshot(String id, long version, Facts facts) { }
+
+    /** 仅读取当前用户同店保存的两份销售原件，不拉取上游，也不加载配方。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AnalysisSnapshot analysisSnapshot(long owner, long account, String id) {
+        requireAccount(owner, account);
+        var saved = mapper.detail(owner, account, id);
+        if (saved == null) throw missing();
+        var period = new SalesAnalysis.Period(saved.startDate(), saved.endDate());
+        var coverage = mapper.coverage(owner, account, period.previous().start(), period.start(), period.end());
+        List<SalesModels.Row> previous = coverage.previousId() == null ? List.of()
+                : analysisRows(mapper.detail(owner, account, coverage.previousId()));
+        return new AnalysisSnapshot(id, saved.version(), SalesAnalysis.compare(period, coverage, analysisRows(saved), previous));
+    }
+
+    private List<SalesModels.Row> analysisRows(SalesRecordMapper.DetailRow row) {
+        return SalesReportProtocol.parse(json.readTree(row.raw()), row.startDate(), row.endDate()).rows();
+    }
+
     @Transactional
     public SalesModels.Record rename(long owner,long account,String id,com.wallace.whocool.dto.RenameSalesRecordRequest request) {
         requireAccount(owner,account);

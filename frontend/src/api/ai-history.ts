@@ -1,6 +1,7 @@
 import { http } from './http'
 import type { AnalysisKind, AnalysisReport } from './analysis'
 import { inventoryApi, type PageResult } from './inventory'
+import { salesApi } from './sales'
 import { listMarinadeRecords } from './marinade'
 
 export interface AnalysisSource {
@@ -43,7 +44,8 @@ export async function analysisSources(account: number, kind: AnalysisKind, page:
     return { ...data, items: data.items.map(({ id, name, version, inventoryDate }) =>
       ({ id, name, version, period: inventoryDate })) }
   }
-  const { data } = await listMarinadeRecords(account, page, signal)
+  const { data } = kind === 'sales' ? await salesApi.list(account, page, signal)
+    : await listMarinadeRecords(account, page, signal)
   return { ...data, items: data.items.map(({ id, name, version, startDate, endDate }) =>
     ({ id, name, version, period: startDate === endDate ? startDate : `${startDate} 至 ${endDate}` })) }
 }
