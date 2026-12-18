@@ -54,6 +54,13 @@ public class AiConversationService {
         }
     }
 
+    /** 关联会话绑定台账，销售或配方导致摘要变化时须重新开始。 */
+    public Pending correlation(long owner, long account, InventorySalesAnalysis.Snapshot snapshot, UUID conversationId) {
+        var scope = new Scope(owner, account, "correlation");
+        return transactions.execute(tx -> start(scope, snapshot.id(), snapshot.version(), snapshot.facts(),
+                conversationId, "哪些物料的库存推算耗用与销售理论耗用不一致？请分开列出事实与待核实原因。", List.of()));
+    }
+
     /** 校验并登记已授权台账的本轮请求。会话标识为空时新建。 */
     public Pending inventory(long owner, InventoryService.AnalysisSnapshot snapshot, UUID conversationId) {
         var ledger = snapshot.current();
@@ -128,7 +135,8 @@ public class AiConversationService {
         UUID id = conversationId == null ? UUID.randomUUID() : conversationId;
         List<Turn> context = List.of();
         if (conversationId == null) {
-            history.create(scope, id, "inventory".equals(scope.module()) ? record : null,
+            boolean ledger = "inventory".equals(scope.module()) || "correlation".equals(scope.module());
+            history.create(scope, id, ledger ? record : null,
                     "marinade".equals(scope.module()) ? UUID.fromString(record) : null,
                     "sales".equals(scope.module()) ? record : null,
                     "scrap".equals(scope.module()) ? Long.valueOf(record) : null,

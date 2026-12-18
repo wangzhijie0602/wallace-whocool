@@ -23,8 +23,11 @@ const modules = [
   { kind: 'sales', label: '销售分析' },
   { kind: 'scrap', label: '报废分析' },
   { kind: 'demand', label: '进货价格' },
+  { kind: 'correlation', label: '跨模块关联' },
 ] as const
-const allowed = computed(() => modules.filter(item => auth.can(`${item.kind}:access`)))
+const allowed = computed(() => modules.filter(item => item.kind === 'correlation'
+  ? auth.can('inventory:access') && auth.can('sales:access')
+  : auth.can(`${item.kind}:access`)))
 const canDaily = computed(() => allowed.value.some(item => item.kind !== 'marinade'))
 const kind = ref<AnalysisKind | 'daily'>('inventory')
 const standaloneAccount = ref<ManyibaoAccount>()
@@ -113,6 +116,7 @@ p { margin: 0; color: #476155; overflow-wrap: anywhere; }
 .modules { display: flex; background: #edf3ef; border-radius: 10px; padding: 4px; gap: 4px; margin-top: 12px; }
 .modules button { flex: 1; min-height: 40px; cursor: pointer; background: transparent; border: 0; color: #4e655b; font: inherit; font-weight: 600; border-radius: 7px; }
 .modules:has(button:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.modules button:nth-child(7):last-child { grid-column: 1 / -1; }
 .modules [aria-pressed=true] { color: #0b6047; background: #fff; box-shadow: 0 1px 4px #193f3020; }
 @media (max-height: 550px) {
   .assistant-shell { overflow-y: auto; }
@@ -123,6 +127,8 @@ p { margin: 0; color: #476155; overflow-wrap: anywhere; }
 }
 @media (max-width: 760px) {
   .modules:has(button:nth-child(4)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modules:has(button:nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .modules button { padding: 0 3px; }
   .modules button:nth-child(5):last-child { grid-column: 1 / -1; }
   .modules button, select { min-height: 44px; }
 }

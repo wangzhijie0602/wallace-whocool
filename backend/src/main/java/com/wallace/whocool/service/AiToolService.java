@@ -39,6 +39,7 @@ public class AiToolService {
     /** 只注册当前业务的一项工具。复用业务服务生成的已授权快照，不重查原始记录或上游。 */
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
+            case "correlation" -> definition("correlationCoverage", "复核销售与库存耗用的可比行、配方缺失和差额方向");
             case "daily" -> definition("dailyCoverage", "核对营业日的已保存模块和缺失模块数量");
             case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
             case "demand" -> definition("demandCoverage", "复核进货标准数量、可比物料和规格变化");
@@ -58,7 +59,10 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
-                if ("daily".equals(scope.module())) {
+                if ("correlation".equals(scope.module())) {
+                    authorization.requireAuthority(scope.owner(), "inventory:access");
+                    authorization.requireAuthority(scope.owner(), "sales:access");
+                } else if ("daily".equals(scope.module())) {
                     // 复核已授权模块，不披露未授权业务是否有数据。
                     for (var metric : facts.metrics()) {
                         if (!DailyReportService.MODULES.contains(metric.label())) throw new IllegalArgumentException("日报模块无效");
@@ -108,6 +112,12 @@ public class AiToolService {
 
     // 仅读取服务端生成的固定指标。业务名称、明细文本与历史回答均不参与工具选择或结果拼接。
     private static Coverage coverage(String module, Facts facts) {
+        if ("correlation".equals(module)) {
+            return new Coverage("同店台账和整月销售", facts.period(), "差额为库存推算耗用减理论耗用，已处理调拨、调整和报废",
+                    Map.of("可比行", metric(facts, "可比行"), "推算偏高", metric(facts, "推算偏高"),
+                            "推算偏低", metric(facts, "推算偏低")),
+                    Map.of("未比较行", metric(facts, "未比较行"), "配方待核行", metric(facts, "配方待核行")));
+        }
         if ("daily".equals(module)) {
             int available = (int) facts.metrics().stream().filter(m -> m.value() == 1).count();
             return new Coverage("已保存单日记录", facts.period(), "每个有权限的模块仅使用同店当日最新单日记录",

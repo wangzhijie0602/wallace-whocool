@@ -2509,10 +2509,14 @@ class WallaceWhocoolApplicationTests {
         assertThat(jdbc.queryForObject("SELECT to_regclass('manyibao_response_cache')",String.class)).isNull();
     }
     private void configureInventoryGateway() {
+        configureInventoryGateway("M1");
+    }
+
+    private void configureInventoryGateway(String materialCode) {
         when(inventoryGateway.recent(any(),anyString())).thenAnswer(call -> List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())));
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenAnswer(call -> {
             var account=(com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0);
-            return NativeReplies.inventory(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,"M1","鸡肉","千克",
+            return NativeReplies.inventory(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,materialCode,"鸡肉","千克",
                 new BigDecimal(account.username().equals("store-a")?"100":"200"),null,null,null)));
         });
     }
@@ -3302,6 +3306,68 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void correlationUsesLedgerMonthAndChecksBothModulesOnGenerationAndHistory() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("correlation@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        long other = queueAccount(owner, "store-b");
+        configureInventoryGateway("correlation-material");
+        try (Browser member = new Browser()) {
+            member.login("correlation@example.com");
+            String root = "/manyibao-accounts/" + account;
+            String path = createHistoryLedger(member, root);
+            var inputs = Map.of("0", Map.of("C", "20", "G", "75", "K", "80", "L", "2", "I", "5",
+                    "transferIn", "4", "transferOut", "2", "E", "30", "O", "456.78"));
+            assertThat(member.request("PUT", path, Map.of("version", 0, "inputs", inputs), true).status()).isEqualTo(200);
+            // 建台账时会访问上游，下面只校验分析期间没有额外请求。
+            org.mockito.Mockito.clearInvocations(salesClient);
+            String endpoint = path + "/correlation/analysis";
+            String url = endpoint + "?version=1";
+            String start = "2026-10-01";
+            String end = "2026-10-31";
+            salesSample(owner, other, start, end, 5, 501);
+            salesSample(owner, account, start, "2026-10-30", 4, 502);
+            assertThat(member.request("POST", endpoint + "?version=0", null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", url, null, true).raw()).contains("缺少完整销售", start, end);
+            jdbc.update("INSERT INTO catalog_products(code,name) VALUES('correlation-product','鸡堡')");
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('correlation-material','鸡肉','克') "
+                    + "ON CONFLICT(code) DO UPDATE SET standard_unit='克'");
+            jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('correlation-product','correlation-material',1500)");
+            salesSample(owner, account, start, end, 0, 503, "correlation-product");
+            salesSample(owner, account, start, end, 1, 20, "correlation-product");
+            var report = member.request("POST", url, null, true);
+            assertThat(report.status()).isEqualTo(200);
+            assertThat(report.raw()).contains("推算 35，理论 30，差额 5", "待核实", "2026-10-01 至 2026-10-31")
+                    .doesNotContain("correlation-product", "456.78", "amountReview");
+            String id = report.body().path("conversationId").asString();
+            String history = root + "/ai/correlation/conversations/" + id;
+            assertThat(member.request("GET", history, null, false).raw()).contains("推算 35");
+            assertThat(member.request("GET", root + "/ai/inventory/conversations/" + id, null, false).status()).isEqualTo(404);
+            try (var body = member.analysisStream(endpoint + "/stream?version=1&conversationId=" + id).body()) {
+                assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                        .containsSubsequence("event:start", "推算 35", "event:done");
+            }
+            jdbc.update("UPDATE catalog_recipe_lines SET quantity=1600 WHERE product_code='correlation-product'");
+            assertThat(member.request("POST", url + "&conversationId=" + id, null, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='sales:access')", userRoleId);
+            assertThat(member.request("POST", url, null, true).status()).isEqualTo(403);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(403);
+            assertThat(member.request("DELETE", history, null, true).status()).isEqualTo(403);
+            grantUserPermission("sales:access");
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='inventory:access')", userRoleId);
+            assertThat(member.request("POST", url, null, true).status()).isEqualTo(403);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+        } finally {
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code='correlation-product'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='correlation-material'");
+            jdbc.update("DELETE FROM catalog_products WHERE code='correlation-product'");
+        }
+    }
+
+    @Test
     void dailyReportReadsOnlyLatestSingleDayDataAndChecksPermissionsAgain() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("daily@example.com", userRoleId);
@@ -3503,11 +3569,15 @@ class WallaceWhocoolApplicationTests {
     }
 
     private String salesSample(long owner, long account, String start, String end, int order, int quantity) {
+        return salesSample(owner, account, start, end, order, quantity, "private-code");
+    }
+
+    private String salesSample(long owner, long account, String start, String end, int order, int quantity, String code) {
         String id = UUID.randomUUID().toString();
         String raw = """
                 {"status":0,"data":{"columns":[{"id":"item_num"},{"id":"item_name"},{"id":"item_count"}],
-                "rows":[{"item_num":"private-code","item_name":"鸡堡","item_count":%d}]}}
-                """.formatted(quantity);
+                "rows":[{"item_num":"%s","item_name":"鸡堡","item_count":%d}]}}
+                """.formatted(code, quantity);
         jdbc.update("""
                 INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,name,raw_response_json)
                 VALUES(?,?,?,?::date,?::date,now() + ? * interval '1 day',1,'私人备注',?)

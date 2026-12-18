@@ -1,7 +1,7 @@
 import { http } from './http'
 import { inventoryLedgerPath } from './inventory'
 
-export type AnalysisKind = 'inventory' | 'marinade' | 'sales' | 'scrap' | 'demand'
+export type AnalysisKind = 'inventory' | 'marinade' | 'sales' | 'scrap' | 'demand' | 'correlation'
 
 /** 统计由服务端生成。模型未启用或失败时，analysis 为空，notice 提供原因。 */
 export interface AnalysisReport {
@@ -57,6 +57,7 @@ export async function analyzeRecord(kind: AnalysisKind, accountId: number, id: s
   signal: AbortSignal, progress: (report: AnalysisReport) => void, conversationId?: string) {
   const root = `/manyibao-accounts/${accountId}`
   const path = {
+    correlation: `${inventoryLedgerPath(accountId, id)}/correlation`,
     inventory: inventoryLedgerPath(accountId, id),
     sales: `${root}/sales/${id}`,
     marinade: `${root}/sales/marinade/${id}`,

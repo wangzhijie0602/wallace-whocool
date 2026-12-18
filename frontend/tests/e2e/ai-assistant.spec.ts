@@ -56,6 +56,38 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`跨模块关联按台账次月分析和追问（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])
+    const calls: string[] = []
+    await page.route(`**${root}/11/inventory/ledgers/${ledger}/correlation/analysis/stream?*`, route => {
+      const params = new URL(route.request().url()).searchParams
+      expect(params.get('version')).toBe('2')
+      calls.push(params.get('conversationId') ?? 'new')
+      const result = {
+        facts: { period: '2027-01-01 至 2027-01-31', topic: '跨模块关联', metrics: [{ label: '可比行', value: 1 }],
+          details: ['鸡肉（千克） · 推算 35，理论 30，差额 5', '待核实：调拨是否完整入账。'] },
+        conversationId: id, notice: '', analysis: '请核对调拨数量', retryable: false,
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body: `event:done\ndata:${JSON.stringify(result)}\n\n` })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    const button = (name: string) => drawer.getByRole('button', { name, exact: true })
+    await button('跨模块关联').click()
+    await expect(drawer).toContainText('对照 2027-01')
+    await drawer.getByText('城东盘点单').click()
+    await expect(button('开始分析')).toBeInViewport()
+    await button('开始分析').click()
+    await expect(drawer).toContainText('请核对调拨数量')
+    await drawer.getByText(/推算 35/).scrollIntoViewIfNeeded()
+    await expect(drawer.getByText(/推算 35/)).toBeInViewport()
+    expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('correlation.png'), animations: 'disabled' })
+    await button('追问核对步骤').click()
+    await expect.poll(() => calls).toEqual(['new', id])
+  })
+
   test(`助手新分析、历史分页、追问、删除与门店隔离（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 780 })
     const calls = await setup(page)
@@ -63,6 +95,7 @@ for (const width of [1280, 320]) {
     await trigger.click()
     const drawer = page.getByRole('dialog', { name: 'AI 助手' })
     const button = (name: string) => drawer.getByRole('button', { name, exact: true })
+    await expect(drawer.getByRole('button', { name: '跨模块关联' })).toHaveCount(0)
     await expect(drawer).toContainText('哪些物料值得优先复核')
     await expect(drawer).toContainText('城东盘点单')
     await expect(drawer.getByRole('combobox')).toHaveValue('11')

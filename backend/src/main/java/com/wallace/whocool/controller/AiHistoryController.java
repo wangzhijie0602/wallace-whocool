@@ -16,10 +16,11 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-/** 模块限定为盘点、腌制、销售、报废和进货。读取、删除历史时也必须具备当前的双重权限。 */
+/** 读取、取消和删除历史均复核权限，关联会话必须同时具有盘点和销售权限。 */
 @RestController
-@RequestMapping("/manyibao-accounts/{accountId}/ai/{module:inventory|marinade|sales|scrap|demand}/conversations")
-@PreAuthorize("hasAuthority('ai:use') and hasAuthority(#module + ':access')")
+@RequestMapping("/manyibao-accounts/{accountId}/ai/{module:inventory|marinade|sales|scrap|demand|correlation}/conversations")
+@PreAuthorize("hasAuthority('ai:use') and (#module == 'correlation' ? "
+        + "(hasAuthority('inventory:access') and hasAuthority('sales:access')) : hasAuthority(#module + ':access'))")
 public class AiHistoryController {
     private final AiConversationService conversations;
     private final AiStreamService streams;

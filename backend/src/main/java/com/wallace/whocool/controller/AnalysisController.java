@@ -7,6 +7,7 @@ import com.wallace.whocool.service.AiConversationService;
 import com.wallace.whocool.service.AiStreamService;
 import com.wallace.whocool.service.DemandRecordService;
 import com.wallace.whocool.service.InventoryService;
+import com.wallace.whocool.service.InventorySalesAnalysis;
 import com.wallace.whocool.service.MarinadeService;
 import com.wallace.whocool.service.SalesRecordService;
 import com.wallace.whocool.service.ScrapRecordService;
@@ -29,6 +30,9 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @PreAuthorize("hasAuthority('ai:use')")
 @RequestMapping("/manyibao-accounts/{accountId}")
 public class AnalysisController {
+    private static final String CORRELATION_ACCESS = "hasAuthority('ai:use') and hasAuthority('inventory:access')"
+            + " and hasAuthority('sales:access')";
+    private final InventorySalesAnalysis correlation;
     private final InventoryService inventory;
     private final DemandRecordService demand;
     private final ScrapRecordService scrap;
@@ -38,7 +42,9 @@ public class AnalysisController {
     private final AiStreamService streams;
 
     public AnalysisController(InventoryService inventory, MarinadeService marinade, AiConversationService analysis,
-            SalesRecordService sales, ScrapRecordService scrap, DemandRecordService demand, AiStreamService streams) {
+            SalesRecordService sales, ScrapRecordService scrap, DemandRecordService demand, AiStreamService streams,
+            InventorySalesAnalysis correlation) {
+        this.correlation = correlation;
         this.demand = demand;
         this.scrap = scrap;
         this.sales = sales;
@@ -71,6 +77,31 @@ public class AnalysisController {
         var ledger = inventory.analysisSnapshot(owner, accountId, id);
         checkVersion(ledger.current().version(), version);
         return analysis.inventory(owner, ledger, conversationId);
+    }
+
+    /** 按台账所属月份匹配销售原件。两个业务权限都必须具备，过期版本返回 409。 */
+    @PostMapping("/inventory/ledgers/{id}/correlation/analysis")
+    @PreAuthorize(CORRELATION_ACCESS)
+    public ResponseEntity<AnalysisReport> correlation(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Pattern(regexp = "[a-f0-9-]{36}") String id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(analysis.generate(prepareCorrelation(user.id(), accountId, id, version, conversationId)));
+    }
+
+    /** 关联分析流式请求在建流前核验两项业务权限、归属和版本。 */
+    @PostMapping("/inventory/ledgers/{id}/correlation/analysis/stream")
+    @PreAuthorize(CORRELATION_ACCESS)
+    public ResponseEntity<SseEmitter> correlationStream(@AuthenticationPrincipal SessionPrincipal user,
+            @PathVariable @Positive long accountId, @PathVariable @Pattern(regexp = "[a-f0-9-]{36}") String id,
+            @RequestParam @PositiveOrZero long version, @RequestParam(required = false) UUID conversationId) {
+        return stream(prepareCorrelation(user.id(), accountId, id, version, conversationId));
+    }
+
+    private Pending prepareCorrelation(long owner, long accountId, String id, long version, UUID conversationId) {
+        var snapshot = correlation.snapshot(owner, accountId, id);
+        checkVersion(snapshot.version(), version);
+        return analysis.correlation(owner, accountId, snapshot, conversationId);
     }
 
     /** 只分析已保存进货快照，缺少基期时只展示本期。 */

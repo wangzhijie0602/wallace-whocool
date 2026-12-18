@@ -288,6 +288,19 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void correlationToolRequiresSalesAndInventoryWithoutReadingLines() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var facts = new AnalysisReport.Facts("跨模块关联", "2026-10",
+                List.of(new AnalysisReport.Metric("可比行", 1), new AnalysisReport.Metric("推算偏高", 1),
+                        new AnalysisReport.Metric("推算偏低", 0), new AnalysisReport.Metric("未比较行", 2),
+                        new AnalysisReport.Metric("配方待核行", 0)), List.of("私有行"));
+        var tool = tools.bind(new Scope(1, 1, "correlation"), facts);
+        assertThat(tool.call("{}")).contains("可比行", "未比较行").doesNotContain("私有行");
+        verify(authorization).requireAuthority(1, "sales:access");
+        verify(authorization).requireAuthority(1, "inventory:access");
+    }
+
+    @Test
     void dailyCoverageRechecksEachIncludedModuleAndDoesNotExposeDetail() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var facts = new AnalysisReport.Facts("经营日报", "2026-03-01",

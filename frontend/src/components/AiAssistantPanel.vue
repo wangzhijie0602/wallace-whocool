@@ -178,7 +178,7 @@ browse(false)
         <p v-if="!session && !report?.analysis" class="question">{{ copy.question }}</p>
         <template v-if="!session && !report">
           <p v-if="inventory">对比同店本期和前两个月的已保存台账。金额仅向有单价权限的用户展示，不发送给模型。</p>
-          <p v-else-if="kind === 'scrap' || kind === 'demand'">{{ copy.scope }}</p>
+          <p v-else-if="kind === 'scrap' || kind === 'demand' || kind === 'correlation'">{{ copy.scope }}</p>
           <p v-else-if="kind === 'sales'">{{ copy.scope }}发送的摘要包含商品名称和数量统计。</p>
           <p v-else>仅分析这份已保存的腌制记录，不会修改数据或重新同步。</p>
         </template>

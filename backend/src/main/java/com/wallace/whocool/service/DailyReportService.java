@@ -155,7 +155,7 @@ public class DailyReportService {
     private Data inventory(long owner, long account, LocalDate day) {
         var source = mapper.inventory(owner, account, day);
         if (source == null) return null;
-        var facts = AnalysisFacts.inventory(inventory.dailyLedger(owner, account, source.id()));
+        var facts = AnalysisFacts.inventory(inventory.quantityLedger(owner, account, source.id()));
         var lines = new ArrayList<String>();
         for (var metric : facts.metrics()) lines.add(metric.label() + " " + metric.value() + " 行");
         return new Data(source.time(), lines);
