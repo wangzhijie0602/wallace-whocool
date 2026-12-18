@@ -4167,6 +4167,39 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void schedulePreviewRequiresBothPermissionsAndNeverPublishes() throws Exception {
+        createAccount("plan.owner@example.com", userRoleId);
+        createAccount("plan.other@example.com", userRoleId);
+        var date = LocalDate.of(2026, 11, 2);
+        var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "员工甲", "前台", "01");
+        var shift = new ScheduleModels.Shift(UUID.randomUUID().toString(), "早班", "08:00", "16:00", 60, "green");
+        var content = new ScheduleModels.Content(List.of(employee), List.of(shift), List.of(), "私人备注");
+        try (Browser owner = new Browser(); Browser other = new Browser()) {
+            owner.login("plan.owner@example.com");
+            other.login("plan.other@example.com");
+            var created = owner.request("POST", "/schedules", new ScheduleModels.Create("试排", date, date, content), true);
+            assertThat(created.status()).as(created.raw()).isEqualTo(201);
+            String root = "/schedules/" + created.body().path("record").path("id").asString();
+            var request = Map.of("version", 0, "date", date, "explain", false, "restMinutes", 600, "needs", List.of(
+                    Map.of("position", "前台", "shiftId", shift.id(), "count", 2, "available", List.of(employee.id()))));
+            String path = root + "/ai/plan";
+            assertThat(owner.request("POST", path, request, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(other.request("POST", path, request, true).status()).isEqualTo(404);
+            var result = owner.request("POST", path, request, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            assertThat(result.body().path("draft").path("additions").size()).isOne();
+            assertThat(result.raw()).doesNotContain("私人备注", "员工甲");
+            var saved = owner.request("GET", root, null, false);
+            assertThat(saved.body().path("content").path("cells").size()).isZero();
+            assertThat(saved.body().path("record").path("version").asLong()).isZero();
+            var save = new ScheduleModels.Save("试排", 0L, "DRAFT", content);
+            assertThat(owner.request("PUT", root, save, true).status()).isEqualTo(200);
+            assertThat(owner.request("POST", path, request, true).status()).isEqualTo(409);
+        }
+    }
+
+    @Test
     void schedulesPersistPrivateVersionedPlansAndPublishedPlansMustBeRetractedBeforeEditing() throws Exception {
         long ownerId = createAccount("schedule.owner@example.com", userRoleId);
         createAccount("schedule.stranger@example.com", userRoleId);

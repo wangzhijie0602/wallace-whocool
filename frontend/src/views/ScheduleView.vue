@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElDialog, ElMessage, ElMessageBox, ElPagination, ElTag } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
+import SchedulePlanDialog from '../components/SchedulePlanDialog.vue'
+import { useAuthStore } from '../stores/auth'
 import ScheduleResourcesDialog from '../components/ScheduleResourcesDialog.vue'
 import ScheduleTimeline from '../components/ScheduleTimeline.vue'
 import { scheduleApi } from '../api/schedule'
@@ -12,6 +14,8 @@ import { addDays, assignmentError, cellMinutes, cloneContent, datesInRange, date
 import CalendarDatePicker from '../components/CalendarDatePicker.vue'
 import { minuteLabel } from '../utils/schedule-timeline'
 
+const auth = useAuthStore()
+const planOpen = ref(false)
 const route = useRoute(), router = useRouter()
 const records = ref<ScheduleRecord[]>([]), total = ref(0), listPage = ref(1), listBusy = ref(false), listError = ref('')
 const listSize = ref(8)
@@ -92,7 +96,7 @@ async function selectPlan(id: string, force = false) {
   if (saving.value || creating.value || timelineDragging.value || (!force && detail.value?.record.id === id)) return
   detailController?.abort(); detailController = new AbortController(); const token = ++detailGeneration
   selectedId.value = id; detailBusy.value = true; pageError.value = ''; detail.value = null
-  search.value = ''; assignOpen.value = false; resourceOpen.value = false; infoOpen.value = false
+  search.value = ''; planOpen.value = false; assignOpen.value = false; resourceOpen.value = false; infoOpen.value = false
   void router.replace({ query: { ...route.query, plan: id } })
   try {
     const { data } = await scheduleApi.get(id, detailController.signal)
@@ -143,6 +147,15 @@ async function commit(content: ScheduleContent, options: { name?: string; status
     if (alive) { if (options.dialog) dialogError.value = errorMessage(cause); else pageError.value = errorMessage(cause) }
     return false
   } finally { if (alive) saving.value = false }
+}
+async function applyPlan(additions: ScheduleCell[]) {
+  if (!detail.value || locked.value || !auth.can('ai:use')) return
+  const content = cloneContent(detail.value.content)
+  content.cells.push(...additions)
+  if (await commit(content, { status: 'DRAFT', dialog: true })) {
+    planOpen.value = false
+    ElMessage.success('已保存到草稿，请核对后手动发布')
+  }
 }
 function openCreate(copy = false) {
   if (busy.value) return
@@ -303,7 +316,10 @@ onBeforeUnmount(() => { alive = false; listGeneration++; detailGeneration++; lis
                   <div v-if="viewMode === 'timeline'" class="week-controls day-controls"><div class="week-arrows"><button class="icon-button" aria-label="前一天" :disabled="busy || timelineDragging || activeDate <= detail.record.startDate" @click="activeDate = addDays(activeDate, -1)">‹</button><button class="icon-button" aria-label="后一天" :disabled="busy || timelineDragging || activeDate >= detail.record.endDate" @click="activeDate = addDays(activeDate, 1)">›</button></div><CalendarDatePicker v-model="activeDate" label="时间轴日期" selection="date" :min="detail.record.startDate" :max="detail.record.endDate" :disabled="busy || timelineDragging" hide-label manual /><span class="selected-weekday">{{ weekday(activeDate) }}</span></div>
                   <div v-else class="week-controls"><div class="week-arrows"><button class="icon-button" aria-label="上一周" :disabled="week <= firstWeek" @click="week = addDays(week, -7)">‹</button><button class="icon-button" aria-label="下一周" :disabled="week >= lastWeek" @click="week = addDays(week, 7)">›</button></div><strong>{{ shortDate(week) }} — {{ shortDate(addDays(week, 6)) }}</strong><button class="text-button" @click="week = weekFor(detail.record)">回到{{ today >= detail.record.startDate && today <= detail.record.endDate ? '本周' : '首周' }}</button></div>
                 </div>
-                <div class="board-actions"><ElButton :disabled="locked || busy" @click="openResources('employees')">员工管理</ElButton><ElButton :disabled="locked || busy" @click="openResources('shifts')">班次设置</ElButton><ElButton type="primary" :disabled="locked || busy || !detail.content.employees.length" @click="openAssignment()">批量排班</ElButton></div>
+                <div class="board-actions">
+                  <ElButton v-if="!locked && auth.can('ai:use')" :disabled="busy || timelineDragging || !detail.content.employees.length || !detail.content.shifts.length"
+                    @click="dialogError = ''; planOpen = true">AI 排班辅助</ElButton>
+                  <ElButton :disabled="locked || busy" @click="openResources('employees')">员工管理</ElButton><ElButton :disabled="locked || busy" @click="openResources('shifts')">班次设置</ElButton><ElButton type="primary" :disabled="locked || busy || !detail.content.employees.length" @click="openAssignment()">批量排班</ElButton></div>
               </div>
               <div class="board-filter"><label class="staff-search"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg><input v-model="search" aria-label="搜索排班员工" placeholder="搜索姓名、工号或岗位" /><button v-if="search" aria-label="清空搜索" @click="search = ''">×</button></label><div v-if="viewMode === 'week'" class="shift-legend"><span v-for="shift in detail.content.shifts" :key="shift.id" class="legend-item" :class="`color-${shift.color}`"><i></i>{{ shift.name }}</span><span class="legend-item rest-legend"><i></i>休息</span></div></div>
               <div v-if="!detail.content.employees.length" class="board-empty"><span class="empty-symbol" aria-hidden="true">＋</span><h3>先添加员工，再拖动排班</h3><p>员工姓名显示在右侧，每人一条时间轴，可以拖动添加多个时段。</p><ElButton type="primary" :disabled="busy || locked" @click="openResources('employees')">添加员工</ElButton></div>
@@ -328,6 +344,9 @@ onBeforeUnmount(() => { alive = false; listGeneration++; detailGeneration++; lis
       <form class="schedule-form" @submit.prevent="createSchedule"><p class="dialog-intro">{{ copySource ? '沿用员工和班次，生成一份独立的新草稿。' : '先确定排班周期，再为员工安排工作和休息。' }}</p><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon /><fieldset :disabled="creating"><label>排班名称 <input v-model="createForm.name" aria-label="排班名称" maxlength="120" placeholder="如：人民路店 11 月第 1 周" required /></label><div class="form-two-columns"><CalendarDatePicker v-model="createForm.startDate" label="开始日期" selection="date" min="0001-01-01" max="9998-12-31" :disabled="creating" manual /><CalendarDatePicker v-model="createForm.endDate" label="结束日期" selection="date" :min="createForm.startDate" max="9998-12-31" :disabled="creating" manual /></div><p class="field-hint">可按周、月或自定义周期创建，每张最多 93 天。</p><label v-if="copySource" class="checkbox-line"><input v-model="copyAssignments" type="checkbox" />同时复制已有安排，按新开始日期平移</label><p v-if="copySource" class="field-hint">超出新排班周期的安排会自动略过。取消勾选则仅复制员工与班次。</p></fieldset><div class="dialog-footer"><ElButton :disabled="creating" @click="createOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="creating">{{ copySource ? '创建副本' : '创建排班' }}</ElButton></div></form>
     </ElDialog>
 
+    <SchedulePlanDialog v-if="detail && planOpen && !locked && auth.can('ai:use')" :key="detail.record.id"
+      :detail="detail" :initial-date="activeDate" :dates="allDates" :saving="saving" :save-error="dialogError"
+      @close="planOpen = false" @apply="applyPlan" />
     <ScheduleResourcesDialog v-if="detail" v-model="resourceOpen" :mode="resourceMode" :content="detail.content" :busy="saving" :error="dialogError" @save="saveResources" />
 
     <ElDialog v-model="infoOpen" title="编辑排班信息" width="480px" class="schedule-dialog responsive-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"><form class="schedule-form" @submit.prevent="saveInfo"><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon /><fieldset :disabled="saving"><label>排班名称<input v-model="infoForm.name" aria-label="排班名称" maxlength="120" required /></label><label>排班说明<input v-model="infoForm.note" aria-label="排班说明" maxlength="500" placeholder="选填，如：周末高峰时段请提前到岗" /></label><p class="field-hint">排班周期创建后固定。如需调整周期，可以复制为一张新表。</p></fieldset><div class="dialog-footer"><ElButton :disabled="saving" @click="infoOpen = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="saving">保存信息</ElButton></div></form></ElDialog>

@@ -41,6 +41,7 @@ public class AiToolService {
         var definition = switch (scope.module()) {
             case "material" -> definition("materialCoverage", "复核物料候选和需要人工核对的冲突数量");
             case "recipe" -> definition("recipeCoverage", "复核共享商品库的候选数量和来源范围");
+            case "schedule" -> definition("scheduleCoverage", "核查排班草案缺口和休息间隔");
             case "alert" -> definition("alertCoverage", "复核经营预警的历史样本数与比较口径");
             case "forecast" -> definition("forecastCoverage", "复核腌制预测的样本门槛、缺库存和回测口径");
             case "replenishment" -> definition("replenishmentCoverage", "核对配送周期、包装取整和待补充项");
@@ -64,6 +65,11 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
+                // 排班归用户所有，不依赖满意堡账号。
+                if ("schedule".equals(scope.module())) {
+                    authorization.requireAuthority(scope.owner(), "schedules:access");
+                    return json.writeValueAsString(coverage(scope.module(), facts));
+                }
                 // 共享货物资料没有门店归属，仅凭当前用户的资料管理和 AI 权限复核。
                 if ("recipe".equals(scope.module()) || "material".equals(scope.module())) {
                     authorization.requireAuthority(scope.owner(), "catalog:manage");
@@ -137,6 +143,10 @@ public class AiToolService {
         if ("recipe".equals(module)) {
             return new Coverage("共享商品库", facts.period(), "仅取名称相似且配方有完整单位和正用量的商品，必须人工复核",
                     Map.of("参考商品", metric(facts, "参考商品")), Map.of("目标已有条目", 0));
+        }
+        if ("schedule".equals(module)) {
+            return new Coverage("本人排班", facts.period(), "仅补空位，已有班次和休息日保留",
+                    Map.of("班间休息分钟", metric(facts, "班间休息分钟")), Map.of("缺口", metric(facts, "缺口")));
         }
         if ("alert".equals(module)) {
             return new Coverage("经营预警", facts.period(), "本期不计入历史中位数，至少三份可比历史",

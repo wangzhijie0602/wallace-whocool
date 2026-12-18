@@ -309,6 +309,15 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void scheduleToolOnlyReturnsCountsWithSchedulePermission() {
+        var facts = new AnalysisReport.Facts("排班草案", "2026-11-02",
+                List.of(new AnalysisReport.Metric("班间休息分钟", 600), new AnalysisReport.Metric("缺口", 2)), List.of("员工甲"));
+        var tool = tools.bind(new Scope(1, 0, "schedule"), facts);
+        assertThat(tool.call("{}")).contains("600", "缺口").doesNotContain("员工甲");
+        verify(authorization).requireAuthority(1, "schedules:access");
+    }
+
+    @Test
     void alertToolRechecksPricePermissionsAndExcludesDetails() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var facts = new AnalysisReport.Facts("经营预警", "2026-03-01",
