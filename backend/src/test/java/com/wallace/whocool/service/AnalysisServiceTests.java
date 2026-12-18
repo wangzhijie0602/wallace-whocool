@@ -288,6 +288,20 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void dailyCoverageRechecksEachIncludedModuleAndDoesNotExposeDetail() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var facts = new AnalysisReport.Facts("经营日报", "2026-03-01",
+                List.of(new AnalysisReport.Metric("sales", 1), new AnalysisReport.Metric("inventory", 0)),
+                List.of("私有业务摘要"));
+        var tool = tools.bind(new Scope(1, 1, "daily"), facts);
+        assertThat(tool.call("{}")).contains("可用模块", "缺少记录").doesNotContain("私有业务摘要");
+        verify(authorization).requireAuthority(1, "sales:access");
+        verify(authorization).requireAuthority(1, "inventory:access");
+        when(authorization.requireAuthority(1, "sales:access")).thenThrow(new IllegalStateException("已撤权"));
+        assertThatThrownBy(() -> tool.call("{}")).hasMessage("已撤权");
+    }
+
+    @Test
     void demandToolUsesOnlyCoverageAndRequiresDemandPermission() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var summary = new com.wallace.whocool.vo.DemandModels.Summary(1, 1, 0, 0, 0, List.of(), List.of(), List.of());

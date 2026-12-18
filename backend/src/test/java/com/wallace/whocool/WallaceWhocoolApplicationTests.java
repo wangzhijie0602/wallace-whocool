@@ -3301,6 +3301,91 @@ class WallaceWhocoolApplicationTests {
         }
     }
 
+    @Test
+    void dailyReportReadsOnlyLatestSingleDayDataAndChecksPermissionsAgain() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("daily@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        long other = queueAccount(owner, "store-b");
+        String day = "2026-09-30";
+        salesSample(owner, account, day, day, 0, 301);
+        salesSample(owner, account, day, day, 1, 0);
+        salesSample(owner, account, "2026-09-29", day, 2, 302);
+        salesSample(owner, other, day, day, 3, 303);
+        demandSample(owner, account, day, day, 4, 216);
+        jdbc.update("""
+                INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'报废','2026-09-30','2026-09-30',1,1,
+                '{"billCount":1,"lineCount":1,"cachedCount":0,"fetchedCount":1,"goods":[
+                {"name":"鸡肉","quantity":"2","unit":"克","amount":"777.89","missingAmountLines":0}],
+                "sources":[{"info":{"status":"approved"},"previouslyCached":false,"lines":[]}]}')
+                """, owner, account);
+        configureInventoryGateway();
+        try (Browser browser = new Browser()) {
+            browser.login("daily@example.com");
+            String root = "/manyibao-accounts/" + account;
+            createHistoryLedger(browser, root);
+            String path = root + "/ai/daily?day=" + day;
+            assertThat(browser.request("POST", path, null, false).status()).isEqualTo(403);
+            assertThat(browser.request("POST", root + "/ai/daily?day=2999-01-01", null, true).status()).isEqualTo(400);
+            var accepted = browser.request("POST", path, null, true);
+            assertThat(accepted.status()).isEqualTo(202);
+            String id = accepted.body().path("taskId").asString();
+            awaitQueueIdle();
+            String result = "/background-tasks/" + id + "/result";
+            var report = browser.request("GET", result, null, false);
+            assertThat(report.status()).isEqualTo(200);
+            assertThat(report.raw()).contains("净销量 0", "货单 1 张", "鸡肉 2克", "督导审批通过 1 单", "物料行数", "dataTime")
+                    .doesNotContain("净销量 301", "净销量 302", "净销量 303", "secret-supplier", "777.89", "MISSING");
+            assertThat(browser.request("POST", path, null, true).body().path("taskId").asString()).isEqualTo(id);
+            assertThat(browser.request("GET", result, null, false).body()).isEqualTo(report.body());
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='sales:access')", userRoleId);
+            assertThat(browser.request("GET", result, null, false).status()).isEqualTo(403);
+            assertThat(browser.request("POST", path + "&refresh=true", null, true).body().path("taskId").asString()).isEqualTo(id);
+            awaitQueueIdle();
+            assertThat(browser.request("GET", result, null, false).raw()).contains("DENIED", "物料行数").doesNotContain("净销量");
+            assertThat(tasks.notices(owner).stream().filter(n -> n.kind() == Kind.AI_DAILY).count()).isOne();
+        }
+    }
+
+    @Test
+    void dailyFailureAndConcurrentRetriesReuseOneNotice() throws Exception {
+        long owner = createAccount("daily-retry@example.com", userRoleId);
+        long account = queueAccount(owner, "daily-retry");
+        LocalDate day = LocalDate.parse("2026-03-01");
+        String sale = salesSample(owner, account, day.toString(), day.toString(), 0, 20);
+        jdbc.update("UPDATE sales_records SET raw_response_json='{}' WHERE id=?", sale);
+        try (Browser member = new Browser()) {
+            member.login("daily-retry@example.com");
+            assertThat(member.request("POST", "/manyibao-accounts/" + account + "/ai/daily?day=" + day,
+                    null, true).status()).isEqualTo(403);
+        }
+        grantUserPermission("ai:use");
+        UUID id = tasks.submitDaily(owner, account, day, false).taskId();
+        awaitQueueIdle();
+        assertThat(taskStatus(id)).isEqualTo("FAILED");
+        tasks.markRead(owner, id);
+        salesSample(owner, account, day.toString(), day.toString(), 1, 25);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(3)) {
+            var retries = java.util.stream.IntStream.range(0, 4).mapToObj(i ->
+                    pool.submit(() -> tasks.submitDaily(owner, account, day, false).taskId())).toList();
+            for (var retry : retries) assertThat(retry.get()).isEqualTo(id);
+        }
+        awaitQueueIdle();
+        assertThat(taskStatus(id)).isEqualTo("SUCCEEDED");
+        assertThat(tasks.result(owner, id).value().toString()).contains("净销量 25", "MISSING");
+        var notices = tasks.notices(owner);
+        assertThat(notices).hasSize(1);
+        assertThat(notices.getFirst().id()).isEqualTo(id.toString());
+        assertThat(notices.getFirst().businessDay()).isEqualTo(day.toString());
+        assertThat(notices.getFirst().unread()).isTrue();
+        var next = tasks.submitDaily(owner, account, day.plusDays(1), false).taskId();
+        awaitQueueIdle();
+        assertThat(next).isNotEqualTo(id);
+        assertThat(tasks.result(owner, next).value().toString()).contains("没有可用的单日记录");
+    }
+
     private long demandSample(long owner, long account, String start, String end, int quantity, int amount) {
         String snapshot = """
                 {"summary":{"orderCount":1,"deliveryCount":1,"lineCount":1,"cachedCount":0,"fetchedCount":1,

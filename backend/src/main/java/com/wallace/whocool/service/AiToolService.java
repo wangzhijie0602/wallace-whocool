@@ -39,6 +39,7 @@ public class AiToolService {
     /** 只注册当前业务的一项工具。复用业务服务生成的已授权快照，不重查原始记录或上游。 */
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
+            case "daily" -> definition("dailyCoverage", "核对营业日的已保存模块和缺失模块数量");
             case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
             case "demand" -> definition("demandCoverage", "复核进货标准数量、可比物料和规格变化");
             case "scrap" -> definition("scrapCoverage", "复核报废审批状态、同期销售覆盖与报废率口径");
@@ -57,7 +58,15 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
-                authorization.requireAuthority(scope.owner(), scope.module() + ":access");
+                if ("daily".equals(scope.module())) {
+                    // 复核已授权模块，不披露未授权业务是否有数据。
+                    for (var metric : facts.metrics()) {
+                        if (!DailyReportService.MODULES.contains(metric.label())) throw new IllegalArgumentException("日报模块无效");
+                        authorization.requireAuthority(scope.owner(), metric.label() + ":access");
+                    }
+                } else {
+                    authorization.requireAuthority(scope.owner(), scope.module() + ":access");
+                }
                 if ("scrap".equals(scope.module()) && ScrapAnalysis.usesSales(facts)) {
                     authorization.requireAuthority(scope.owner(), "sales:access");
                 }
@@ -99,6 +108,11 @@ public class AiToolService {
 
     // 仅读取服务端生成的固定指标。业务名称、明细文本与历史回答均不参与工具选择或结果拼接。
     private static Coverage coverage(String module, Facts facts) {
+        if ("daily".equals(module)) {
+            int available = (int) facts.metrics().stream().filter(m -> m.value() == 1).count();
+            return new Coverage("已保存单日记录", facts.period(), "每个有权限的模块仅使用同店当日最新单日记录",
+                    Map.of("可用模块", available), Map.of("缺少记录", facts.metrics().size() - available));
+        }
         if ("inventory".equals(module)) {
             int rows = metric(facts, "物料行数");
             int missing = metric(facts, "无法计算");

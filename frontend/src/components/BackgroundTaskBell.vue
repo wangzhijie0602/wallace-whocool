@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
       <ul v-if="notices.length" class="task-inbox-list">
         <li v-for="item in notices" :key="item.id" :class="{ unread: item.unread }">
           <div class="task-inbox-line">
-            <strong>{{ item.ledgerName || taskLabels[item.kind] }}</strong>
+            <strong>{{ item.ledgerName || taskLabels[item.kind] }}{{ item.businessDay ? ` · ${item.businessDay}` : '' }}</strong>
             <span :class="{ 'task-failed': item.status === 'FAILED' }">{{ labels[item.status] }}</span>
           </div>
           <div class="task-inbox-line task-inbox-meta">

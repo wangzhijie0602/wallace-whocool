@@ -5,7 +5,8 @@
         WITH entries AS (
             SELECT id::text AS id, owner_id, account_id, kind, status, created_at, finished_at, read_at, error_message,
                 CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(request AS bigint) END AS document_id,
-                ledger_id, ledger.name AS ledger_name
+                ledger_id, ledger.name AS ledger_name,
+                CASE WHEN kind='AI_DAILY' THEN request #>> '{}' END AS business_day
             FROM background_tasks task
             LEFT JOIN LATERAL (
                 SELECT coalesce(name,concat(source_store_name, ' ', to_char(inventory_date + interval '1 month','YYYY-MM'), ' 盘点台账 · ', left(id,8))) AS name FROM inventory_ledgers
@@ -14,7 +15,7 @@
             WHERE owner_id=#{owner} AND kind &lt;&gt; 'INVENTORY_PAGE' AND kind IN (<foreach collection="kinds" item="kind" separator=",">#{kind}</foreach>)
             UNION ALL
             SELECT id, owner_id, account_id, 'INVENTORY_LEDGER', 'SUCCEEDED', created_at, created_at, notice_read_at, NULL,
-                document_id, id, coalesce(name,concat(source_store_name, ' ', to_char(inventory_date + interval '1 month','YYYY-MM'), ' 盘点台账 · ', left(id,8)))
+                document_id, id, coalesce(name,concat(source_store_name, ' ', to_char(inventory_date + interval '1 month','YYYY-MM'), ' 盘点台账 · ', left(id,8))), NULL
             FROM inventory_ledgers saved
             WHERE #{includeLedgers} AND owner_id=#{owner} AND created_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
                 AND NOT EXISTS (SELECT 1 FROM background_tasks task WHERE task.ledger_id=saved.id
@@ -26,7 +27,7 @@
         )
         SELECT notice.id,notice.account_id,notice.kind,notice.status,notice.created_at,notice.finished_at,
                notice.finished_at IS NOT NULL AND notice.read_at IS NULL AS unread,
-               notice.error_message,notice.document_id,notice.ledger_id,notice.ledger_name, coalesce(nullif(store.store_name, ''), nullif(account.remark, ''), account.username) AS store_name
+               notice.error_message,notice.document_id,notice.ledger_id,notice.ledger_name, coalesce(nullif(store.store_name, ''), nullif(account.remark, ''), account.username) AS store_name, notice.business_day
         FROM notice
         JOIN manyibao_accounts account ON account.id=notice.account_id AND account.owner_id=notice.owner_id
         LEFT JOIN LATERAL (

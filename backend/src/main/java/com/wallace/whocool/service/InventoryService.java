@@ -178,6 +178,11 @@ public class InventoryService {
         return ledgerView(ledger);
     }
 
+    /** 日报只重算所选台账数量，不能触发物料补录、读取参考价或查询历史月份。 */
+    public InventoryModels.Ledger dailyLedger(long owner, long accountId, String id) {
+        return ledgerView(requireLedger(owner, accountId, id), Map.of());
+    }
+
     /** 本期与前两个月的同店月盘来自同一只读事务，缺月不向前递补。 */
     public record AnalysisSnapshot(InventoryModels.Ledger current, List<InventoryModels.Ledger> previous) { }
 

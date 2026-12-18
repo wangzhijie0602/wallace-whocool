@@ -100,7 +100,8 @@ public class SalesRecordService {
         return new AnalysisSnapshot(id, saved.version(), SalesAnalysis.compare(period, coverage, analysisRows(saved), previous));
     }
 
-    private List<SalesModels.Row> analysisRows(SalesRecordMapper.DetailRow row) {
+    // 日报与跨期分析共用原件解析，不查询配方或更新商品资料。
+    List<SalesModels.Row> analysisRows(SalesRecordMapper.DetailRow row) {
         return SalesReportProtocol.parse(json.readTree(row.raw()), row.startDate(), row.endDate()).rows();
     }
 

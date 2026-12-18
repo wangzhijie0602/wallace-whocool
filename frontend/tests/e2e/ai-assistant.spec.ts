@@ -186,3 +186,78 @@ test('切换门店后忽略迟到的历史详情', async ({ page }) => {
   await expect(drawer).toContainText('城西盘点单')
   await expect(drawer).not.toContainText('迟到的结果')
 })
+
+for (const width of [1280, 320]) {
+  test(`经营日报按营业日生成、更新并从消息回看（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 820 })
+    await setup(page, ['inventory:access', 'demand:access', 'sales:access', 'ai:use'])
+    const requests: string[] = []
+    const day = '2025-01-02'
+    const report = { day, generatedAt: time, analysis: '核对进货记录是否齐全。', notice: '', sections: [
+      { module: 'sales', status: 'READY', title: '销售', dataTime: time, lines: ['正向 0，退货 0，净销量 0'] },
+      { module: 'demand', status: 'MISSING', title: '进货', dataTime: null, lines: [] },
+      { module: 'scrap', status: 'DENIED', title: '报废', dataTime: null, lines: [] },
+      { module: 'inventory', status: 'READY', title: '盘点', dataTime: time, lines: ['负差异 3 行'] },
+    ] }
+    await page.route('**/api/manyibao-accounts/11/ai/daily?*', route => {
+      const request = route.request()
+      expect(request.headers()['x-csrf-token']).toBe('csrf')
+      expect(request.method()).toBe('POST')
+      const params = new URL(request.url()).searchParams
+      expect(params.get('day')).toBe(day)
+      requests.push(params.get('refresh')!)
+      return route.fulfill({ status: 202, json: { taskId: id } })
+    })
+    await page.route('**/api/background-tasks', route => route.fulfill({ json: requests.length ? [
+      { id, accountId: 11, kind: 'AI_DAILY', businessDay: day, status: 'SUCCEEDED', unread: false, createdAt: time, finishedAt: time },
+    ] : [] }))
+    await page.route('**/api/background-tasks/' + id + '/result', route => route.fulfill({ json: report }))
+    await page.route('**/api/background-tasks/' + id + '/read', route => route.fulfill({ status: 204 }))
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    await drawer.getByRole('button', { name: '经营日报' }).click()
+    await drawer.getByLabel('营业日', { exact: true }).fill(day)
+    await drawer.getByRole('button', { name: '生成或查看日报' }).click()
+    await expect(drawer).toContainText('后台正在生成')
+    await expect(drawer).toContainText('净销量 0')
+    await expect(drawer).toContainText('缺少当日记录')
+    await expect(drawer).toContainText('无此模块权限')
+    await drawer.getByText('净销量', { exact: false }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: info.outputPath('daily-panel.png'), animations: 'disabled' })
+    expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await drawer.getByRole('button', { name: '更新日报' }).click()
+    await expect(drawer).toContainText('负差异 3 行')
+    expect(requests).toEqual(['false', 'true'])
+    await page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden()
+    await page.getByRole('button', { name: '系统消息' }).click()
+    await expect(page.getByText('经营日报 · ' + day)).toHaveCount(1)
+    await page.getByRole('button', { name: '查看结果' }).click()
+    const dialog = page.getByRole('dialog', { name: '经营日报' })
+    await expect(dialog).toContainText('净销量 0')
+    await expect(dialog).toContainText('获取于')
+    await page.screenshot({ path: info.outputPath('daily-bell.png'), animations: 'disabled' })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+}
+
+test('日报轮询断网后重试找回原任务，不主动重新计费', async ({ page }) => {
+  await setup(page, ['inventory:access', 'ai:use'])
+  const requests: string[] = []
+  let count = 0
+  await page.route('**/api/manyibao-accounts/11/ai/daily?*', route => {
+    requests.push(new URL(route.request().url()).searchParams.get('refresh')!)
+    return route.fulfill({ status: 202, json: { taskId: id } })
+  })
+  await page.route('**/api/background-tasks/' + id + '/result', route => {
+    if (++count === 1) return route.abort()
+    return route.fulfill({ json: { day: period, generatedAt: time, sections: [], analysis: '', notice: '没有可用的单日记录' } })
+  })
+  await page.getByRole('button', { name: 'AI 助手' }).click()
+  const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+  await drawer.getByRole('button', { name: '经营日报' }).click()
+  await drawer.getByRole('button', { name: '生成或查看日报' }).click()
+  await drawer.getByRole('button', { name: '重试生成' }).click()
+  await expect(drawer).toContainText('没有可用的单日记录')
+  expect(requests).toEqual(['false', 'false'])
+})
