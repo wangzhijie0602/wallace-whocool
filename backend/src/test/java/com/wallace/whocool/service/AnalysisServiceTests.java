@@ -288,6 +288,17 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void sharedMaterialToolReturnsOnlyCountsAndChecksPermissions() {
+        var facts = new AnalysisReport.Facts("物料匹配", "共享", List.of(new AnalysisReport.Metric("候选数", 2),
+                new AnalysisReport.Metric("风险候选", 1)), List.of("私有行"));
+        var tool = tools.bind(new Scope(1, 0, "material"), facts);
+        assertThat(tool.call("{}")).contains("候选数", "风险候选").doesNotContain("私有行");
+        verify(authorization).requireAuthority(1, "catalog:manage");
+        verify(authorization).requireAuthority(1, "ai:use");
+        org.mockito.Mockito.verifyNoInteractions(accounts);
+    }
+
+    @Test
     void sharedRecipeToolChecksCatalogWithoutAssumingStoreAccess() {
         var facts = new AnalysisReport.Facts("配方辅助", "共享", List.of(new AnalysisReport.Metric("参考商品", 2)), List.of("私有行"));
         var tool = tools.bind(new Scope(1, 0, "recipe"), facts);

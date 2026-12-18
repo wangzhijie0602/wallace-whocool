@@ -2050,6 +2050,72 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void materialMatchingConfirmsOnceWithCompatibleUnitsAndRetainsSnapshot() throws Exception {
+        createAccount("material-match@example.com", userRoleId);
+        grantUserPermission("catalog:manage");
+        String root = "/admin/catalog/material-matches/";
+        try (Browser admin = new Browser(); Browser member = new Browser()) {
+            admin.login("admin");
+            member.login("material-match@example.com");
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('match18-m','火星果粉','克')");
+            jdbc.update("""
+                    INSERT INTO catalog_delivery_options(delivery_code,delivery_name,delivery_unit,material_code,
+                    conversion_factor,conversion_unit,specification)
+                    VALUES('match18-d','星球果粉','袋','match18-m',500,'克','500克/袋')
+                    """);
+            long id = jdbc.queryForObject("""
+                    INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields)
+                    VALUES('catalog_delivery_options','{"delivery_code":"match18-d","delivery_unit":"箱"}',
+                        '{"delivery_code":"match18-d","delivery_name":"星球果粉","delivery_unit":"箱","specification":"10袋/箱"}',
+                        '["conversion_factor"]') RETURNING id
+                    """, Long.class);
+            String path = root + id;
+            assertThat(member.request("GET", path, null, false).status()).isEqualTo(403);
+            var initial = admin.request("GET", path, null, false);
+            assertThat(initial.status()).as(initial.raw()).isEqualTo(200);
+            assertThat(initial.raw()).contains("正式配送别名一致", "已有同配送编码", "配送单位不同");
+            verifyNoInteractions(analysisService);
+            String key = initial.body().path("fingerprint").asString();
+            assertThat(admin.request("POST", path + "/explain?fingerprint=" + key, null, true).status()).isEqualTo(200);
+            var payload = new java.util.HashMap<String, Object>();
+            payload.put("fingerprint", key);
+            payload.put("materialCode", "match18-m");
+            payload.put("factor", "5");
+            payload.put("unit", "千克");
+            String save = path + "/confirm";
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("confirmed", true);
+            assertThat(admin.request("POST", save, payload, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", save, payload, true).status()).isEqualTo(403);
+            payload.put("unit", "升");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("unit", "千克");
+            payload.put("factor", "0");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("factor", "5");
+            jdbc.update("UPDATE catalog_materials SET name='火星果粉新版' WHERE code='match18-m'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(admin.request("GET", root + "recent", null, false).raw()).doesNotContain("match18-m");
+            payload.put("fingerprint", admin.request("GET", path, null, false).body().path("fingerprint").asString());
+            var result = admin.request("POST", save, payload, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(204);
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_options WHERE delivery_code='match18-d'",
+                    Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE id=?", Integer.class, id)).isZero();
+            jdbc.update("UPDATE catalog_materials SET name='改名后' WHERE code='match18-m'");
+            assertThat(admin.request("GET", root + "recent", null, false).raw()).contains("火星果粉新版", "千克", "match18-d")
+                    .doesNotContain("改名后");
+            assertThat(member.request("GET", root + "recent", null, false).status()).isEqualTo(403);
+        } finally {
+            jdbc.update("DELETE FROM catalog_material_match_confirmations WHERE delivery_code='match18-d'");
+            jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'delivery_code'='match18-d'");
+            jdbc.update("DELETE FROM catalog_delivery_options WHERE delivery_code='match18-d'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='match18-m'");
+        }
+    }
+
+    @Test
     void recipeSuggestionsRequireConfirmationAndRejectStaleSourceMaterialAndTarget() throws Exception {
         String root = "/admin/catalog/recipes/recipe-ai-target/suggestions";
         createAccount("recipe-ai@example.com", userRoleId);

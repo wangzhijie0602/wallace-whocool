@@ -12,10 +12,18 @@ import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const canManageCatalog = computed(() => auth.can('catalog:manage'))
+const MaterialMatches = defineAsyncComponent(() => import('../components/MaterialMatches.vue'))
+// 空字符串显示最近的确认记录，null 关闭弹窗。
+const matchId = ref<string | null>(null)
 const RecipeSuggestions = defineAsyncComponent(() => import('../components/RecipeSuggestions.vue'))
 const suggestionCode = ref('')
 const canSuggest = computed(() => canManageCatalog.value && auth.can('ai:use'))
-watch(canSuggest, allowed => { if (!allowed) suggestionCode.value = '' })
+watch(canSuggest, allowed => {
+  if (!allowed) {
+    suggestionCode.value = ''
+    matchId.value = null
+  }
+})
 const tables = ref<(CatalogTable & { typeLabel: string })[]>([])
 const activeName = ref('catalog_products')
 const isPending = computed(() => activeName.value === 'catalog_pending_items')
@@ -327,6 +335,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
             :aria-pressed="tableFilter === '未记录'" @click="applyFilter(tableFilter === '未记录' ? '' : '未记录')">
             {{ tableFilter === '未记录' ? '取消缺配方筛选' : '仅看缺配方' }}
           </ElButton>
+          <ElButton v-if="canSuggest && isPending" :disabled="busy" @click="matchId = ''">匹配记录</ElButton>
           <span class="catalog-count">共 {{ total }} {{ isRecipe ? '个商品' : '条' }}</span>
           <ElButton v-if="active?.editable" type="primary" :disabled="busy || loading" @click="open(null)">{{ isRecipe ? '新增配方' : `新增${active.label}` }}</ElButton>
         </form>
@@ -365,6 +374,8 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
                   <template v-else>{{ ['created_at', 'updated_at'].includes(field.name) ? displayDate(row[field.name]) : row[field.name] ?? '—' }}</template>
                 </td>
                 <td v-if="active" role="cell" data-mobile="actions">
+                  <ElButton v-if="canSuggest && isPending && row.target_table === 'catalog_delivery_options' && row.id"
+                    link type="primary" :disabled="busy" @click="matchId = row.id">AI 匹配</ElButton>
                   <ElButton link type="primary" :disabled="busy" @click="open(row)">{{ isPending ? '补充资料' : active.editable ? '编辑' : '查看' }}</ElButton>
                   <ElButton v-if="active.editable" link type="danger" :disabled="busy" @click="remove(row)">删除</ElButton>
                 </td>
@@ -389,8 +400,10 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
               <span v-else :class="{ 'recipe-summary': field.name === 'recipe_summary' }">{{ ['created_at', 'updated_at'].includes(field.name) ? displayDate(scope.row[field.name]) : scope.row[field.name] ?? '—' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn v-if="active" label="操作" align="right" fixed="right" :width="active.editable ? 156 : 80">
+          <ElTableColumn v-if="active" label="操作" align="right" fixed="right" :width="isPending && canSuggest ? 180 : active.editable ? 156 : 80">
             <template #default="scope">
+              <ElButton v-if="canSuggest && isPending && scope.row.target_table === 'catalog_delivery_options'"
+                link type="primary" :disabled="busy" @click="matchId = scope.row.id">AI 匹配</ElButton>
               <ElButton link type="primary" :disabled="busy" @click="open(scope.row)">{{ isPending ? '补充资料' : active.editable ? '编辑' : '查看' }}</ElButton>
               <ElButton v-if="active.editable" link type="danger" :disabled="busy" @click="remove(scope.row)">删除</ElButton>
             </template>
@@ -456,6 +469,8 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
         </ElForm>
         <template #footer><ElButton :disabled="busy" @click="materialDialog = false">取消</ElButton><ElButton type="primary" :loading="busy" @click="createDeliveryMaterial">新增并选入</ElButton></template>
       </ElDialog>
+      <MaterialMatches v-if="matchId !== null && canSuggest" :key="matchId" :id="matchId"
+        @close="matchId = null" @saved="matchId = null; ElMessage.success('已确认物料并新增配送规格'); load()" />
       <RecipeSuggestions v-if="suggestionCode && canSuggest" :key="suggestionCode" :code="suggestionCode"
         @close="suggestionCode = ''" @saved="suggestionCode = ''; ElMessage.success('配方已保存'); load()" />
       <CatalogRecipeEditor v-model="recipeDialog" :product-code="recipeProduct" @saved="ElMessage.success('配方已保存'); load()" />

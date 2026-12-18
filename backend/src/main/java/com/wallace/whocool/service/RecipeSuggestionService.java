@@ -9,15 +9,11 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -54,11 +50,11 @@ public class RecipeSuggestionService {
     public Preview preview(String code) {
         var target = mapper.missingRecipe(code);
         if (target == null) throw conflict();
-        var key = normalize(target.get("name"));
-        var targetPairs = pairs(key);
+        var key = CatalogNames.normalize(target.get("name"));
+        var targetPairs = CatalogNames.pairs(key);
         var candidates = mapper.recipeSources().stream()
                 .map(row -> new Match(row.get("code"), row.get("name"), row.get("version"),
-                        similarity(key, targetPairs, normalize(row.get("name")))))
+                        CatalogNames.similarity(key, targetPairs, CatalogNames.normalize(row.get("name")))))
                 .filter(match -> match.score() >= 40)
                 .sorted(Comparator.comparingInt(Match::score).reversed().thenComparing(Match::code))
                 .limit(3)
@@ -66,28 +62,6 @@ public class RecipeSuggestionService {
                 .toList();
         String version = target.get("version");
         return new Preview(target.get("name"), version, TrialFingerprint.of(json, List.of(code, version, candidates)), candidates);
-    }
-
-    static String normalize(String name) {
-        return Normalizer.normalize(name, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
-    }
-
-    // 相邻双字集合保留名称中的口味和规格数字，单个共同字不足以推荐不同商品。
-    static Set<String> pairs(String name) {
-        var chars = name.codePoints().toArray();
-        var result = new HashSet<String>();
-        for (int i = 1; i < chars.length; i++) result.add(new String(chars, i - 1, 2));
-        return result;
-    }
-
-    // Dice 系数仅衡量名称重合度。40 分以下不推荐，分数不能当成配方正确率。
-    static int similarity(String key, Set<String> left, String other) {
-        if (key.isEmpty() || other.isEmpty()) return 0;
-        if (key.equals(other)) return 100;
-        if (left.isEmpty()) return 0;
-        var right = pairs(other);
-        long common = right.stream().filter(left::contains).count();
-        return (int) (200 * common / (left.size() + right.size()));
     }
 
     /** 只把同一预览的名称和数量摘要交给模型，拒绝对变更后的资料沿用旧预览。 */

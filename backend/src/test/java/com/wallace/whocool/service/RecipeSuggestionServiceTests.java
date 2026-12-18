@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Test;
 
 class RecipeSuggestionServiceTests {
     private int score(String name, String other) {
-        var key = RecipeSuggestionService.normalize(name);
-        return RecipeSuggestionService.similarity(key, RecipeSuggestionService.pairs(key), RecipeSuggestionService.normalize(other));
+        var key = CatalogNames.normalize(name);
+        return CatalogNames.similarity(key, CatalogNames.pairs(key), CatalogNames.normalize(other));
     }
 
     @Test

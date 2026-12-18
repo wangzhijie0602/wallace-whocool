@@ -96,6 +96,73 @@ async function setup(page: Page, user: typeof owner | null = owner) {
 }
 
 for (const width of [1280, 320]) {
+  test(`配送物料匹配需要手选、确认后查看记录（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, { ...owner, permissions: [...owner.permissions, 'ai:use'] })
+    let saved = false
+    const root = '**/api/admin/catalog/material-matches'
+    const draft = { name: '原味果粉', code: 'D1', specification: '10袋/箱', unit: '箱', conversionUnit: '克' }
+    await page.route('**/api/admin/catalog/pending?*', route => route.fulfill({ json: {
+      items: saved ? [] : [{ id: '18', target_table: 'catalog_delivery_options', target_label: '配送规格',
+        record_code: 'D1 / 箱', record_name: '原味果粉', missing_labels: '换算系数' }],
+      total: saved ? 0 : 1, page: 1, size: 20,
+    } }))
+    await page.route(root + '/18', route => route.fulfill({ json: {
+      draft, fingerprint: 'match', candidates: [
+        { code: 'M1', name: '果粉', unit: '克', reasons: ['正式配送别名一致'], warnings: ['已有不同包装规格，请核实换算系数'],
+          references: ['原味果粉 · D1 · 500克/袋'] },
+        { code: 'M2', name: '果粉', unit: '升', reasons: ['物料名称一致'], warnings: ['草稿换算单位与标准单位不兼容'], references: [] },
+      ],
+    } }))
+    await page.route(root + '/18/explain?*', route => {
+      expect(new URL(route.request().url()).searchParams.get('fingerprint')).toBe('match')
+      return route.fulfill({ json: { analysis: '请核对净含量', notice: '' } })
+    })
+    await page.route(root + '/18/confirm', route => {
+      expect(route.request().headers()['x-csrf-token']).toBe('test-token')
+      expect(route.request().postDataJSON()).toEqual({ fingerprint: 'match', materialCode: 'M1', factor: '5', unit: '千克', confirmed: true })
+      saved = true
+      return route.fulfill({ status: 204 })
+    })
+    await page.route(root + '/recent', route => route.fulfill({ json: [{
+      deliveryCode: 'D1', deliveryName: draft.name, deliveryUnit: '箱', specification: draft.specification,
+      materialCode: 'M1', materialName: '果粉', standardUnit: '克', factor: '5', conversionUnit: '千克',
+      actorId: '1', confirmedAt: '2026-12-18T03:00:00Z', basis: '正式配送别名一致',
+    }] }))
+    await page.goto('/catalog')
+    await page.getByRole('button', { name: '待完善', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 匹配' }).click()
+    const dialog = page.getByRole('dialog', { name: '物料智能匹配' })
+    const button = (name: string) => dialog.getByRole('button', { name })
+    await expect(button('核对匹配')).toBeDisabled()
+    await expect(dialog).toContainText('存在多个候选')
+    await expect(dialog).toContainText('不兼容')
+    await button('AI 解读候选').click()
+    await expect(dialog).toContainText('请核对净含量')
+    await expect(button('核对匹配')).toBeDisabled()
+    await dialog.getByRole('radio', { name: /M2/ }).check()
+    await dialog.getByLabel('换算系数').fill('2')
+    await dialog.getByRole('radio', { name: /M1/ }).check()
+    await expect(dialog.getByLabel('换算系数')).toHaveValue('')
+    await dialog.getByText(/参考配送规格/).click()
+    await expect(dialog.getByText(/500克/)).toBeVisible()
+    await dialog.getByLabel('换算系数').fill('5')
+    await dialog.getByLabel('换算单位').fill('千克')
+    await page.screenshot({ path: info.outputPath('match.png'), animations: 'disabled' })
+    await button('核对匹配').click()
+    await expect(dialog).toContainText('1 箱 = 5 千克')
+    await expect(button('确认匹配')).toBeInViewport()
+    expect(saved).toBe(false)
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('confirm.png'), animations: 'disabled' })
+    await button('确认匹配').click()
+    await expect(dialog).toHaveCount(0)
+    expect(saved).toBe(true)
+    await expect(page.getByRole('button', { name: 'AI 匹配' })).toHaveCount(0)
+    await page.getByRole('button', { name: '匹配记录' }).click()
+    await expect(page.getByRole('dialog', { name: '物料匹配记录' })).toContainText('1 箱 = 5 千克')
+  })
+
   test(`缺配方商品选择参考、确认差异与冲突重载（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 780 })
     await setup(page, { ...owner, permissions: [...owner.permissions, 'ai:use'] })
