@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus'
 import { useMediaQuery } from '../composables/useMediaQuery'
@@ -12,6 +12,10 @@ import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const canManageCatalog = computed(() => auth.can('catalog:manage'))
+const RecipeSuggestions = defineAsyncComponent(() => import('../components/RecipeSuggestions.vue'))
+const suggestionCode = ref('')
+const canSuggest = computed(() => canManageCatalog.value && auth.can('ai:use'))
+watch(canSuggest, allowed => { if (!allowed) suggestionCode.value = '' })
 const tables = ref<(CatalogTable & { typeLabel: string })[]>([])
 const activeName = ref('catalog_products')
 const isPending = computed(() => activeName.value === 'catalog_pending_items')
@@ -319,6 +323,10 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
           <ElInput v-model="search" aria-label="搜索资料" placeholder="搜索编码、名称或其他字段" clearable :maxlength="200" :disabled="busy" />
           <ElButton native-type="submit" :disabled="busy || !active" :loading="loading">搜索</ElButton>
           <ElButton :disabled="busy || loading" @click="active ? load() : initialize()">刷新</ElButton>
+          <ElButton v-if="canSuggest && activeName === 'catalog_products'" :disabled="busy || loading"
+            :aria-pressed="tableFilter === '未记录'" @click="applyFilter(tableFilter === '未记录' ? '' : '未记录')">
+            {{ tableFilter === '未记录' ? '取消缺配方筛选' : '仅看缺配方' }}
+          </ElButton>
           <span class="catalog-count">共 {{ total }} {{ isRecipe ? '个商品' : '条' }}</span>
           <ElButton v-if="active?.editable" type="primary" :disabled="busy || loading" @click="open(null)">{{ isRecipe ? '新增配方' : `新增${active.label}` }}</ElButton>
         </form>
@@ -345,6 +353,8 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
                   :class="{ 'catalog-wide-field': ['status', 'recipe_summary', 'specification', 'missing_labels'].includes(field.name) }">
                   <template v-if="activeName === 'catalog_products' && field.name === 'status'">
                     {{ statusLabel(row.status ?? '') || '—' }}
+                    <ElButton v-if="canSuggest && row.status === '未记录' && row.code" class="suggest-link" link type="primary"
+                      @click="suggestionCode = row.code">AI 补配方</ElButton>
                     <details v-if="Number(row.recipe_line_count) > 0" class="catalog-recipe-details">
                       <summary>{{ row.recipe_line_count }} 条配方明细</summary>
                       <div class="catalog-recipe-lines">{{ row.recipe_summary?.replaceAll('；', '\n') }}</div>
@@ -368,6 +378,8 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
             <template #default="scope">
               <template v-if="activeName === 'catalog_products' && field.name === 'status'">
                 {{ statusLabel(scope.row.status) }}
+                <ElButton v-if="canSuggest && scope.row.status === '未记录'" link type="primary"
+                  @click="suggestionCode = scope.row.code">AI 补配方</ElButton>
                 <ElTooltip v-if="Number(scope.row.recipe_line_count) > 0" placement="top" :trigger="['hover', 'focus']">
                   <template #content><div class="recipe-hover">{{ scope.row.recipe_summary?.replaceAll('；', '\n') }}</div></template>
                   <span class="recipe-count" tabindex="0" :aria-label="`${scope.row.recipe_line_count} 条配方明细`">{{ scope.row.recipe_line_count }}</span>
@@ -444,6 +456,8 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
         </ElForm>
         <template #footer><ElButton :disabled="busy" @click="materialDialog = false">取消</ElButton><ElButton type="primary" :loading="busy" @click="createDeliveryMaterial">新增并选入</ElButton></template>
       </ElDialog>
+      <RecipeSuggestions v-if="suggestionCode && canSuggest" :key="suggestionCode" :code="suggestionCode"
+        @close="suggestionCode = ''" @saved="suggestionCode = ''; ElMessage.success('配方已保存'); load()" />
       <CatalogRecipeEditor v-model="recipeDialog" :product-code="recipeProduct" @saved="ElMessage.success('配方已保存'); load()" />
     </template>
   </AppShell>
@@ -471,6 +485,7 @@ watch(dialog, opened => { if (!opened) { materialDialog.value = false; materialS
   .catalog-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
   .catalog-tabs button { min-height: 44px; padding: 6px 4px; font-size: 14px; white-space: normal; }
   .catalog-surface { padding: 14px; }
+  .suggest-link { min-height: 44px; margin-left: 6px; }
   .catalog-toolbar { gap: 8px; margin-bottom: 12px; }
   .catalog-toolbar > .el-input { width: 100%; }
   .catalog-toolbar .el-button { min-height: 44px; margin-left: 0; }

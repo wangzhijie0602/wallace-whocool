@@ -39,6 +39,7 @@ public class AiToolService {
     /** 只注册当前业务的一项工具。复用业务服务生成的已授权快照，不重查原始记录或上游。 */
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
+            case "recipe" -> definition("recipeCoverage", "复核共享商品库的候选数量和来源范围");
             case "forecast" -> definition("forecastCoverage", "复核腌制预测的样本门槛、缺库存和回测口径");
             case "replenishment" -> definition("replenishmentCoverage", "核对配送周期、包装取整和待补充项");
             case "correlation" -> definition("correlationCoverage", "复核销售与库存耗用的可比行、配方缺失和差额方向");
@@ -61,6 +62,11 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
+                // 共享货物资料没有门店归属，仅凭当前用户的资料管理和 AI 权限复核。
+                if ("recipe".equals(scope.module())) {
+                    authorization.requireAuthority(scope.owner(), "catalog:manage");
+                    return json.writeValueAsString(coverage(scope.module(), facts));
+                }
                 if ("forecast".equals(scope.module())) {
                     authorization.requireAuthority(scope.owner(), "marinade:access");
                 } else if ("replenishment".equals(scope.module())) {
@@ -119,6 +125,10 @@ public class AiToolService {
 
     // 仅读取服务端生成的固定指标。业务名称、明细文本与历史回答均不参与工具选择或结果拼接。
     private static Coverage coverage(String module, Facts facts) {
+        if ("recipe".equals(module)) {
+            return new Coverage("共享商品库", facts.period(), "仅取名称相似且配方有完整单位和正用量的商品，必须人工复核",
+                    Map.of("参考商品", metric(facts, "参考商品")), Map.of("目标已有条目", 0));
+        }
         if ("forecast".equals(module)) {
             return new Coverage("腌制记录结束日次日", facts.period(), "近7天至少5天，同星期至少3周。仅用回测日前的数据比较平均绝对误差",
                     Map.of("品类数", metric(facts, "品类数")), Map.of("样本不足", metric(facts, "样本不足"),

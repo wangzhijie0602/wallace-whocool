@@ -2050,6 +2050,69 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void recipeSuggestionsRequireConfirmationAndRejectStaleSourceMaterialAndTarget() throws Exception {
+        String root = "/admin/catalog/recipes/recipe-ai-target/suggestions";
+        createAccount("recipe-ai@example.com", userRoleId);
+        try (Browser admin = new Browser(); Browser member = new Browser()) {
+            admin.login("admin");
+            member.login("recipe-ai@example.com");
+            grantUserPermission("catalog:manage");
+            assertThat(member.request("GET", root, null, false).status()).isEqualTo(403);
+            jdbc.update("""
+                    INSERT INTO catalog_products(code,name,status) VALUES
+                    ('recipe-ai-target','火星芝士堡（小）',NULL),('recipe-ai-good','火星芝士堡',NULL),
+                    ('recipe-ai-off','火星芝士堡（小）','_已下架'),('recipe-ai-bad','火星芝士堡（小）',NULL)
+                    """);
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('recipe-ai-m','芝士','片'),('recipe-ai-u','未知',NULL)");
+            jdbc.update("""
+                    INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES
+                    ('recipe-ai-good','recipe-ai-m',1),('recipe-ai-off','recipe-ai-m',1),('recipe-ai-bad','recipe-ai-u',1)
+                    """);
+            var response = admin.request("GET", root, null, false);
+            assertThat(response.status()).as(response.raw()).isEqualTo(200);
+            var preview = response.body();
+            assertThat(response.raw()).contains("recipe-ai-good", "芝士", "片").doesNotContain("recipe-ai-off", "recipe-ai-bad");
+            verifyNoInteractions(analysisService);
+            var source = preview.path("candidates").get(0);
+            String fingerprint = preview.path("fingerprint").asString();
+            String explain = root + "/explain?fingerprint=" + fingerprint;
+            assertThat(admin.request("POST", explain, null, true).status()).isEqualTo(200);
+            var payload = new java.util.HashMap<String, Object>();
+            payload.put("version", preview.path("version").asString());
+            payload.put("source", "recipe-ai-good");
+            payload.put("sourceVersion", source.path("version").asString());
+            var selection = Map.of("id", source.path("lines").get(0).path("id").asString(), "quantity", "1.25");
+            payload.put("lines", List.of(selection));
+            String save = root + "/apply";
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("confirmed", true);
+            assertThat(admin.request("POST", save, payload, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", save, payload, true).status()).isEqualTo(403);
+            payload.put("lines", List.of(selection, selection));
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("lines", List.of(selection));
+            jdbc.update("UPDATE catalog_materials SET standard_unit='克' WHERE code='recipe-ai-m'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(admin.request("POST", explain, null, true).status()).isEqualTo(409);
+            payload.put("sourceVersion", admin.request("GET", root, null, false).body().path("candidates").get(0).path("version").asString());
+            jdbc.update("UPDATE catalog_recipe_lines SET quantity=2 WHERE product_code='recipe-ai-good'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            payload.put("sourceVersion", admin.request("GET", root, null, false).body().path("candidates").get(0).path("version").asString());
+            jdbc.update("UPDATE catalog_products SET name='火星芝士堡（中）' WHERE code='recipe-ai-target'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            payload.put("version", admin.request("GET", root, null, false).body().path("version").asString());
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(204);
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(jdbc.queryForObject("SELECT quantity::text FROM catalog_recipe_lines WHERE product_code='recipe-ai-target'",
+                    String.class)).isEqualTo("1.25");
+        } finally {
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code LIKE 'recipe-ai-%'");
+            jdbc.update("DELETE FROM catalog_products WHERE code LIKE 'recipe-ai-%'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code LIKE 'recipe-ai-%'");
+        }
+    }
+
+    @Test
     void catalogRecipeEditorDerivesStatusAndRejectsStaleOrInvalidWholeRecipeWrites() throws Exception {
         String code="000-CATALOG-BULK";
         try(Browser admin=new Browser()) {

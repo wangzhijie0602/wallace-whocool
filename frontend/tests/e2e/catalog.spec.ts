@@ -95,6 +95,94 @@ async function setup(page: Page, user: typeof owner | null = owner) {
   return { calls: () => catalogCalls, conflict: () => {conflict=true}, setDeliveryMaterial: (code:string) => {deliveryRows[0]!.material_code=code} }
 }
 
+for (const width of [1280, 320]) {
+  test(`缺配方商品选择参考、确认差异与冲突重载（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, { ...owner, permissions: [...owner.permissions, 'ai:use'] })
+    let saves = 0
+    let reads = 0
+    const root = '**/api/admin/catalog/recipes/010100002/suggestions'
+    await page.route(root, route => {
+      reads++
+      return route.fulfill({ json: {
+        name: '测试商品 2', version: 'v' + reads, fingerprint: 'key',
+        candidates: [{ code: 'P1', name: '测试商品 1', similarity: 75, version: 'r1', lines: [
+          { id: '11', materialCode: '11003', materialName: '腿肉', quantity: '1', unit: '片' },
+          { id: '12', materialCode: '21004', materialName: '沙拉酱', quantity: '16.5', unit: '克' },
+        ] }],
+      } })
+    })
+    await page.route(root + '/explain?*', route => {
+      expect(route.request().headers()['x-csrf-token']).toBe('test-token')
+      expect(new URL(route.request().url()).searchParams.get('fingerprint')).toBe('key')
+      return route.fulfill({ json: { analysis: '请核实腿肉规格', notice: '' } })
+    })
+    await page.route(root + '/apply', route => {
+      expect(route.request().headers()['x-csrf-token']).toBe('test-token')
+      expect(route.request().postDataJSON()).toEqual({ version: 'v' + reads, source: 'P1', sourceVersion: 'r1',
+        lines: [{ id: '11', quantity: '2.25' }], confirmed: true })
+      saves++
+      return saves === 1 ? route.fulfill({ status: 409, json: { message: '配方已变化' } }) : route.fulfill({ status: 204 })
+    })
+    await page.goto('/catalog')
+    await page.getByRole('button', { name: '仅看缺配方' }).click()
+    await expect(page.getByText('香辣鸡腿堡', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'AI 补配方' }).first().click()
+    const dialog = page.getByRole('dialog', { name: 'AI 补配方' })
+    const button = (name: string) => dialog.getByRole('button', { name })
+    await button('AI 对比参考配方').click()
+    await expect(dialog).toContainText('请核实腿肉规格')
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(button('核对变更')).toBeDisabled()
+      await button('测试商品 1').click()
+      await dialog.getByRole('checkbox', { name: /沙拉酱/ }).uncheck()
+      await dialog.getByLabel('腿肉用量').fill('2.25')
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.screenshot({ path: info.outputPath('recipe.png'), animations: 'disabled' })
+      await button('核对变更').click()
+      await expect(dialog).toContainText('变更前 · 暂无配方')
+      await expect(dialog).toContainText('变更后 · 新增 1 项')
+      await expect(dialog).toContainText('+ 2.25 片')
+      await expect(dialog).not.toContainText('沙拉酱')
+      expect(saves).toBe(attempt)
+      await expect(button('确认保存')).toBeInViewport()
+      await page.screenshot({ path: info.outputPath('changes.png'), animations: 'disabled' })
+      await button('确认保存').click()
+      if (!attempt) {
+        await expect(dialog).toContainText('配方已变化')
+        await expect(dialog).toContainText('+ 2.25 片')
+        await expect(button('确认保存')).toBeDisabled()
+        await button('重新匹配').click()
+        await expect(button('测试商品 1')).toHaveAttribute('aria-pressed', 'false')
+      }
+    }
+    await expect(dialog).toHaveCount(0)
+    expect(saves).toBe(2)
+  })
+}
+
+test('没有完整相似配方时只提供手工维护提示', async ({ page }) => {
+  await setup(page, { ...owner, permissions: [...owner.permissions, 'ai:use'] })
+  await page.route('**/api/admin/catalog/recipes/*/suggestions', route => route.fulfill({
+    json: { name: '测试商品 2', version: 'v1', fingerprint: 'key', candidates: [] },
+  }))
+  await page.goto('/catalog')
+  await page.getByRole('button', { name: 'AI 补配方' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'AI 补配方' })
+  await expect(dialog).toContainText('请在「配方」页手工新增')
+  await expect(dialog.getByRole('button', { name: /变更|保存|对比/ })).toHaveCount(0)
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('仅有货物管理权限时保留手工维护并隐藏辅助入口', async ({ page }) => {
+  await setup(page)
+  await page.goto('/catalog')
+  await expect(page.getByText('测试商品 2', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'AI 补配方' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '仅看缺配方' })).toHaveCount(0)
+})
+
 test('物料显示系统单价，编辑窗口不允许填写单价', async ({ page }) => {
   await setup(page)
   await page.goto('/catalog')
@@ -122,7 +210,7 @@ test('admin 可以搜索、翻页和增删改，编辑不会改变编码', async
   await setup(page)
   await page.goto('/')
   const administration = await openNavigationMenu(page, '网站管理')
-  await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理', '货物资料'])
+  await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理', 'AI 调用设置', '货物资料'])
   await administration.getByRole('menuitem', { name: '货物资料', exact: true }).click()
   await expect(page.getByRole('navigation',{name:'资料分类'})).toBeVisible()
   await expect(page.getByText('共 21 条')).toBeVisible()
