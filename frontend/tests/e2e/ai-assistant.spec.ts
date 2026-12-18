@@ -56,6 +56,64 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`次日腌制预测、回测与库存扣减（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])
+    const path = `${root}/11/sales/marinade`
+    const calls: boolean[] = []
+    await page.route(`**${path}?*`, route => route.fulfill({ json: { page: 1, total: 1, size: 10, items: [
+      { id: ledger, name: '近八周记录', startDate: '2026-10-21', endDate: '2026-12-15', version: 1 },
+    ] } }))
+    await page.route(`**${path}/${ledger}/forecast`, route => {
+      const { version, fingerprint, inputs, explain } = route.request().postDataJSON()
+      expect(version).toBe(1)
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      if (calls.length) {
+        expect(fingerprint).toBe('unchanged')
+        expect(inputs['辣肉']).toEqual({ demand: null, stock: '1.25' })
+        expect(inputs['鸡腿']).toEqual({ demand: '3', stock: null })
+      }
+      calls.push(explain)
+      const empty = { count: 0, average: null, error: null }
+      return route.fulfill({ json: { target: '2026-12-16', fingerprint: 'unchanged', incompleteDays: 0, issueDays: 0,
+        lines: [
+          { name: '辣肉', unit: '包', recent: { count: 7, average: '2', error: '1.2' },
+            weekday: { count: 4, average: '4', error: '0.5' }, tests: 28, method: '同星期误差较小',
+            prediction: '4', demand: '4', stock: inputs['辣肉']?.stock ?? null, suggestion: inputs['辣肉'] ? '2.8' : null },
+          { name: '鸡腿', unit: '个', recent: empty, weekday: empty, tests: 0, method: '样本不足，请补录需求',
+            prediction: null, demand: inputs['鸡腿']?.demand ?? null, stock: null, suggestion: null },
+        ], analysis: explain ? '请确认鸡腿库存' : '', notice: '' } })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    const button = (name: string) => drawer.getByRole('button', { name })
+    await button('腌制消耗').click()
+    await button('近八周记录').click()
+    await button('次日预测').click()
+    await expect(drawer).toContainText('2026-12-16 · 星期三')
+    await expect(drawer).toContainText('1.2 / 0.5')
+    await expect(drawer).toContainText('样本不足')
+    await drawer.getByLabel('可用库存', { exact: true }).first().fill('1.25')
+    await expect(button('扣减库存并试算')).toBeInViewport()
+    await page.screenshot({ path: info.outputPath('forecast.png'), animations: 'disabled' })
+    await drawer.getByLabel('手填需求').last().fill('3')
+    await button('扣减库存并试算').click()
+    await expect(drawer).toContainText('建议新增 2.8 包')
+    await expect(drawer).toContainText('请补充库存后再试算')
+    await expect(drawer.getByRole('article', { name: '鸡腿' })).toContainText('采用手填需求 3')
+    await expect(drawer.getByRole('article', { name: '鸡腿' })).not.toContainText('请补录需求')
+    expect(calls).toEqual([false, false])
+    expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('review.png'), animations: 'disabled' })
+    await button('AI 解读预测').click()
+    await expect(drawer).toContainText('请确认鸡腿库存')
+    expect(calls).toEqual([false, false, true])
+    await button('修改数量').click()
+    await expect(drawer.getByLabel('手填需求').last()).toHaveValue('3')
+    await button('返回腌制分析').click()
+    await expect(button('开始分析')).toBeVisible()
+  })
+
   test(`智能要货按销售试算、人工复核与自选解读（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 780 })
     await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])

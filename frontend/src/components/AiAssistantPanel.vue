@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
 import { analysisCopy } from './analysisCopy'
 import AnalysisPriceReview from './AnalysisPriceReview.vue'
 import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
@@ -12,6 +12,8 @@ import {
 import { errorMessage } from '../api/errors'
 import { useAnalysisRun } from '../composables/useAnalysisRun'
 
+const ForecastPanel = defineAsyncComponent(() => import('./MarinadeForecastPanel.vue'))
+const forecasting = ref(false)
 const props = defineProps<{ accountId: number; kind: AnalysisKind }>()
 const inventory = computed(() => props.kind === 'inventory')
 const copy = computed(() => analysisCopy[props.kind])
@@ -129,11 +131,14 @@ browse(false)
 </script>
 
 <template>
-  <section class="panel" aria-label="助手工作区">
+  <ForecastPanel v-if="forecasting && selected" :account-id="accountId" :source="selected" @back="forecasting = false" />
+  <section v-else class="panel" aria-label="助手工作区">
     <div class="toolbar">
       <template v-if="selected">
         <button type="button" class="link" @click="browse(history, listPage)">‹ 返回{{ history ? '历史会话' : '记录列表' }}</button>
-        <button v-if="session && !busy && !loading" type="button" class="link danger" @click="confirming = true">删除会话</button>
+        <button v-if="kind === 'marinade' && !session && !loading && !report" class="link" type="button"
+          @click="forecasting = true">次日预测 ›</button>
+        <button v-else-if="session && !busy && !loading" type="button" class="link danger" @click="confirming = true">删除会话</button>
         <button v-else-if="report && !loading" type="button" class="link" @click="browse(true)">历史会话</button>
       </template>
       <template v-else>

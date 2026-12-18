@@ -288,6 +288,17 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void forecastToolOnlyReturnsCoverageWithMarinadeAccess() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var facts = new AnalysisReport.Facts("腌制预测", "2024-03-01",
+                List.of(new AnalysisReport.Metric("品类数", 15), new AnalysisReport.Metric("库存未知", 1),
+                        new AnalysisReport.Metric("样本不足", 1), new AnalysisReport.Metric("待核对日", 2)), List.of("私有行"));
+        var tool = tools.bind(new Scope(1, 1, "forecast"), facts);
+        assertThat(tool.call("{}")).contains("平均绝对误差", "库存未知").doesNotContain("私有行");
+        verify(authorization).requireAuthority(1, "marinade:access");
+    }
+
+    @Test
     void replenishmentToolChecksDemandAndSalesAndOnlyReturnsCounts() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var facts = new AnalysisReport.Facts("智能要货", "2026-10",

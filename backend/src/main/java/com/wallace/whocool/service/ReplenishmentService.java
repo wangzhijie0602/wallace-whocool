@@ -17,13 +17,10 @@ import com.wallace.whocool.vo.Replenishment.Request;
 import com.wallace.whocool.vo.SalesModels;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,17 +75,8 @@ public class ReplenishmentService {
             items.add(new Item(material.code(), material.name(), material.unit(), daily, packs));
         }
         String period = sale.startDate() + " 至 " + sale.endDate();
-        String key = fingerprint(List.of(account, sale.id(), sale.version(), period, issues, usage.categories().size(), items, totals));
+        String key = TrialFingerprint.of(json, List.of(account, sale.id(), sale.version(), period, issues, usage.categories().size(), items, totals));
         return new Source(new Basis(key, period, days, issues, usage.categories().size(), items), totals);
-    }
-
-    // 标识仅用于检测两次试算之间的数据变化，不能替代归属或权限校验。
-    private String fingerprint(Object data) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(data)));
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException("无法生成试算标识", error);
-        }
     }
 
     /** 每项只能对应一个配送规格，拒绝过期、重复或未列出的物料。 */

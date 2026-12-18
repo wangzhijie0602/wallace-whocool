@@ -3306,6 +3306,48 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void marinadeForecastChecksScopeStockAndChangesWithoutExternalFetch() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("forecast@example.com", userRoleId);
+        long account = queueAccount(owner, "forecast");
+        long other = queueAccount(owner, "elsewhere");
+        var id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO marinade_sales_records(id, owner_id, account_id, start_date, end_date, saved_at,
+                    line_count, name, daily_sales_json)
+                VALUES(?, ?, ?, '2024-02-29', '2024-02-29', now(), 0, '私有备注',
+                    '[{"date":"2024-02-29","cached":false,"rows":[]}]'::jsonb)
+                """, id, owner, account);
+        var path = "/manyibao-accounts/" + account + "/sales/marinade/" + id + "/forecast";
+        var first = Map.of("version", 0, "inputs", Map.of());
+        try (Browser member = new Browser()) {
+            member.login("forecast@example.com");
+            assertThat(member.request("POST", path, first, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", path.replace("/" + account + "/", "/" + other + "/"), first, true).status()).isEqualTo(404);
+            var preview = member.request("POST", path, first, true);
+            assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+            assertThat(preview.raw()).contains("2024-03-01", "样本不足").doesNotContain("私有备注");
+            String key = preview.body().path("fingerprint").asString();
+            var inputs = Map.of("辣肉", Map.of("stock", "1.25", "demand", "3"));
+            assertThat(member.request("POST", path, Map.of("version", 0, "fingerprint", "stale", "inputs", inputs), true)
+                    .status()).isEqualTo(409);
+            assertThat(member.request("POST", path, Map.of("version", 0, "fingerprint", key,
+                    "inputs", Map.of("辣肉", Map.of("stock", "-1"))), true).status()).isEqualTo(400);
+            verifyNoInteractions(analysisService);
+            var request = Map.of("version", 0, "fingerprint", key, "inputs", inputs, "explain", true);
+            var result = member.request("POST", path, request, true);
+            assertThat(result.body().path("lines").get(0).path("suggestion").asString()).isEqualTo("1.8");
+            verify(analysisService).generate(eq(new Scope(owner, account, "forecast")), any(), anyString(), eq(List.of()));
+            jdbc.update("UPDATE marinade_sales_records SET version=1 WHERE id=?", id);
+            assertThat(member.request("POST", path, request, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='marinade:access')", userRoleId);
+            assertThat(member.request("POST", path, first, true).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+        }
+    }
+
+    @Test
     void replenishmentUsesSavedSalesAndChecksPacksSnapshotAndAccess() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("plan@example.com", userRoleId);

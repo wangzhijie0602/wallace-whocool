@@ -46,6 +46,41 @@ export function renameMarinadeRecord(accountId: number, id: string, version: num
   return http.patch<MarinadeRecord>(`${endpoint(accountId)}/${id}/name`, { version, name })
 }
 
+interface ForecastBaseline {
+  count: number
+  average: string | null
+  error: string | null
+}
+
+/** 数量按各品类单位返回十进制字符串；样本不足、未回测、库存未知均用 null 区别于零。 */
+export interface MarinadeForecast {
+  target: string
+  fingerprint: string
+  incompleteDays: number
+  issueDays: number
+  lines: {
+    name: string
+    unit: string
+    recent: ForecastBaseline
+    weekday: ForecastBaseline
+    tests: number
+    method: string
+    prediction: string | null
+    demand: string | null
+    stock: string | null
+    suggestion: string | null
+  }[]
+  analysis: string
+  notice: string
+}
+
+/** 首次请求仅加载次日预测。补录可用库存和手填需求时带回试算标识，显式选择解读才调用模型。 */
+export async function forecastMarinade(accountId: number, id: string, version: number, signal: AbortSignal,
+  fingerprint?: string, inputs: Record<string, { stock: string | null; demand: string | null }> = {}, explain = false) {
+  return (await http.post<MarinadeForecast>(`${endpoint(accountId)}/${encodeURIComponent(id)}/forecast`,
+    { version, fingerprint, inputs, explain }, { signal, timeout: 120000 })).data
+}
+
 export function deleteMarinadeRecord(accountId: number, id: string) {
   return http.delete<void>(`${endpoint(accountId)}/${id}`)
 }

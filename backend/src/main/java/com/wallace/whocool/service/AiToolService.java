@@ -39,6 +39,7 @@ public class AiToolService {
     /** 只注册当前业务的一项工具。复用业务服务生成的已授权快照，不重查原始记录或上游。 */
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
+            case "forecast" -> definition("forecastCoverage", "复核腌制预测的样本门槛、缺库存和回测口径");
             case "replenishment" -> definition("replenishmentCoverage", "核对配送周期、包装取整和待补充项");
             case "correlation" -> definition("correlationCoverage", "复核销售与库存耗用的可比行、配方缺失和差额方向");
             case "daily" -> definition("dailyCoverage", "核对营业日的已保存模块和缺失模块数量");
@@ -60,7 +61,9 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
-                if ("replenishment".equals(scope.module())) {
+                if ("forecast".equals(scope.module())) {
+                    authorization.requireAuthority(scope.owner(), "marinade:access");
+                } else if ("replenishment".equals(scope.module())) {
                     authorization.requireAuthority(scope.owner(), "demand:access");
                     authorization.requireAuthority(scope.owner(), "sales:access");
                 } else if ("correlation".equals(scope.module())) {
@@ -116,6 +119,11 @@ public class AiToolService {
 
     // 仅读取服务端生成的固定指标。业务名称、明细文本与历史回答均不参与工具选择或结果拼接。
     private static Coverage coverage(String module, Facts facts) {
+        if ("forecast".equals(module)) {
+            return new Coverage("腌制记录结束日次日", facts.period(), "近7天至少5天，同星期至少3周。仅用回测日前的数据比较平均绝对误差",
+                    Map.of("品类数", metric(facts, "品类数")), Map.of("样本不足", metric(facts, "样本不足"),
+                            "库存未知", metric(facts, "库存未知"), "待核对日", metric(facts, "待核对日")));
+        }
         if ("replenishment".equals(module)) {
             return new Coverage("所选销售与手填数量", facts.period(), "周期消耗加安全库存减现存和在途，正缺口按包装向上取整",
                     Map.of("配送周期天数", metric(facts, "配送周期天数"), "建议补货", metric(facts, "建议补货")),
