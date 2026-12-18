@@ -8,6 +8,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 
+const ComparisonPanel = defineAsyncComponent(() => import('./StoreComparisonPanel.vue'))
 const AlertPanel = defineAsyncComponent(() => import('./OperatingAlertPanel.vue'))
 const ReplenishmentPanel = defineAsyncComponent(() => import('./ReplenishmentPanel.vue'))
 const DailyPanel = defineAsyncComponent(() => import('./DailyReportPanel.vue'))
@@ -36,7 +37,8 @@ const allowed = computed(() => modules.filter(({ kind }) => {
 const canDaily = computed(() => allowed.value.some(item => item.kind !== 'marinade'))
 const canAlerts = computed(() => auth.can('sales:access') || auth.can('inventory:access')
   || (auth.can('demand:access') && auth.can('goods:price:view')))
-const kind = ref<AnalysisKind | 'alerts' | 'daily' | 'replenishment'>('inventory')
+const canCompare = computed(() => !props.standalone && canAlerts.value && stores.accounts.length >= 2)
+const kind = ref<AnalysisKind | 'comparison' | 'alerts' | 'daily' | 'replenishment'>('inventory')
 const standaloneAccount = ref<ManyibaoAccount>()
 const account = computed(() => stores.accounts.find(item => item.id === props.accountId) ?? standaloneAccount.value)
 const accountLabel = (item: ManyibaoAccount) => [item.storeName || item.remark, item.username].filter(Boolean).join(' · ')
@@ -99,10 +101,15 @@ watch(allowed, value => {
             @click="kind = item.kind">{{ item.label }}</button>
           <button v-if="canDaily" type="button" :aria-pressed="kind === 'daily'" @click="kind = 'daily'">经营日报</button>
           <button v-if="canAlerts" type="button" :aria-pressed="kind === 'alerts'" @click="kind = 'alerts'">异常预警</button>
+          <button v-if="canCompare" type="button" :aria-pressed="kind === 'comparison'" @click="kind = 'comparison'">门店对比</button>
         </div>
       </div>
       <!-- 账号或业务变更时销毁整个旧面板，同时终止列表、会话和模型请求。 -->
       <DailyPanel v-if="kind === 'daily'" :key="accountId" :account-id="accountId" />
+      <template v-else-if="kind === 'comparison'">
+        <ComparisonPanel v-if="canCompare" :key="[accountId, ...stores.accounts.map(a => a.id)].join('/')"
+          :account-id="accountId" :accounts="stores.accounts" />
+      </template>
       <AlertPanel v-else-if="kind === 'alerts'" :key="accountId" :account-id="accountId" />
       <ReplenishmentPanel v-else-if="kind === 'replenishment'" :key="accountId" :account-id="accountId" />
       <Panel v-else :key="`${accountId}:${kind}`" :account-id="accountId" :kind="kind" />
@@ -126,7 +133,7 @@ p { margin: 0; color: #476155; overflow-wrap: anywhere; }
 .modules { display: flex; background: #edf3ef; border-radius: 10px; padding: 4px; gap: 4px; margin-top: 12px; }
 .modules button { flex: 1; min-height: 40px; cursor: pointer; background: transparent; border: 0; color: #4e655b; font: inherit; font-weight: 600; border-radius: 7px; }
 .modules:has(button:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.modules button:nth-child(7):last-child { grid-column: 1 / -1; }
+.modules button:nth-child(7):last-child, .modules button:nth-child(10):last-child { grid-column: 1 / -1; }
 .modules [aria-pressed=true] { color: #0b6047; background: #fff; box-shadow: 0 1px 4px #193f3020; }
 @media (max-height: 600px) {
   .assistant-shell { overflow-y: auto; }

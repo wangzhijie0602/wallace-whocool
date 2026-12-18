@@ -56,6 +56,53 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`门店对比覆盖与权限变化（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'goods:price:view', 'ai:use'])
+    const calls: string[] = []
+    await page.route('**/api/ai/store-comparison', route => {
+      const req = route.request()
+      const body = req.postDataJSON()
+      expect(req.headers()['x-csrf-token']).toBe('csrf')
+      expect(body.accounts).toEqual([11, 22])
+      expect(body.start).toBe(body.end)
+      expect(body.conversationId).toBeUndefined()
+      calls.push(body.module)
+      if (calls.length === 4) return route.fulfill({ status: 403, json: { message: '没有该指标的对比权限' } })
+      const price = body.module === 'demand'
+      return route.fulfill({ json: { summary: {
+        title: price ? '标准进价' : '净销量', excluded: 1,
+        sources: [{ id: ledger, items: 1 }, { id, items: 2 }],
+        rows: [{ name: price ? '鸡肉' : '全店净销量', code: '', unit: price ? '元/千克' : '份', median: '100', coverage: 2,
+          points: [{ value: '110', delta: '10' }, { value: '90', delta: '-10' }] }],
+      }, analysis: body.explain ? '门店 1 高于中位数。' : '' } })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    await page.getByRole('button', { name: '门店对比' }).click()
+    const panel = page.getByRole('region', { name: '多门店经营对比' })
+    const compare = panel.getByRole('button', { name: '核对数据' })
+    await expect(compare).toBeDisabled()
+    await panel.getByRole('checkbox', { name: /城西店/ }).check()
+    await compare.click()
+    await expect(panel).toContainText('覆盖 2/2 店')
+    await expect(panel).toContainText('+10份')
+    await panel.getByRole('button', { name: /AI 解读/ }).click()
+    await expect(panel).toContainText('门店 1 高于中位数')
+    await panel.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await page.screenshot({ path: info.outputPath('comparison.png'), animations: 'disabled' })
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await panel.getByText('调整条件').click()
+    await panel.getByLabel('对比指标').selectOption('demand')
+    await expect(panel).not.toContainText('门店 1 高于中位数')
+    await compare.click()
+    await expect(panel).toContainText('110元/千克')
+    await expect(panel.getByRole('button', { name: /AI 解读/ })).toHaveCount(0)
+    await compare.click()
+    await expect(panel.getByRole('alert')).toBeVisible()
+    await expect(panel).not.toContainText('110元/千克')
+    expect(calls).toEqual(['sales', 'sales', 'demand', 'demand'])
+  })
+
   test(`异常预警来源与误报反馈（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 780 })
     await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])

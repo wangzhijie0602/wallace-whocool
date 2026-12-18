@@ -3737,6 +3737,70 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void comparisonScopesAllStoresAndKeepsPricesAndReportsOutOfHistory() throws Exception {
+        long owner = createAccount("compare-stores@example.com", userRoleId);
+        long other = createAccount("compare-other@example.com", userRoleId);
+        long first = queueAccount(owner, "private-east");
+        long second = queueAccount(owner, "private-west");
+        long third = queueAccount(owner, "private-south");
+        long foreign = queueAccount(other, "private-foreign");
+        String url = "/ai/store-comparison";
+        String start = "2026-03-01", end = "2026-03-02";
+        salesSample(owner, first, start, end, 1, 999);
+        salesSample(owner, first, start, end, 2, 0);
+        salesSample(owner, second, start, end, 1, 21);
+        salesSample(owner, third, start, start, 2, 80);
+        salesSample(other, foreign, start, end, 1, 950);
+        demandSample(owner, first, start, end, 2, 100);
+        demandSample(owner, second, start, end, 1, 70);
+        var body = new java.util.HashMap<String, Object>();
+        body.put("start", start);
+        body.put("end", end);
+        body.put("module", "sales");
+        body.put("accounts", List.of(first, second, third));
+        body.put("explain", true);
+        try (Browser user = new Browser()) {
+            user.login("compare-stores@example.com");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(user.request("POST", url, body, false).status()).isEqualTo(403);
+            var result = user.request("POST", url, body, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            var row = result.body().path("summary").path("rows").get(0);
+            assertThat(row.path("coverage").asInt()).isEqualTo(2);
+            assertThat(row.path("median").asString()).isEqualTo("10.5");
+            assertThat(row.path("points").get(0).path("delta").asString()).isEqualTo("-10.5");
+            assertThat(row.path("points").get(2).path("value").isNull()).isTrue();
+            assertThat(result.raw()).contains("缺少完整同期销售").doesNotContain("私人备注", "private-east", "conversationId");
+            body.put("accounts", List.of(first, foreign));
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(404);
+            body.put("accounts", List.of(first, first));
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(400);
+            body.put("accounts", List.of(first, second));
+            body.put("module", "inventory");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(400);
+            body.put("module", "scrap");
+            assertThat(user.request("POST", url, body, true).body().path("summary").path("rows").size()).isZero();
+            body.put("module", "demand");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+            grantUserPermission("goods:price:view");
+            var prices = user.request("POST", url, body, true);
+            assertThat(prices.status()).as(prices.raw()).isEqualTo(200);
+            assertThat(prices.body().path("summary").path("rows").get(0).path("median").asString()).isEqualTo("60");
+            assertThat(prices.body().path("analysis").asString()).isEmpty();
+            assertThat(prices.raw()).doesNotContain("secret-supplier", "secret-id");
+            for (String permission : List.of("goods:price:view", "sales:access")) {
+                jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                        + "(SELECT id FROM app_permissions WHERE code=?)", userRoleId, permission);
+                assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+                body.put("module", "sales");
+            }
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_conversations WHERE owner_id=?", Integer.class, owner)).isZero();
+            verifyNoInteractions(salesClient, demandGateway);
+        }
+    }
+
+    @Test
     void operatingAlertsMergeRecoverAndRespectStoreAndPriceAccess() throws Exception {
         grantUserPermission("ai:use");
         grantUserPermission("goods:price:view");

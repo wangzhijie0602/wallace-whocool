@@ -309,6 +309,20 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void comparisonToolRechecksEverySelectedStore() {
+        when(accounts.findView(1, 10)).thenReturn(mock(ManyibaoAccountView.class));
+        when(accounts.findView(1, 11)).thenReturn(mock(ManyibaoAccountView.class), (ManyibaoAccountView) null);
+        var facts = new AnalysisReport.Facts("门店对比", "2026-11-02", List.of(
+                new AnalysisReport.Metric("scrap", 2), new AnalysisReport.Metric("可比项数", 1),
+                new AnalysisReport.Metric("无有效样本门店", 0)), List.of("私有数据"));
+        var tool = tools.bind(new Scope(1, 0, "comparison", List.of(10L, 11L)), facts);
+        assertThat(tool.call("{}")).contains("可比项数").doesNotContain("私有数据");
+        verify(authorization).requireAuthority(1, "scrap:access");
+        verify(authorization).requireAuthority(1, "sales:access");
+        assertThatThrownBy(() -> tool.call("{}")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void hoursToolRechecksOnlyIncludedModules() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var facts = new AnalysisReport.Facts("工时", "2026-11-02", List.of(

@@ -41,6 +41,7 @@ public class AiToolService {
         var definition = switch (scope.module()) {
             case "material" -> definition("materialCoverage", "复核物料候选和需要人工核对的冲突数量");
             case "recipe" -> definition("recipeCoverage", "复核共享商品库的候选数量和来源范围");
+            case "comparison" -> definition("comparisonCoverage", "复核门店样本和可比项数");
             case "work-hours" -> definition("hoursCoverage", "复核考勤范围、缺失天数和未配对人日");
             case "schedule" -> definition("scheduleCoverage", "核查排班草案缺口和休息间隔");
             case "alert" -> definition("alertCoverage", "复核经营预警的历史样本数与比较口径");
@@ -66,6 +67,17 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
+                if ("comparison".equals(scope.module())) {
+                    var rule = OperatingAlertRules.of(facts.metrics().getFirst().label());
+                    if (scope.comparisonAccounts().size() < 2 || rule == OperatingAlertRules.DEMAND) {
+                        throw new IllegalStateException("无可用对比范围");
+                    }
+                    for (var permission : rule.permissions) authorization.requireAuthority(scope.owner(), permission);
+                    for (long account : scope.comparisonAccounts()) {
+                        if (accounts.findView(scope.owner(), account) == null) throw new IllegalStateException("门店不可用");
+                    }
+                    return json.writeValueAsString(coverage(scope.module(), facts));
+                }
                 if ("work-hours".equals(scope.module())) {
                     authorization.requireAuthority(scope.owner(), "work-hours:access");
                     if (facts.metrics().stream().anyMatch(m -> "排班人日".equals(m.label()))) {
@@ -155,6 +167,11 @@ public class AiToolService {
         if ("recipe".equals(module)) {
             return new Coverage("共享商品库", facts.period(), "仅取名称相似且配方有完整单位和正用量的商品，必须人工复核",
                     Map.of("参考商品", metric(facts, "参考商品")), Map.of("目标已有条目", 0));
+        }
+        if ("comparison".equals(module)) {
+            return new Coverage("门店对比", facts.period(), "按同一期间和单位比较，缺项不计零",
+                    Map.of("可比项数", metric(facts, "可比项数"), "所选门店", facts.metrics().getFirst().value()),
+                    Map.of("无有效样本门店", metric(facts, "无有效样本门店")));
         }
         if ("work-hours".equals(module)) {
             return new Coverage("工时记录", facts.period(), "跨夜按考勤日期，配对工时不使用计薪取整",

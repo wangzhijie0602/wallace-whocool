@@ -14,8 +14,13 @@ import org.apache.ibatis.annotations.Update;
 /** 先按完整归属校验会话并锁定，再在同一事务内按内部主键操作消息。 */
 @Mapper
 public interface AiConversationMapper {
-    /** 门店业务使用已授权账号。共享货物资料解读仅计量，以 0 表示不属于任何门店，不建立会话。 */
-    record Scope(long owner, long account, String module) { }
+    /** 门店业务使用已授权账号。跨店和非门店解读以 0 计量，不建立单店会话。 */
+    record Scope(long owner, long account, String module, List<Long> comparisonAccounts) {
+        /** 普通业务保持原有单店范围。多店清单仅供请求内工具复核，不写入会话。 */
+        public Scope(long owner, long account, String module) {
+            this(owner, account, module, List.of());
+        }
+    }
 
     /** 锁定后比较业务版本和摘要，防止配方发生变化后混用旧上下文。 */
     record Snapshot(String recordId, long version, String facts) { }

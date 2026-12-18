@@ -42,10 +42,11 @@ class OperatingAlertSamples {
     List<Sample> load(long owner, long account, OperatingAlertRules rule, LocalDate today) {
         var periods = rule == OperatingAlertRules.INVENTORY ? mapper.ledgers(owner, account, today)
                 : mapper.periods(owner, account, rule.module, today);
-        return periods.stream().map(p -> read(owner, account, rule, p)).toList();
+        return periods.stream().map(p -> read(owner, account, rule, p, false)).toList();
     }
 
-    private Sample read(long owner, long account, OperatingAlertRules rule, Period p) {
+    // 同一销售原件可以有多个同编码行。只在门店对比中额外按商品汇总，避免改变全店预警口径。
+    Sample read(long owner, long account, OperatingAlertRules rule, Period p, boolean products) {
         Map<Item, Value> values = new HashMap<>();
         String salesId = null;
         switch (rule) {
@@ -54,6 +55,13 @@ class OperatingAlertSamples {
                 if (!rows.isEmpty()) {
                     var total = rows.stream().map(row -> row.quantity()).reduce(BigDecimal.ZERO, BigDecimal::add);
                     values.put(new Item("", "份"), new Value("全店净销量", total));
+                    if (products) {
+                        for (var row : rows) {
+                            if (row.code() == null || row.code().isBlank()) continue;
+                            values.merge(new Item(row.code(), "份"), new Value(row.name(), row.quantity()),
+                                    (a, b) -> new Value(a.name(), a.amount().add(b.amount())));
+                        }
+                    }
                 }
             }
             case SCRAP -> {
