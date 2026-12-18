@@ -56,6 +56,55 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`异常预警来源与误报反馈（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])
+    let state = 'ACTIVE'
+    let version = 0
+    await page.route(`**${root}/11/ai/alerts/**`, route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      expect(request.method()).toBe('POST')
+      expect(request.headers()['x-csrf-token']).toBe('csrf')
+      if (url.pathname.endsWith('/scan')) {
+        const recovered = state === 'RECOVERED'
+        return route.fulfill({ json: [{
+          module: 'sales', title: '净销量', rule: '偏离中位数至少 30% 且相差至少 10，零基线仅看绝对差',
+          latest: period, samples: 3, comparable: 1, currentItems: 1,
+          alerts: [{ id, state, version, direction: recovered ? 'NORMAL' : 'HIGH', fresh: true,
+            firstDay: period, check: '核对营业天数、退货、促销和销售原件是否完整。',
+            evidence: { name: '全店净销量', code: '', unit: '份', baseline: '100',
+              current: { start: period, end: period, id: ledger, value: recovered ? '105' : '168' },
+              history: [11, 12, 13].map(day => ({ start: '2026-12-' + day, end: '2026-12-' + day, id: String(day), value: '100' })) } }],
+        }] })
+      }
+      expect(url.searchParams.get('version')).toBe(String(version))
+      if (url.pathname.endsWith('/explain')) return route.fulfill({ json: { analysis: '先检查促销记录。' } })
+      state = url.searchParams.get('dismiss') === 'true' ? 'DISMISSED' : 'ACTIVE'
+      version++
+      return route.fulfill({ status: 204 })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    const button = (name: string) => drawer.getByRole('button', { name })
+    await button('异常预警').click()
+    await expect(drawer).toContainText('168份 · 中位数 100份')
+    await page.screenshot({ path: info.outputPath('alerts.png'), animations: 'disabled' })
+    await drawer.getByText('核查来源', { exact: false }).click()
+    await expect(drawer.getByText('记录 ' + ledger)).toBeVisible()
+    expect(await drawer.locator('.alerts .scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('AI 解读').click()
+    await expect(drawer).toContainText('先检查促销记录')
+    await button('标记误报').click()
+    await expect(drawer).toContainText('已标误报')
+    await button('撤销误报').click()
+    await expect(button('标记误报')).toBeVisible()
+    state = 'RECOVERED'
+    await button('重新扫描').click()
+    await expect(drawer).toContainText('已恢复')
+    await expect(button('标记误报')).toHaveCount(0)
+  })
+
   test(`次日腌制预测、回测与库存扣减（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 780 })
     await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])

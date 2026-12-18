@@ -8,6 +8,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 
+const AlertPanel = defineAsyncComponent(() => import('./OperatingAlertPanel.vue'))
 const ReplenishmentPanel = defineAsyncComponent(() => import('./ReplenishmentPanel.vue'))
 const DailyPanel = defineAsyncComponent(() => import('./DailyReportPanel.vue'))
 const Panel = defineAsyncComponent(() => import('./AiAssistantPanel.vue'))
@@ -33,7 +34,9 @@ const allowed = computed(() => modules.filter(({ kind }) => {
   return auth.can(`${kind}:access`)
 }))
 const canDaily = computed(() => allowed.value.some(item => item.kind !== 'marinade'))
-const kind = ref<AnalysisKind | 'daily' | 'replenishment'>('inventory')
+const canAlerts = computed(() => auth.can('sales:access') || auth.can('inventory:access')
+  || (auth.can('demand:access') && auth.can('goods:price:view')))
+const kind = ref<AnalysisKind | 'alerts' | 'daily' | 'replenishment'>('inventory')
 const standaloneAccount = ref<ManyibaoAccount>()
 const account = computed(() => stores.accounts.find(item => item.id === props.accountId) ?? standaloneAccount.value)
 const accountLabel = (item: ManyibaoAccount) => [item.storeName || item.remark, item.username].filter(Boolean).join(' · ')
@@ -95,10 +98,12 @@ watch(allowed, value => {
           <button v-for="item in allowed" :key="item.kind" type="button" :aria-pressed="kind === item.kind"
             @click="kind = item.kind">{{ item.label }}</button>
           <button v-if="canDaily" type="button" :aria-pressed="kind === 'daily'" @click="kind = 'daily'">经营日报</button>
+          <button v-if="canAlerts" type="button" :aria-pressed="kind === 'alerts'" @click="kind = 'alerts'">异常预警</button>
         </div>
       </div>
       <!-- 账号或业务变更时销毁整个旧面板，同时终止列表、会话和模型请求。 -->
       <DailyPanel v-if="kind === 'daily'" :key="accountId" :account-id="accountId" />
+      <AlertPanel v-else-if="kind === 'alerts'" :key="accountId" :account-id="accountId" />
       <ReplenishmentPanel v-else-if="kind === 'replenishment'" :key="accountId" :account-id="accountId" />
       <Panel v-else :key="`${accountId}:${kind}`" :account-id="accountId" :kind="kind" />
     </div>

@@ -309,6 +309,17 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void alertToolRechecksPricePermissionsAndExcludesDetails() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var facts = new AnalysisReport.Facts("经营预警", "2026-03-01",
+                List.of(new AnalysisReport.Metric("demand", 4)), List.of("私有行"));
+        var tool = tools.bind(new Scope(1, 1, "alert"), facts);
+        assertThat(tool.call("{}")).contains("历史样本", "中位数").doesNotContain("私有行");
+        verify(authorization).requireAuthority(1, "demand:access");
+        verify(authorization).requireAuthority(1, "goods:price:view");
+    }
+
+    @Test
     void forecastToolOnlyReturnsCoverageWithMarinadeAccess() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var facts = new AnalysisReport.Facts("腌制预测", "2024-03-01",

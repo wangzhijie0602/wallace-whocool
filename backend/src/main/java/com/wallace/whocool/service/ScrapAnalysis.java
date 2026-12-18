@@ -27,10 +27,12 @@ final class ScrapAnalysis {
 
     private ScrapAnalysis() { }
 
-    record Result(Facts facts, List<String> amounts) { }
+    /** 预警复用完整的已审批报废率，不从限长的模型摘要反推数值。 */
+    record Rate(String code, String name, String unit, BigDecimal percent) { }
+    record Result(Facts facts, List<String> amounts, List<Rate> rates) { }
     private record Key(String status, String materialId, String code, String unit) { }
     private record Material(String code, String unit) { }
-    private record Finding(String detail, String amount, boolean high) { }
+    private record Finding(String detail, String amount, boolean high, Rate rate) { }
 
     // 已生成的问答也可能包含销售耗用，读取历史与调用工具时需复核销售权限。
     static boolean usesSales(Facts facts) {
@@ -99,7 +101,8 @@ final class ScrapAnalysis {
                 new Metric(SALES, sales == null ? 0 : 1),
                 new Metric("异常高值组", (int) findings.stream().filter(Finding::high).count()));
         var facts = new Facts("报废分析 · 审批状态与报废率", start + " 至 " + end, metrics, List.copyOf(details));
-        return new Result(facts, findings.stream().limit(LIMIT).map(Finding::amount).toList());
+        return new Result(facts, findings.stream().limit(LIMIT).map(Finding::amount).toList(),
+                findings.stream().map(Finding::rate).filter(java.util.Objects::nonNull).toList());
     }
 
     private static final class Group {
@@ -125,6 +128,7 @@ final class ScrapAnalysis {
             String title = label(key.status()) + " · " + (name.isBlank() ? "未命名物料" : name);
             String text = title + "，报废 " + number(quantity) + unit;
             String cost = title + "（" + unit + "）：" + (missing > 0 ? "估价缺失 " + missing + " 行" : number(amount) + " 元");
+            Rate computed = null;
             boolean high = false;
             if (!APPROVED.equals(key.status())) {
                 text += "，未通过审批，不计入报废率";
@@ -137,11 +141,12 @@ final class ScrapAnalysis {
                 } else {
                     high = quantity.compareTo(denominator) > 0;
                     var rate = quantity.movePointRight(2).divide(denominator, 2, RoundingMode.HALF_UP);
+                    computed = new Rate(key.code(), name, key.unit(), rate);
                     text += "，同期耗用 " + number(denominator) + unit + "，报废率 " + number(rate) + "%"
                             + (high ? "（异常高值）" : "");
                 }
             }
-            return new Finding(text, cost, high);
+            return new Finding(text, cost, high, computed);
         }
     }
 }

@@ -30,6 +30,21 @@ final class DemandAnalysis {
     private DemandAnalysis() { }
 
     record Result(Facts facts, List<String> prices) { }
+    /** 仅供有单价权限的本地预警使用。缺价、无有效数量或混合规格时不输出价格。 */
+    record Price(String code, String name, String unit, BigDecimal value) { }
+
+    static List<Price> alertPrices(Summary summary) {
+        var prices = new ArrayList<Price>();
+        group(summary).forEach((code, total) -> {
+            var price = total.price(total.quantity);
+            if (price != null && price.signum() > 0 && total.unit != null && !total.unit.isBlank()
+                    && total.packs.size() == 1) {
+                prices.add(new Price(code, total.name, total.unit, price));
+            }
+        });
+        return prices;
+    }
+
     private record Delivery(String code, String unit) { }
     private record Pack(String specification, String deliveryUnit, String factor, String conversionUnit) { }
     private record Change(String text, BigDecimal magnitude) { }
