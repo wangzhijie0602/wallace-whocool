@@ -288,6 +288,18 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void replenishmentToolChecksDemandAndSalesAndOnlyReturnsCounts() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var facts = new AnalysisReport.Facts("智能要货", "2026-10",
+                List.of(new AnalysisReport.Metric("配送周期天数", 3), new AnalysisReport.Metric("建议补货", 1),
+                        new AnalysisReport.Metric("缺输入", 1), new AnalysisReport.Metric("需复核", 2)), List.of("私有行"));
+        var tool = tools.bind(new Scope(1, 1, "replenishment"), facts);
+        assertThat(tool.call("{}")).contains("配送周期天数", "建议补货").doesNotContain("私有行");
+        verify(authorization).requireAuthority(1, "sales:access");
+        verify(authorization).requireAuthority(1, "demand:access");
+    }
+
+    @Test
     void correlationToolRequiresSalesAndInventoryWithoutReadingLines() {
         when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
         var facts = new AnalysisReport.Facts("跨模块关联", "2026-10",

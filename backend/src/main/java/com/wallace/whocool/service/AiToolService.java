@@ -39,6 +39,7 @@ public class AiToolService {
     /** 只注册当前业务的一项工具。复用业务服务生成的已授权快照，不重查原始记录或上游。 */
     ToolCallback bind(Scope scope, Facts facts) {
         var definition = switch (scope.module()) {
+            case "replenishment" -> definition("replenishmentCoverage", "核对配送周期、包装取整和待补充项");
             case "correlation" -> definition("correlationCoverage", "复核销售与库存耗用的可比行、配方缺失和差额方向");
             case "daily" -> definition("dailyCoverage", "核对营业日的已保存模块和缺失模块数量");
             case "inventory" -> definition("inventoryCoverage", "复核当前台账的可计算行数、差异口径与缺失输入");
@@ -59,7 +60,10 @@ public class AiToolService {
                 // 不接受额外字段、尾随 JSON 或自由文本，即使模型忽略了参数声明也不能扩大查询。
                 validateInput(input);
                 authorization.requireAuthority(scope.owner(), "ai:use");
-                if ("correlation".equals(scope.module())) {
+                if ("replenishment".equals(scope.module())) {
+                    authorization.requireAuthority(scope.owner(), "demand:access");
+                    authorization.requireAuthority(scope.owner(), "sales:access");
+                } else if ("correlation".equals(scope.module())) {
                     authorization.requireAuthority(scope.owner(), "inventory:access");
                     authorization.requireAuthority(scope.owner(), "sales:access");
                 } else if ("daily".equals(scope.module())) {
@@ -112,6 +116,11 @@ public class AiToolService {
 
     // 仅读取服务端生成的固定指标。业务名称、明细文本与历史回答均不参与工具选择或结果拼接。
     private static Coverage coverage(String module, Facts facts) {
+        if ("replenishment".equals(module)) {
+            return new Coverage("所选销售与手填数量", facts.period(), "周期消耗加安全库存减现存和在途，正缺口按包装向上取整",
+                    Map.of("配送周期天数", metric(facts, "配送周期天数"), "建议补货", metric(facts, "建议补货")),
+                    Map.of("缺输入", metric(facts, "缺输入"), "需复核", metric(facts, "需复核")));
+        }
         if ("correlation".equals(module)) {
             return new Coverage("同店台账和整月销售", facts.period(), "差额为库存推算耗用减理论耗用，已处理调拨、调整和报废",
                     Map.of("可比行", metric(facts, "可比行"), "推算偏高", metric(facts, "推算偏高"),

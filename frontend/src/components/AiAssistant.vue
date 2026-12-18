@@ -8,6 +8,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 
+const ReplenishmentPanel = defineAsyncComponent(() => import('./ReplenishmentPanel.vue'))
 const DailyPanel = defineAsyncComponent(() => import('./DailyReportPanel.vue'))
 const Panel = defineAsyncComponent(() => import('./AiAssistantPanel.vue'))
 const props = defineProps<{ accountId: number; standalone: boolean }>()
@@ -23,13 +24,16 @@ const modules = [
   { kind: 'sales', label: '销售分析' },
   { kind: 'scrap', label: '报废分析' },
   { kind: 'demand', label: '进货价格' },
+  { kind: 'replenishment', label: '智能要货' },
   { kind: 'correlation', label: '跨模块关联' },
 ] as const
-const allowed = computed(() => modules.filter(item => item.kind === 'correlation'
-  ? auth.can('inventory:access') && auth.can('sales:access')
-  : auth.can(`${item.kind}:access`)))
+const allowed = computed(() => modules.filter(({ kind }) => {
+  if (kind === 'correlation') return auth.can('inventory:access') && auth.can('sales:access')
+  if (kind === 'replenishment') return auth.can('demand:access') && auth.can('sales:access')
+  return auth.can(`${kind}:access`)
+}))
 const canDaily = computed(() => allowed.value.some(item => item.kind !== 'marinade'))
-const kind = ref<AnalysisKind | 'daily'>('inventory')
+const kind = ref<AnalysisKind | 'daily' | 'replenishment'>('inventory')
 const standaloneAccount = ref<ManyibaoAccount>()
 const account = computed(() => stores.accounts.find(item => item.id === props.accountId) ?? standaloneAccount.value)
 const accountLabel = (item: ManyibaoAccount) => [item.storeName || item.remark, item.username].filter(Boolean).join(' · ')
@@ -95,6 +99,7 @@ watch(allowed, value => {
       </div>
       <!-- 账号或业务变更时销毁整个旧面板，同时终止列表、会话和模型请求。 -->
       <DailyPanel v-if="kind === 'daily'" :key="accountId" :account-id="accountId" />
+      <ReplenishmentPanel v-else-if="kind === 'replenishment'" :key="accountId" :account-id="accountId" />
       <Panel v-else :key="`${accountId}:${kind}`" :account-id="accountId" :kind="kind" />
     </div>
   </ElDrawer>
@@ -118,7 +123,7 @@ p { margin: 0; color: #476155; overflow-wrap: anywhere; }
 .modules:has(button:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .modules button:nth-child(7):last-child { grid-column: 1 / -1; }
 .modules [aria-pressed=true] { color: #0b6047; background: #fff; box-shadow: 0 1px 4px #193f3020; }
-@media (max-height: 550px) {
+@media (max-height: 600px) {
   .assistant-shell { overflow-y: auto; }
 }
 @media (max-width: 980px) {

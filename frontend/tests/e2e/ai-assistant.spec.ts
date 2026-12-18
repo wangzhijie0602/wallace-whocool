@@ -56,6 +56,63 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`智能要货按销售试算、人工复核与自选解读（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 780 })
+    await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])
+    const path = `${root}/11/sales`
+    const calls: boolean[] = []
+    await page.route(`**${path}?*`, route => route.fulfill({ json: { page: 1, total: 1, size: 10, items: [
+      { id, name: '城东三日销售', startDate: '2026-12-01', endDate: '2026-12-03', version: 0 },
+    ] } }))
+    await page.route(`**${path}/${id}/replenishment`, route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: {
+        fingerprint: 'saved', period: '2026-12-01 至 2026-12-03', days: 3, issues: 0, categories: 0,
+        items: [{ code: '01', name: '鸡肉', unit: '千克', daily: '3.33333333',
+          packs: [{ code: 'D1', size: '2', unit: '箱' }, { code: 'D2', size: '1', unit: '袋' }] }],
+      } })
+      const { explain, fingerprint, cycle, rows } = route.request().postDataJSON()
+      expect(fingerprint).toBe('saved')
+      expect(cycle).toBe(3)
+      expect(rows[0]).toMatchObject({ code: '01', daily: null, safety: '1', transit: '1', pack: 'D1', life: 2 })
+      calls.push(explain)
+      const missing = rows[0].stock === null
+      return route.fulfill({ json: { lines: [missing
+        ? { code: '01', packs: null, expected: null, gap: null, quantity: null, warnings: ['缺少现存'] }
+        : { code: '01', packs: '4', expected: '10', gap: '7', quantity: '8', warnings: ['剩余保质期短于配送周期'] }],
+        analysis: explain ? '请先核实到货时间' : '', notice: '' } })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    const button = (name: string) => drawer.getByRole('button', { name })
+    await button('智能要货').click()
+    await button('城东三日销售').click()
+    await drawer.getByLabel('配送规格').selectOption('D1')
+    await drawer.getByLabel('安全库存').fill('1')
+    await drawer.getByLabel('周期内在途').fill('1')
+    await drawer.getByLabel('到货剩余保质期').fill('2')
+    await expect(button('生成复核清单')).toBeInViewport()
+    await page.screenshot({ path: info.outputPath('plan-input.png'), animations: 'disabled' })
+    await button('生成复核清单').click()
+    await expect(drawer).toContainText('缺少现存')
+    await button('修改数量').click()
+    await drawer.getByLabel('可用现存').fill('3')
+    await button('生成复核清单').click()
+    await expect(drawer).toContainText('建议 4 箱（8 千克）')
+    await expect(drawer).toContainText('剩余保质期短于配送周期')
+    await drawer.getByLabel('已人工复核').check()
+    await expect(drawer).toContainText('已核 1 项')
+    expect(calls).toEqual([false, false])
+    expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('plan-review.png'), animations: 'disabled' })
+    await button('AI 解读清单').click()
+    await expect(drawer).toContainText('请先核实到货时间')
+    expect(calls).toEqual([false, false, true])
+    await button('修改数量').click()
+    await expect(drawer.getByLabel('可用现存')).toHaveValue('3')
+    await drawer.getByLabel('助手当前门店').selectOption('22')
+    await expect(drawer.getByLabel('可用现存')).toHaveCount(0)
+  })
+
   test(`跨模块关联按台账次月分析和追问（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 780 })
     await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'ai:use'])
@@ -96,6 +153,7 @@ for (const width of [1280, 320]) {
     const drawer = page.getByRole('dialog', { name: 'AI 助手' })
     const button = (name: string) => drawer.getByRole('button', { name, exact: true })
     await expect(drawer.getByRole('button', { name: '跨模块关联' })).toHaveCount(0)
+    await expect(drawer.getByRole('button', { name: '智能要货' })).toHaveCount(0)
     await expect(drawer).toContainText('哪些物料值得优先复核')
     await expect(drawer).toContainText('城东盘点单')
     await expect(drawer.getByRole('combobox')).toHaveValue('11')

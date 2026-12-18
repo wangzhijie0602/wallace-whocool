@@ -3306,6 +3306,54 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void replenishmentUsesSavedSalesAndChecksPacksSnapshotAndAccess() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("plan@example.com", userRoleId);
+        long account = queueAccount(owner, "plan");
+        long other = queueAccount(owner, "elsewhere");
+        String sale = salesSample(owner, account, "2026-12-01", "2026-12-03", 0, 10, "plan-product");
+        String path = "/manyibao-accounts/" + account + "/sales/" + sale + "/replenishment";
+        try (Browser member = new Browser()) {
+            jdbc.update("INSERT INTO catalog_products(code,name) VALUES('plan-product','鸡堡')");
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('plan-material','鸡肉','千克')");
+            jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('plan-product','plan-material',1)");
+            jdbc.update("""
+                    INSERT INTO catalog_delivery_options(delivery_code,material_code,delivery_name,delivery_unit,
+                        conversion_factor,conversion_unit,specification)
+                    VALUES ('plan-pack','plan-material','鸡肉','箱',2000,'克','2kg')
+                    """);
+            member.login("plan@example.com");
+            assertThat(member.request("GET", path.replace("/" + account + "/", "/" + other + "/"), null, false).status()).isEqualTo(404);
+            var basis = member.request("GET", path, null, false);
+            assertThat(basis.status()).isEqualTo(200);
+            assertThat(basis.raw()).contains("3.33333333", "plan-pack").doesNotContain("私人备注", "plan-product");
+            String key = basis.body().path("fingerprint").asString();
+            var row = Map.of("code", "plan-material", "pack", "plan-pack", "stock", "3", "transit", "1", "safety", "1", "life", 2);
+            var request = Map.of("fingerprint", key, "cycle", 3, "rows", List.of(row));
+            var result = member.request("POST", path, request, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            assertThat(result.body().path("lines").get(0).path("packs").asString()).isEqualTo("4");
+            assertThat(result.raw()).contains("短于配送周期").doesNotContain("私人备注");
+            assertThat(member.request("POST", path, Map.of("fingerprint", key, "cycle", 3, "rows", List.of(row),
+                    "explain", true), true).status()).isEqualTo(200);
+            assertThat(member.request("POST", path, Map.of("fingerprint", key, "cycle", 3, "rows", List.of(
+                    Map.of("code", "plan-material", "stock", "-1"))), true).status()).isEqualTo(400);
+            jdbc.update("UPDATE catalog_delivery_options SET conversion_factor=3000 WHERE delivery_code='plan-pack'");
+            assertThat(member.request("POST", path, request, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='demand:access')", userRoleId);
+            assertThat(member.request("GET", path, null, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", path, request, true).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+        } finally {
+            jdbc.update("DELETE FROM catalog_delivery_options WHERE delivery_code='plan-pack'");
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code='plan-product'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='plan-material'");
+            jdbc.update("DELETE FROM catalog_products WHERE code='plan-product'");
+        }
+    }
+
+    @Test
     void correlationUsesLedgerMonthAndChecksBothModulesOnGenerationAndHistory() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("correlation@example.com", userRoleId);
