@@ -4,10 +4,13 @@ import { useRoute } from 'vue-router'
 import { ElAlert, ElButton } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import WorkHoursRecordName from '../components/WorkHoursRecordName.vue'
+import WorkEfficiencyPanel from '../components/WorkEfficiencyPanel.vue'
+import { useAuthStore } from '../stores/auth'
 import WorkHoursResults from '../components/WorkHoursResults.vue'
 import { workHoursApi, type WorkHoursDetail, type WorkHoursRecord, type WorkHoursHourlyRates } from '../api/work-hours'
 import { errorMessage } from '../api/errors'
 
+const auth = useAuthStore()
 const displayedTotalHours = ref<string | null>(null), displayedTotalSubsidy = ref<string | null | undefined>(undefined)
 const route = useRoute(), report = ref<WorkHoursDetail | null>(null), loading = ref(false), error = ref('')
 let alive = true, generation = 0, controller: AbortController | undefined
@@ -41,6 +44,8 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); docume
           <div><span>高低温补贴</span><strong>{{ displayedTotalSubsidy === undefined ? report.record.subsidyDays * 3 : displayedTotalSubsidy ?? '—' }}<small>元</small></strong></div>
           <div><span>异常打卡</span><strong :class="{ 'hours-anomaly': report.record.anomalyCount }">{{ report.record.anomalyCount }}<small>条</small></strong></div>
         </div>
+        <WorkEfficiencyPanel v-if="auth.can('ai:use')" :key="[report.record.id, report.record.version, auth.can('schedules:access'), auth.can('sales:access')].join('/')"
+          :record="report.record" />
         <WorkHoursResults :report="report" @total-hours="displayedTotalHours = $event" @total-subsidy="displayedTotalSubsidy = $event" @rates-saved="ratesSaved" />
       </template>
     </section>

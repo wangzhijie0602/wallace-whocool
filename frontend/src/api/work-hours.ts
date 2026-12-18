@@ -1,7 +1,22 @@
+import type { AnalysisReport } from './analysis'
+import type { ScheduleRecord } from '../types/schedule'
 import { http } from './http'
 import type { PageResult } from '../types/inventory'
 import type { WorkHoursDetail, WorkHoursRecord, WorkHoursHourlyRates, WorkHoursHourlyRate } from '../types/work-hours'
 export type * from '../types/work-hours'
+
+/** 模型只接收 facts 中的脱敏统计，销售来源只在本次界面显示。 */
+export interface EfficiencyReport extends Pick<AnalysisReport, 'facts' | 'analysis' | 'notice'> {
+  salesId: string | null
+}
+
+/** 排班和销售均为可选来源。切换门店后须重新确认该表覆盖所选门店的完整期间。 */
+export async function analyzeEfficiency(record: WorkHoursRecord, schedule: ScheduleRecord | undefined,
+  accountId: number | undefined, confirmed: boolean, explain: boolean, signal: AbortSignal) {
+  return (await http.post<EfficiencyReport>(`/work-hours/${record.id}/ai/efficiency`, {
+    version: record.version, scheduleId: schedule?.id, scheduleVersion: schedule?.version, accountId, confirmed, explain,
+  }, { signal, timeout: 120000 })).data
+}
 
 /** 计薪设置保存路径，供普通保存和关闭页面时的补传使用。 */
 export const workHoursRatesPath = (id: string) => `/work-hours/${id}/hourly-rates`

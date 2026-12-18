@@ -309,6 +309,19 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void hoursToolRechecksOnlyIncludedModules() {
+        when(accounts.findView(1, 1)).thenReturn(mock(ManyibaoAccountView.class));
+        var facts = new AnalysisReport.Facts("工时", "2026-11-02", List.of(
+                new AnalysisReport.Metric("考勤天数", 1), new AnalysisReport.Metric("缺记录天数", 0),
+                new AnalysisReport.Metric("未配对人日", 1), new AnalysisReport.Metric("排班人日", 2)), List.of("私密"));
+        var tool = tools.bind(new Scope(1, 1, "work-hours"), facts);
+        assertThat(tool.call("{}")).contains("考勤天数", "未配对人日").doesNotContain("私密");
+        verify(authorization).requireAuthority(1, "work-hours:access");
+        verify(authorization).requireAuthority(1, "schedules:access");
+        verify(authorization).requireAuthority(1, "sales:access");
+    }
+
+    @Test
     void scheduleToolOnlyReturnsCountsWithSchedulePermission() {
         var facts = new AnalysisReport.Facts("排班草案", "2026-11-02",
                 List.of(new AnalysisReport.Metric("班间休息分钟", 600), new AnalysisReport.Metric("缺口", 2)), List.of("员工甲"));

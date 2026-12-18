@@ -4051,6 +4051,74 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void efficiencyUsesOnlyConfirmedOwnedExactPeriodsAndRechecksPermissions() throws Exception {
+        long owner = createAccount("efficiency@example.com", userRoleId);
+        long other = createAccount("elsewhere-hours@example.com", userRoleId);
+        long account = queueAccount(owner, "hours-store");
+        long foreign = queueAccount(other, "foreign-store");
+        String day = "2026-08-23";
+        salesSample(owner, account, day, "2026-08-24", 1, 700);
+        salesSample(other, foreign, day, day, 2, 900);
+        try (Browser user = new Browser(); Browser stranger = new Browser()) {
+            user.login("efficiency@example.com");
+            stranger.login("elsewhere-hours@example.com");
+            var created = user.uploadHours(WorkHoursFixtures.simple(), "隐私.xlsx", "", true);
+            String url = "/work-hours/" + created.body().path("record").path("id").asString() + "/ai/efficiency";
+            var body = new java.util.HashMap<String, Object>();
+            body.put("version", 0);
+            body.put("explain", false);
+            body.put("confirmed", false);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(stranger.request("POST", url, body, true).status()).isEqualTo(404);
+            var base = user.request("POST", url, body, true);
+            assertThat(base.status()).as(base.raw()).isEqualTo(200);
+            assertThat(base.raw()).contains("配对工时 4.75", "不计算人效").doesNotContain("员工甲", "测试部门", "隐私", "001234");
+            body.put("accountId", account);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(400);
+            body.put("confirmed", true);
+            assertThat(user.request("POST", url, body, true).raw()).contains("没有完整同期");
+            body.put("accountId", foreign);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(404);
+            body.put("accountId", account);
+            var early = salesSample(owner, account, day, day, 1, 500);
+            jdbc.update("UPDATE sales_records SET fetched_at='2026-08-23T15:59:00Z' WHERE id=?", early);
+            assertThat(user.request("POST", url, body, true).raw()).contains("不计算人效");
+            var source = salesSample(owner, account, day, day, 2, 95);
+            body.put("explain", true);
+            var result = user.request("POST", url, body, true);
+            assertThat(result.raw()).contains(source, "人效 20 件/工时").doesNotContain("鸡堡", "私人备注", "员工甲");
+            var date = LocalDate.parse(day);
+            var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "本人", "前台", "001234567890123456789");
+            var night = new ScheduleModels.Shift(UUID.randomUUID().toString(), "夜班", "22:00", "03:00", 15, "green");
+            var cell = new ScheduleModels.Cell(employee.id(), date, List.of(night.id()), false, "私密");
+            var content = new ScheduleModels.Content(List.of(employee), List.of(night), List.of(cell), "");
+            var plan = user.request("POST", "/schedules", new ScheduleModels.Create("私密", date, date, content), true);
+            String id = plan.body().path("record").path("id").asString();
+            body.put("scheduleId", id);
+            body.put("scheduleVersion", 0);
+            body.put("explain", false);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(409);
+            var save = new ScheduleModels.Save("私密", 0L, "PUBLISHED", content);
+            assertThat(user.request("PUT", "/schedules/" + id, save, true).status()).isEqualTo(200);
+            body.put("scheduleVersion", 1);
+            assertThat(user.request("POST", url, body, true).raw()).contains("同期计划 4.75", "已配对出勤人日")
+                    .doesNotContain("私密", "本人", "001234", "前台");
+            for (var permission : List.of("schedules:access", "sales:access")) {
+                jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                        + "(SELECT id FROM app_permissions WHERE code=?)", userRoleId, permission);
+                assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+                body.remove("scheduleId");
+                body.remove("scheduleVersion");
+            }
+            body.remove("accountId");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(200);
+            body.put("version", 1);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(409);
+        }
+    }
+
+    @Test
     void workHoursUploadCalculatesAndPersistsPrivateRecordsWithVersionedRenameAndDelete() throws Exception {
         long ownerId = createAccount("hours-owner@example.com", userRoleId);
         createAccount("hours-other@example.com", userRoleId);

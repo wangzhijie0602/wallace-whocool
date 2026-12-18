@@ -86,6 +86,57 @@ async function workbook() {
   return { name: '八月考勤.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(await workbook.xlsx.writeBuffer()) }
 }
 
+for (const width of [1280, 320]) {
+  test(`人效来源确认与切换（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await setup(page, 1)
+    await page.route('**/api/auth/me', route => route.fulfill({ json: {
+      ...user, permissions: [...user.permissions, 'sales:access', 'ai:use'],
+    } }))
+    await page.route('**/api/schedules?*', route => route.fulfill({ json: { total: 2, page: 1, size: 8, items: [
+      { id: 'draft', name: '未发布班表', status: 'DRAFT', startDate: '2026-08-20', endDate: '2026-08-31' },
+      { id: 'plan', name: '八月排班', status: 'PUBLISHED', startDate: '2026-08-20', endDate: '2026-08-31', version: 3 },
+    ] } }))
+    await page.route('**/api/manyibao-accounts?*', route => route.fulfill({ json: { total: 2, items: [
+      { id: 11, username: 'east', storeName: '东店' }, { id: 22, username: 'west', storeName: '西店' },
+    ] } }))
+    const actions: boolean[] = []
+    await page.route(`**/api/work-hours/${firstId}/ai/efficiency`, route => {
+      const body = route.request().postDataJSON()
+      expect(route.request().headers()['x-csrf-token']).toBe('test-hours-token')
+      expect(JSON.stringify(body)).not.toContain(employee.name)
+      if (actions.length) expect(body).toMatchObject({ accountId: 11, confirmed: true, scheduleId: 'plan', scheduleVersion: 3 })
+      else expect(body.accountId).toBeUndefined()
+      actions.push(body.explain)
+      return route.fulfill({ json: { facts: {
+        metrics: [{ label: '考勤天数', value: 1 }, { label: '跨日打卡对', value: 1 }, { label: '未配对人日', value: 1 }],
+        details: ['配对工时 4.75 小时', body.accountId ? '不计算人效，缺少日期或打卡未配对。' : '未确认同店完整考勤与销售范围'],
+      }, salesId: body.accountId ? firstId : null, analysis: body.explain ? '请优先核对落单打卡。' : '' } })
+    })
+    await page.goto(`/work-hours/${firstId}`)
+    const panel = page.getByRole('region', { name: '工时与人效分析' })
+    await panel.getByText('AI 工时与人效分析').click()
+    await expect(panel).toContainText('配对工时 4.75')
+    await panel.getByText('查找已发布排班').click()
+    await panel.getByLabel('同期排班').selectOption('plan')
+    await expect(panel.locator('option[value="draft"]')).toHaveCount(0)
+    await panel.getByText('查找销售门店').click()
+    await panel.getByLabel('销售门店').selectOption('11')
+    await expect(panel.getByText('核对统计')).toBeDisabled()
+    await panel.getByRole('checkbox').check()
+    await panel.getByText('核对统计').click()
+    await expect(panel).toContainText('不计算人效')
+    await panel.getByText(/AI 解读/).click()
+    await expect(panel).toContainText('请优先核对落单打卡')
+    expect(actions).toEqual([false, false, true])
+    await panel.screenshot({ path: info.outputPath('hours.png'), animations: 'disabled' })
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+    await panel.getByLabel('销售门店').selectOption('22')
+    await expect(panel.getByRole('checkbox')).not.toBeChecked()
+    await expect(panel).not.toContainText('请优先核对落单打卡')
+  })
+}
+
 test('首页和主导航可进入工时，上传计算后自动保存并可刷新重新打开', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/')
