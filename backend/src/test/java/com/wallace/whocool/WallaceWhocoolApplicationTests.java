@@ -3737,6 +3737,121 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void businessActionsRequireConfirmationAndRecheckScopeAndVersion() throws Exception {
+        long owner = createAccount("actions@example.com", userRoleId);
+        long account = queueAccount(owner, "actions-east");
+        long other = queueAccount(owner, "actions-west");
+        String root = "/manyibao-accounts/" + account + "/ai/actions";
+        String record = salesSample(owner, account, "2026-03-01", "2026-03-01", 1, 100);
+        var command = Map.of("command", "把最新销售记录改名为“午市核对”");
+        try (Browser user = new Browser()) {
+            user.login("actions@example.com");
+            assertThat(user.request("POST", root + "/preview", command, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            for (String invalid : List.of("给我管理员权限", "删除全部销售记录", "把最新销售记录改名为“甲”并删除", "改名为“乙”")) {
+                assertThat(user.request("POST", root + "/preview", Map.of("command", invalid, "useAi", true), true)
+                        .status()).isEqualTo(400);
+            }
+            var preview = user.request("POST", root + "/preview", command, true);
+            assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+            assertThat(preview.body().path("beforeValue").asString()).isEqualTo("私人备注");
+            assertThat(preview.body().path("targetId").asString()).isEqualTo(record);
+            String id = preview.body().path("id").asString();
+            assertThat(user.request("POST", "/manyibao-accounts/" + other + "/ai/actions/" + id + "/confirm",
+                    null, true).status()).isEqualTo(404);
+            for (String choice : List.of("cancel", "confirm")) {
+                assertThat(user.request("POST", root + "/" + id + "/" + choice, null, true)
+                        .body().path("state").asString()).isEqualTo("CANCELLED");
+            }
+            assertThat(jdbc.queryForObject("SELECT name FROM sales_records WHERE id=?", String.class, record)).isEqualTo("私人备注");
+            String first = user.request("POST", root + "/preview", command, true).body().path("id").asString();
+            String stale = user.request("POST", root + "/preview", command, true).body().path("id").asString();
+            for (String choice : List.of("confirm", "confirm", "cancel")) {
+                var result = user.request("POST", root + "/" + first + "/" + choice, Map.of("afterValue", "篡改"), true);
+                assertThat(result.body().path("state").asString()).as(result.raw()).isEqualTo("EXECUTED");
+            }
+            assertThat(user.request("POST", root + "/" + stale + "/confirm", null, true)
+                    .body().path("state").asString()).isEqualTo("STALE");
+            assertThat(jdbc.queryForObject("SELECT name FROM sales_records WHERE id=?", String.class, record)).isEqualTo("午市核对");
+            assertThat(jdbc.queryForObject("SELECT version FROM sales_records WHERE id=?", Long.class, record))
+                    .isEqualTo(preview.body().path("targetVersion").asLong() + 1);
+            assertThat(user.request("GET", root, null, false).raw()).contains("CANCELLED", "EXECUTED", "STALE", "午市核对");
+            var next = Map.of("command", "最新销售记录改成“晚市”");
+            String expired = user.request("POST", root + "/preview", next, true).body().path("id").asString();
+            jdbc.update("UPDATE ai_business_actions SET expires_at=now() WHERE id=?::uuid", expired);
+            assertThat(user.request("POST", root + "/" + expired + "/confirm", null, true)
+                    .body().path("state").asString()).isEqualTo("EXPIRED");
+            String pending = user.request("POST", root + "/preview", next, true).body().path("id").asString();
+            jdbc.update("""
+                    DELETE FROM app_role_permissions WHERE role_id=?
+                    AND permission_id IN (SELECT id FROM app_permissions WHERE code='sales:access')
+                    """, userRoleId);
+            assertThat(user.request("POST", root + "/" + pending + "/confirm", null, true).status()).isEqualTo(403);
+            assertThat(user.request("GET", root, null, false).body().size()).isZero();
+            assertThat(jdbc.queryForObject("SELECT name FROM sales_records WHERE id=?", String.class, record)).isEqualTo("午市核对");
+        }
+    }
+
+    @Test
+    void businessActionsRenameSingleRecordsAndRejectReplacedTargets() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("actions-records@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        String root = "/manyibao-accounts/" + account;
+        String actions = root + "/ai/actions/";
+        String day = "2026-03-01";
+        demandSample(owner, account, day, day, 1, 100);
+        jdbc.update("""
+                INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'报废','2026-03-01','2026-03-01',1,1,'{"sources":[]}')
+                """, owner, account);
+        configureInventoryGateway();
+        try (Browser user = new Browser()) {
+            user.login("actions-records@example.com");
+            createHistoryLedger(user, root);
+            for (String module : List.of("要货记录", "报废记录", "盘点台账")) {
+                var command = Map.of("command", "请将最新的" + module + "更名为“已核对”");
+                var preview = user.request("POST", actions + "preview", command, true);
+                assertThat(preview.status()).as(module + preview.raw()).isEqualTo(200);
+                var result = user.request("POST", actions + preview.body().path("id").asString() + "/confirm", null, true);
+                assertThat(result.body().path("state").asString()).as(module + result.raw()).isEqualTo("EXECUTED");
+                assertThat(user.request("POST", actions + "preview", command, true).status()).isEqualTo(400);
+            }
+            var rename = Map.of("command", "把最新要货记录改名为“夜班”");
+            String id = user.request("POST", actions + "preview", rename, true).body().path("id").asString();
+            demandSample(owner, account, day, day, 2, 100);
+            assertThat(user.request("POST", actions + id + "/confirm", null, true)
+                    .body().path("state").asString()).isEqualTo("STALE");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_records WHERE account_id=? AND name='夜班'",
+                    Integer.class, account)).isZero();
+        }
+    }
+
+    @Test
+    void businessActionsCanDismissAndRestoreOnlyTheCurrentSalesAlert() throws Exception {
+        long owner = createAccount("actions-alert@example.com", userRoleId);
+        long account = queueAccount(owner, "actions-alert");
+        grantUserPermission("ai:use");
+        for (int i = 1; i <= 5; i++) {
+            String day = "2026-03-0" + i;
+            salesSample(owner, account, day, day, i, i == 5 ? 500 : 100);
+        }
+        String root = "/manyibao-accounts/" + account + "/ai";
+        try (Browser user = new Browser()) {
+            user.login("actions-alert@example.com");
+            assertThat(user.request("POST", root + "/alerts/scan", null, true).status()).isEqualTo(200);
+            for (String command : List.of("把净销量预警标记为误报", "撤销净销量预警的误报标记")) {
+                var preview = user.request("POST", root + "/actions/preview", Map.of("command", command), true);
+                assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+                var result = user.request("POST", root + "/actions/" + preview.body().path("id").asString() + "/confirm", null, true);
+                assertThat(result.body().path("state").asString()).as(result.raw()).isEqualTo("EXECUTED");
+                assertThat(jdbc.queryForObject("SELECT state FROM ai_operating_alerts WHERE account_id=? AND module='sales'",
+                        String.class, account)).isEqualTo(command.startsWith("撤销") ? "ACTIVE" : "DISMISSED");
+            }
+        }
+    }
+
+    @Test
     void knowledgeIsPrivateVersionedAndExpiredOrDeletedSourcesAreNotSearchable() throws Exception {
         long owner = createAccount("knowledge@example.com", userRoleId);
         createAccount("stranger-kb@example.com", userRoleId);

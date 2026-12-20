@@ -56,6 +56,55 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`业务操作预览与确认（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await setup(page, ['ai:use', 'sales:access', 'inventory:access', 'scrap:access', 'demand:access', 'marinade:access'])
+    const path = root + '/11/ai/actions'
+    const action = { id, accountId: 11, username: 'east', module: 'sales', operation: 'RENAME', targetId: ledger,
+      targetVersion: 2, period, beforeValue: '早班', afterValue: '午市复核', createdAt: time, expiresAt: time, state: 'PENDING' }
+    const choices: string[] = []
+    await page.route('**' + path + '**', route => {
+      const req = route.request()
+      if (req.method() === 'GET') return route.fulfill({ json: [action] })
+      expect(req.headers()['x-csrf-token']).toBe('csrf')
+      if (req.url().endsWith('/preview')) {
+        expect(req.postDataJSON()).toEqual({ command: '把最新销售记录改名为“午市复核”', useAi: false })
+        action.state = 'PENDING'
+      } else {
+        const choice = req.url().split('/').pop()!
+        expect(req.url()).toContain(id + '/')
+        expect(req.postData()).toBeFalsy()
+        choices.push(choice)
+        action.state = choice === 'confirm' ? 'EXECUTED' : 'CANCELLED'
+      }
+      return route.fulfill({ json: action })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    await page.getByRole('button', { name: '业务操作' }).click()
+    const panel = page.getByRole('region', { name: '本店业务操作' })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    await button('销售记录').click()
+    await button('生成预览').click()
+    await expect(panel).toContainText('午市复核')
+    await expect(panel).toContainText('账号 #11')
+    expect(choices).toEqual([])
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('action.png'), animations: 'disabled' })
+    await button('取消操作').click()
+    await expect(panel).toContainText('已取消')
+    await button('新操作').click()
+    await button('销售记录').click()
+    await button('生成预览').click()
+    await button('操作记录').click()
+    await panel.getByRole('button', { name: /销售记录改名/ }).click()
+    await button('确认执行').click()
+    await expect(panel).toContainText('已执行')
+    expect(choices).toEqual(['cancel', 'confirm'])
+    await page.getByLabel('助手当前门店').selectOption('22')
+    await expect(panel.getByLabel('操作指令')).toHaveValue('')
+    await expect(panel).not.toContainText('早班')
+  })
+
   test(`知识库文档与原文引用（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 800 })
     await setup(page, ['ai:use', 'sales:access', 'inventory:access', 'scrap:access', 'demand:access', 'marinade:access'])

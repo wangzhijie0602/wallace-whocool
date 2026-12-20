@@ -205,7 +205,7 @@ class AnalysisServiceTests {
     }
 
     @Test
-    void knowledgeSelectionUsesNoHistoryOrToolsAndChargesOneCall() throws Exception {
+    void knowledgeAndIntentSelectionUseNoHistoryOrToolsAndChargeSeparately() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var request = new AtomicReference<String>();
         server.createContext("/", exchange -> {
@@ -233,6 +233,12 @@ class AnalysisServiceTests {
             assertThat(json.readTree(request.get()).path("messages").size()).isEqualTo(2);
             verify(meter).reserve(any(), eq(kb), eq("deepseek-v4-pro"), eq(100), eq(0));
             verify(meter).finish(any(), eq(10), eq(1), anyLong(), eq("SUCCEEDED"));
+
+            var parser = new BusinessIntent(service, org.mockito.Mockito.mock(AccountAuthorization.class));
+            var intent = parser.parse(1, 2, "帮我给最新销售记录起名为“私人名称”", true);
+            assertThat(intent).isEqualTo(new BusinessIntent.Intent("sales", "RENAME", "私人名称"));
+            assertThat(request.get()).contains("最新目标", "新名称").doesNotContain("私人名称", "销售记录", "inventoryCoverage", "交接班");
+            verify(meter).reserve(any(), eq(new Scope(1, 2, "business-intent")), eq("deepseek-v4-pro"), eq(100), eq(0));
         } finally {
             server.stop(0);
         }
