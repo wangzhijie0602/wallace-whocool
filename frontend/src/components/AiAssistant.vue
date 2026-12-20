@@ -8,6 +8,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 
+const KnowledgePanel = defineAsyncComponent(() => import('./StoreKnowledgePanel.vue'))
 const ComparisonPanel = defineAsyncComponent(() => import('./StoreComparisonPanel.vue'))
 const AlertPanel = defineAsyncComponent(() => import('./OperatingAlertPanel.vue'))
 const ReplenishmentPanel = defineAsyncComponent(() => import('./ReplenishmentPanel.vue'))
@@ -38,7 +39,7 @@ const canDaily = computed(() => allowed.value.some(item => item.kind !== 'marina
 const canAlerts = computed(() => auth.can('sales:access') || auth.can('inventory:access')
   || (auth.can('demand:access') && auth.can('goods:price:view')))
 const canCompare = computed(() => !props.standalone && canAlerts.value && stores.accounts.length >= 2)
-const kind = ref<AnalysisKind | 'comparison' | 'alerts' | 'daily' | 'replenishment'>('inventory')
+const kind = ref<AnalysisKind | 'knowledge' | 'comparison' | 'alerts' | 'daily' | 'replenishment'>('inventory')
 const standaloneAccount = ref<ManyibaoAccount>()
 const account = computed(() => stores.accounts.find(item => item.id === props.accountId) ?? standaloneAccount.value)
 const accountLabel = (item: ManyibaoAccount) => [item.storeName || item.remark, item.username].filter(Boolean).join(' · ')
@@ -102,6 +103,7 @@ watch(allowed, value => {
           <button v-if="canDaily" type="button" :aria-pressed="kind === 'daily'" @click="kind = 'daily'">经营日报</button>
           <button v-if="canAlerts" type="button" :aria-pressed="kind === 'alerts'" @click="kind = 'alerts'">异常预警</button>
           <button v-if="canCompare" type="button" :aria-pressed="kind === 'comparison'" @click="kind = 'comparison'">门店对比</button>
+          <button type="button" :aria-pressed="kind === 'knowledge'" @click="kind = 'knowledge'">门店知识库</button>
         </div>
       </div>
       <!-- 账号或业务变更时销毁整个旧面板，同时终止列表、会话和模型请求。 -->
@@ -110,6 +112,7 @@ watch(allowed, value => {
         <ComparisonPanel v-if="canCompare" :key="[accountId, ...stores.accounts.map(a => a.id)].join('/')"
           :account-id="accountId" :accounts="stores.accounts" />
       </template>
+      <KnowledgePanel v-else-if="kind === 'knowledge'" :key="accountId" :account-id="accountId" />
       <AlertPanel v-else-if="kind === 'alerts'" :key="accountId" :account-id="accountId" />
       <ReplenishmentPanel v-else-if="kind === 'replenishment'" :key="accountId" :account-id="accountId" />
       <Panel v-else :key="`${accountId}:${kind}`" :account-id="accountId" :kind="kind" />

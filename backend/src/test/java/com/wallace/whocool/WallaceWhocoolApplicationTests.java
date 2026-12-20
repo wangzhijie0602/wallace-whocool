@@ -3737,6 +3737,51 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void knowledgeIsPrivateVersionedAndExpiredOrDeletedSourcesAreNotSearchable() throws Exception {
+        long owner = createAccount("knowledge@example.com", userRoleId);
+        createAccount("stranger-kb@example.com", userRoleId);
+        long account = queueAccount(owner, "kb-east");
+        long west = queueAccount(owner, "kb-west");
+        String root = "/manyibao-accounts/" + account + "/ai/knowledge";
+        String other = "/manyibao-accounts/" + west + "/ai/knowledge";
+        String question = "如何交接班";
+        var request = Map.of("question", question);
+        var doc = Map.of("title", "门店交接制度", "source", "值班手册第3页", "content", "每日检查。\n交接班时双方签字。");
+        try (Browser member = new Browser(); Browser stranger = new Browser()) {
+            member.login("knowledge@example.com");
+            stranger.login("stranger-kb@example.com");
+            assertThat(member.request("GET", root, null, false).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(member.request("POST", root, doc, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", root, doc, true).status()).isEqualTo(201);
+            var first = member.request("POST", root + "/query", request, true);
+            assertThat(first.status()).as(first.raw()).isEqualTo(200);
+            var citation = first.body().path("citations").get(0);
+            assertThat(citation.path("line").asInt()).isEqualTo(2);
+            assertThat(citation.path("source").asString()).isEqualTo("值班手册第3页");
+            String suffix = "/" + citation.path("id").asString();
+            var confirmed = Map.of("question", question, "fingerprint", first.body().path("fingerprint").asString());
+            assertThat(member.request("POST", root + "/query", confirmed, true).status()).isEqualTo(200);
+            assertThat(stranger.request("POST", root + "/query", request, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", other + "/query", request, true).raw()).doesNotContain("签字").contains("没有找到");
+            assertThat(member.request("DELETE", other + suffix + "?version=1", null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "/query", Map.of("question", "外卖包装"), true).raw())
+                    .doesNotContain("签字").contains("没有找到");
+            var revised = Map.of("title", "交接制度", "source", "手册", "content", "交接班填写记录表",
+                    "expiresOn", "2020-01-01", "version", 1);
+            assertThat(member.request("PUT", root + suffix, revised, true).status()).isEqualTo(204);
+            assertThat(member.request("PUT", root + suffix, revised, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "/query", confirmed, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "/query", request, true).raw()).contains("没有找到").doesNotContain("记录表");
+            assertThat(member.request("GET", root, null, false).body().get(0).path("version").asInt()).isEqualTo(2);
+            assertThat(member.request("DELETE", root + suffix + "?version=1", null, true).status()).isEqualTo(409);
+            assertThat(member.request("DELETE", root + suffix + "?version=2", null, true).status()).isEqualTo(204);
+            assertThat(member.request("GET", root, null, false).body().size()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_conversations WHERE owner_id=?", Integer.class, owner)).isZero();
+        }
+    }
+
+    @Test
     void comparisonScopesAllStoresAndKeepsPricesAndReportsOutOfHistory() throws Exception {
         long owner = createAccount("compare-stores@example.com", userRoleId);
         long other = createAccount("compare-other@example.com", userRoleId);

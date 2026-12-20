@@ -56,6 +56,94 @@ async function setup(page: Page, permissions = ['inventory:access', 'marinade:ac
 }
 
 for (const width of [1280, 320]) {
+  test(`知识库文档与原文引用（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await setup(page, ['ai:use', 'sales:access', 'inventory:access', 'scrap:access', 'demand:access', 'marinade:access'])
+    const path = root + '/11/ai/knowledge'
+    let version = 0
+    const calls: string[] = []
+    const doc = { id, title: '交接班流程', source: '值班手册第 3 页', content: '交接班时双方签字。', expiresOn: null }
+    await page.route('**' + path + '**', route => {
+      const req = route.request()
+      if (req.method() === 'GET') return route.fulfill({ json: version ? [{ ...doc, version }] : [] })
+      expect(req.headers()['x-csrf-token']).toBe('csrf')
+      if (req.url().endsWith('/query')) {
+        const body = req.postDataJSON()
+        expect(body.question).toBe('如何交接班')
+        if (calls.length) expect(body.fingerprint).toBe('reviewed')
+        calls.push(body.question)
+        return route.fulfill({ json: { fingerprint: 'reviewed', citations: [
+          { ...doc, version, excerpt: '交接班表在前台。', line: 2 }, { ...doc, version, excerpt: doc.content, line: 1 },
+        ], answer: body.fingerprint ? 2 : null, notice: '' } })
+      }
+      if (req.method() === 'DELETE') {
+        expect(req.url()).toContain(id + '?version=2')
+        version = 0
+      } else {
+        const body = req.postDataJSON()
+        expect(body.content).toBe(doc.content)
+        if (version) expect(body.version).toBe(version)
+        version++
+      }
+      return route.fulfill({ status: 204 })
+    })
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    await page.getByRole('button', { name: '门店知识库' }).click()
+    const panel = page.getByRole('region', { name: '本店知识库' })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    await button('管理文档').click()
+    await button('新增文档').click()
+    await panel.getByLabel('标题').fill(doc.title)
+    await panel.getByLabel('出处').fill(doc.source)
+    await panel.getByLabel('正文').fill(doc.content)
+    await button('保存文档').click()
+    await expect(panel).toContainText('V1')
+    await button('编辑').click()
+    await button('保存文档').click()
+    await expect(panel).toContainText('V2')
+    await button('查找答案').click()
+    await panel.getByLabel('问题或关键词').fill('如何交接班')
+    await button('检索原文').click()
+    await expect(panel).toContainText('候选原文 1')
+    expect(calls).toHaveLength(1)
+    await button('AI 选取答案').click()
+    await expect(panel.locator('article').first()).toContainText('AI 选中的原文答案')
+    await expect(panel.locator('article').first()).toContainText(doc.content)
+    await expect(panel).toContainText('V2 · 第 1 行')
+    await expect(panel).toContainText(doc.source)
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('knowledge.png'), animations: 'disabled' })
+    await panel.getByLabel('问题或关键词').fill('新问题')
+    await expect(panel).not.toContainText(doc.content)
+    await button('管理文档').click()
+    await button('删除').click()
+    await button('确认删除').click()
+    await expect(panel).toContainText('本店暂无文档')
+    expect(version).toBe(0)
+  })
+
+  test(`切店清空知识库问题与候选（${width}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    await setup(page)
+    await page.route('**/ai/knowledge/query', route => route.fulfill({ json: route.request().url().includes('/11/')
+      ? { citations: [{ id, title: '东店制度', version: 1, source: '东店资料', line: 2, excerpt: '东店交班表' }], fingerprint: 'east' }
+      : { citations: [], notice: '没有找到有效依据' } }))
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    await page.getByRole('button', { name: '门店知识库' }).click()
+    const panel = page.getByRole('region', { name: '本店知识库' })
+    const input = panel.getByLabel('问题或关键词')
+    await input.fill('交班表')
+    await panel.getByText('检索原文').click()
+    await expect(panel).toContainText('东店资料')
+    await page.getByLabel('助手当前门店').selectOption('22')
+    await expect(input).toHaveValue('')
+    await expect(panel).not.toContainText('东店资料')
+    await input.fill('交班表')
+    await panel.getByText('检索原文').click()
+    await expect(panel).toContainText('没有找到有效依据')
+    await expect(panel.getByText('AI 选取答案')).toHaveCount(0)
+  })
+
   test(`门店对比覆盖与权限变化（${width}）`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 800 })
     await setup(page, ['inventory:access', 'sales:access', 'marinade:access', 'scrap:access', 'demand:access', 'goods:price:view', 'ai:use'])

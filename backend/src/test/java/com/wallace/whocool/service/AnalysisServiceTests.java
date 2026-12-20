@@ -205,6 +205,40 @@ class AnalysisServiceTests {
     }
 
     @Test
+    void knowledgeSelectionUsesNoHistoryOrToolsAndChargesOneCall() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var request = new AtomicReference<String>();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                byte[] bytes = """
+                        {"id":"kb","model":"deepseek-v4-pro","object":"chat.completion","created":123,
+                        "choices":[{"index":0,"message":{"role":"assistant","content":"1"},"finish_reason":"stop"}],
+                        "usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}
+                        """.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            var builder = DeepSeekApi.builder().baseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var service = new AnalysisService(json, "fixture-key", "deepseek-v4-pro", true, meter, settings, tools, builder);
+            var facts = new AnalysisReport.Facts("如何交接班", "", List.of(), List.of("交接班时填写交接表"));
+            var kb = new Scope(1, 2, "knowledge");
+            var result = service.generate(kb, facts, "不应发送", List.of());
+            assertThat(result.analysis()).isEqualTo("1");
+            assertThat(request.get()).contains("原文选择器", "如何交接班", "交接班时填写交接表").doesNotContain("不应发送", "inventoryCoverage");
+            assertThat(json.readTree(request.get()).path("messages").size()).isEqualTo(2);
+            verify(meter).reserve(any(), eq(kb), eq("deepseek-v4-pro"), eq(100), eq(0));
+            verify(meter).finish(any(), eq(10), eq(1), anyLong(), eq("SUCCEEDED"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void springAiCallsOnlyLocalStubWithMinimalFactsAndDoesNotRetryOrExposeErrors() throws Exception {
         var receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var body = new AtomicReference<String>();
