@@ -14,6 +14,8 @@
   "include": [
     "vite.config.ts",
     "playwright.config.ts",
+    "playwright.mysql.config.ts",
+    "tests/mysql/**/*.ts",
     "tests/e2e/**/*.ts",
     "src/types/**/*.ts",
     "src/utils/inventory-calculator.ts",

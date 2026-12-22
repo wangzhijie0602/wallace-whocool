@@ -53,16 +53,32 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Migrate empty MySQL database and run integration tests
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install browser test dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Migrate empty MySQL database and run integration and browser tests
         working-directory: backend
         env:
+          PLAYWRIGHT_CHANNEL: chrome
           MYSQL_DEV_HOST: 127.0.0.1
           MYSQL_DEV_USER: wallace_ci
           MYSQL_DEV_PASSWORD: mysql-ci-only
         run: |
           bash ./gradlew migrateMysqlDev --no-daemon --console=plain
-          bash ./gradlew mysqlIntegrationTest --no-daemon --console=plain
-          python3 ../scripts/check-mysql-tests.py
+          bash ./gradlew mysqlIntegrationTest mysqlBrowserTest --no-daemon --console=plain
+          python3 ../scripts/check-mysql-tests.py --browser
 
       - name: Check for leftover MySQL test tables and views
         if: always() && !cancelled()

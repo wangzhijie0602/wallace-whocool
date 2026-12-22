@@ -138,15 +138,33 @@ dependencies {
     mysqlIntegrationRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-tasks.register('mysqlIntegrationTest', Test) {
-    group = 'verification'
+def mysqlTests = { Test task ->
+    task.group = 'verification'
+    task.testClassesDirs = sourceSets.mysqlIntegration.output.classesDirs
+    task.classpath = sourceSets.mysqlIntegration.runtimeClasspath
+    task.maxParallelForks = 1
+    task.systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    task.systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
+    task.testLogging { events 'passed', 'failed', 'skipped' }
+    task.outputs.upToDateWhen { false }
+}
+
+tasks.register('mysqlIntegrationTest', Test) { Test task ->
+    mysqlTests(task)
     description = '仅对 MySQL 开发库随机前缀的独立空表集运行应用和迁移契约'
-    testClassesDirs = sourceSets.mysqlIntegration.output.classesDirs
-    classpath = sourceSets.mysqlIntegration.runtimeClasspath
-    useJUnitPlatform()
-    maxParallelForks = 1
-    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
-    systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
-    testLogging { events 'passed', 'failed', 'skipped' }
-    outputs.upToDateWhen { false }
+    useJUnitPlatform { excludeTags 'browser' }
+}
+
+tasks.register('mysqlBrowserTest', Test) { Test task ->
+    mysqlTests(task)
+    description = '使用本机 MySQL 开发库、真实 HTTP 和浏览器验证桌面及移动端'
+    useJUnitPlatform { includeTags 'browser' }
+    // 两个视口独立启动应用。浏览器退出后无需等待空闲 SSE 请求自然超时。
+    systemProperty 'server.shutdown', 'immediate'
+    testLogging.exceptionFormat = 'full'
+    doFirst {
+        if (System.getenv('MYSQL_DEV_HOST') != '127.0.0.1') {
+            throw new GradleException('浏览器联调仅允许本机 127.0.0.1 上的 MySQL 开发库')
+        }
+    }
 }

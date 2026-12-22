@@ -106,7 +106,7 @@ CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测�
 
 GitHub Actions 的 `mysql-integration` 任务在面向 `main` 的 PR、版本标签和手动构建时运行。仅同步已有镜像标签时跳过。每次使用运行器本机的临时 MySQL 8.4 服务，端口只绑定到 `127.0.0.1:3306`，测试账号只拥有 `wallace-whocool-dev` 的库级权限。无需配置远程数据库密钥。
 
-任务通过 TLS 执行健康检查后，先用 `migrateMysqlDev` 从空库执行并校验 Flyway 脚本，再运行下列集成测试。`scripts/check-mysql-tests.py` 检查两组 JUnit 报告的最低用例数及跳过、失败和错误计数。测试结束后还会检查残留表和视图。MySQL 检查通过后才启动原构建任务，继续验证 PostgreSQL 历史兼容性，并通过独立的 MySQL 容器验证镜像部署。
+任务通过 TLS 执行健康检查后，先用 `migrateMysqlDev` 从空库执行并校验 Flyway 脚本，再运行下列集成测试。`scripts/check-mysql-tests.py --browser` 检查应用、迁移和双端浏览器三组 JUnit 报告的最低用例数及跳过、失败和错误计数。测试结束后还会检查残留表和视图。MySQL 检查通过后才启动原构建任务，继续验证 PostgreSQL 历史兼容性，并通过独立的 MySQL 容器验证镜像部署。
 
 在安全环境中注入上文的 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER`、`MYSQL_DEV_PASSWORD` 后执行 `./gradlew mysqlIntegrationTest`。此任务独立于 `test`，只接受 `wallace-whocool-dev` 和 MySQL 8.4。缺少凭据会报错。可用 `--tests '*MysqlApplicationTests'` 或 `--tests '*MysqlMigrationTests'` 分开运行。报告位于 `build/reports/tests/mysqlIntegrationTest/index.html`。
 
@@ -114,6 +114,20 @@ GitHub Actions 的 `mysql-integration` 任务在面向 `main` 的 PR、版本标
 - 16 项迁移测试验证 MySQL 合并基线。在 V2 写入合成样本，依次应用后续脚本，每项断言结束后回滚。PostgreSQL 独有的历史回填、触发器和工作簿导入仍由原库测试验证。
 - 两个测试类分别在 dev 创建随机 `it_<16位十六进制>_` 前缀的独立表和视图。测试按版本读取 MySQL SQL 脚本并替换标识符，不使用已有业务表或 Flyway 历史。脚本执行器只支持当前简单 DDL 和种子语句，新增迁移语法时须同步核对隔离规则。Flyway 校验由 `migrateMysqlDev` 单独负责。
 - 测试结束按创建顺序逆序清理。强制终止 JVM 可能留下对象，先用该次测试输出中的完整前缀核对归属，禁止按通用 `it_` 前缀批量删除。
+
+### 桌面和移动端 MySQL 联调
+
+`mysqlBrowserTest` 仅允许 `MYSQL_DEV_HOST=127.0.0.1`，复用上述固定 dev 库及随机前缀隔离机制。先在本机准备带 TLS 的 MySQL 8.4，注入开发账号和密码，安装 JDK 21、Node.js 24、pnpm 和 Chrome。从仓库根目录运行以下命令。
+
+```bash
+pnpm --dir frontend install --frozen-lockfile
+cd backend
+MYSQL_DEV_HOST=127.0.0.1 PLAYWRIGHT_CHANNEL=chrome ./gradlew mysqlBrowserTest
+```
+
+两个视口分别启动 Spring 应用和新表集，使用独立浏览器上下文登录。Vite 仅监听 `127.0.0.1:15174`，代理至本轮 Spring 随机端口。请保持该端口空闲。浏览器不拦截业务接口。满意堡网关提供合成单据，模型密钥留空，分析通过真实事件流验证本地统计。测试中不需要填写真实门店账号或模型密钥。
+
+Gradle 报告位于 `build/reports/tests/mysqlBrowserTest/index.html`。浏览器失败上下文按视口保存至 `frontend/test-results/mysql/`。可选用 `BROWSER_SCREENSHOTS=1` 留存页面截图。CI 在 MySQL 服务中执行此任务，原有前端模拟接口测试仍独立运行。
 
 用 `tasks` 查看可用任务。`bootRun --args` 将参数传给 Spring Boot，`test --tests` 可运行指定测试。
 

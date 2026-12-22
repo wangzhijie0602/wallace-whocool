@@ -1,16 +1,35 @@
 package com.wallace.whocool;
 
 import com.wallace.whocool.migration.MysqlSandbox;
+import java.nio.file.Path;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** 保留正式应用的事务、会话和调度线程，只改变测试数据源和测试夹具。 */
 @Import(MysqlApplicationTests.Isolation.class)
 class MysqlApplicationTests extends ApplicationContracts {
+    // 切换视口时同时清空应用内的 AI 设置缓存和数据库，避免缓存版本与新表不符。
+    @DirtiesContext
+    @Tag("browser")
+    @ParameterizedTest
+    @ValueSource(strings = {"desktop", "mobile"})
+    void browser(String device, @TempDir Path temp, @LocalServerPort int port,
+            @Autowired ApplicationContext context) throws Exception {
+        MysqlBrowserScenario.run(device, temp, port, context, jdbc);
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     static class Isolation {
         @Bean
