@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.DemandMapper">
+    <!-- 这些字段决定货单身份，更新展示字段时不能改变它们或关联的缓存。 -->
+    <sql id="sameDocument">
+        (demand_documents.owner_id, demand_documents.store_id, demand_documents.bill_no,
+         demand_documents.up_bill_no, demand_documents.deliver_date, demand_documents.supplier_id) =
+        (incoming.owner_id, incoming.store_id, incoming.bill_no,
+         incoming.up_bill_no, incoming.deliver_date, incoming.supplier_id)
+    </sql>
+    <insert id="writeDocument">
+        INSERT INTO demand_documents(owner_id,account_id,remote_id,store_id,store_name,bill_no,up_bill_no,
+                                     deliver_date,supplier_id,supplier_name,bill_type)
+        VALUES(#{owner},#{account},#{item.id},#{item.storeId},#{item.storeName},#{item.billNo},#{item.upBillNo},
+               #{item.deliverDate},#{item.supplierId},#{item.supplierName},#{item.billType})
+        <choose>
+            <when test="_databaseId == 'mysql'">
+                AS incoming ON DUPLICATE KEY UPDATE
+                store_name=IF(<include refid="sameDocument"/>, incoming.store_name, demand_documents.store_name),
+                supplier_name=IF(<include refid="sameDocument"/>, incoming.supplier_name, demand_documents.supplier_name),
+                bill_type=IF(<include refid="sameDocument"/>, incoming.bill_type, demand_documents.bill_type),
+                listed_at=IF(<include refid="sameDocument"/>, CURRENT_TIMESTAMP(6), demand_documents.listed_at)
+            </when>
+            <otherwise>
+                ON CONFLICT(account_id,remote_id) DO UPDATE SET store_name=EXCLUDED.store_name,
+                    supplier_name=EXCLUDED.supplier_name, bill_type=EXCLUDED.bill_type, listed_at=CURRENT_TIMESTAMP
+                WHERE demand_documents.owner_id=EXCLUDED.owner_id AND demand_documents.store_id=EXCLUDED.store_id
+                    AND demand_documents.bill_no=EXCLUDED.bill_no AND demand_documents.up_bill_no=EXCLUDED.up_bill_no
+                    AND demand_documents.deliver_date=EXCLUDED.deliver_date AND demand_documents.supplier_id=EXCLUDED.supplier_id
+            </otherwise>
+        </choose>
+    </insert>
+</mapper>

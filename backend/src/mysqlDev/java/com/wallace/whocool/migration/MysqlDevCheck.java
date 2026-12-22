@@ -6,6 +6,7 @@ import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.CatalogAdministrationMapper;
 import com.wallace.whocool.mapper.CatalogPendingMapper;
 import com.wallace.whocool.mapper.CatalogRecipeMapper;
+import com.wallace.whocool.mapper.DailyReportMapper;
 import com.wallace.whocool.mapper.DemandLedgerMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper;
@@ -36,7 +37,10 @@ import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.session.SessionRepository;
 import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 只通过独立开发库任务运行，不加载 Spring、调度器或应用的默认数据库配置。 */
 public final class MysqlDevCheck {
@@ -80,6 +84,16 @@ public final class MysqlDevCheck {
         boolean compatible(String code);
     }
 
+    static TransactionTemplate transactions() {
+        // 由外层 SqlSession 统一提交或回滚，内部不单独提交。
+        return new TransactionTemplate() {
+            @Override
+            public <T> T execute(TransactionCallback<T> action) {
+                return action.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+    }
+
     static SqlSessionFactory factory() throws Exception {
         var source = MysqlDevMigration.checkedSource();
         var config = new Configuration(new Environment("dev", new JdbcTransactionFactory(), source));
@@ -89,11 +103,12 @@ public final class MysqlDevCheck {
         config.getTypeHandlerRegistry().register(new UuidTypeHandler());
         for (var type : new Class<?>[]{UserMapper.class, AccessMapper.class, ManyibaoAccountMapper.class,
                 InventoryCheck.Samples.class, ManyibaoBusinessCacheMapper.class,
-                MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class, Samples.class}) {
+                MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class,
+                DailyReportMapper.class, Samples.class}) {
             config.addMapper(type);
         }
         for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper",
-                "SalesRecordMapper", "InventoryMapper", "InventoryMaterialSyncMapper",
+                "DemandMapper", "DemandRecordMapper", "SalesRecordMapper", "InventoryMapper", "InventoryMaterialSyncMapper",
                 "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
             String path = "mapper/" + name + ".xml";
             try (var stream = Resources.getResourceAsStream(path)) {
@@ -118,6 +133,7 @@ public final class MysqlDevCheck {
                         session.getMapper(UserMapper.class), id.toString());
                 verifyCatalog(session, id.toString());
                 SalesCheck.verify(session, id.toString());
+                DemandCheck.verify(session, id.toString());
                 PendingCatalogCheck.verify(session, id.toString());
                 // 第二连接必须立即遇到真实的行锁冲突，不能靠等待超时推断锁是否生效。
                 try (var other = factory.openSession(false)) {
@@ -143,6 +159,7 @@ public final class MysqlDevCheck {
             require(check.getMapper(CatalogPendingMapper.class)
                     .count("%" + id + "%", "") == 0, "待完善样本已回滚");
             SalesCheck.verifyRollback(check, id.toString());
+            require(check.getMapper(UserMapper.class).findByUsername("dem-" + id) == null, "要货账号回滚");
             check.rollback(true);
         }
         System.out.println("开发库验证通过，样本事务已回滚。");

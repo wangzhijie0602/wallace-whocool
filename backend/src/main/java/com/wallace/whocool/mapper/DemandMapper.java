@@ -3,7 +3,10 @@ package com.wallace.whocool.mapper;
 import com.wallace.whocool.entity.DemandDocument;
 import com.wallace.whocool.vo.DemandModels;
 import java.util.List;
-import org.apache.ibatis.annotations.*;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface DemandMapper {
@@ -13,19 +16,29 @@ public interface DemandMapper {
     @Select({"<script>SELECT "+COLUMNS+" FROM demand_documents WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id IN",
         "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>"})
     List<DemandDocument> documents(@Param("owner") long owner,@Param("account") long account,@Param("ids") List<String> ids);
-    @Select(value="""
-        INSERT INTO demand_documents(owner_id,account_id,remote_id,store_id,store_name,bill_no,up_bill_no,deliver_date,supplier_id,supplier_name,bill_type)
-        VALUES(#{owner},#{account},#{item.id},#{item.storeId},#{item.storeName},#{item.billNo},#{item.upBillNo},#{item.deliverDate},#{item.supplierId},#{item.supplierName},#{item.billType})
-        ON CONFLICT(account_id,remote_id) DO UPDATE SET store_name=EXCLUDED.store_name,supplier_name=EXCLUDED.supplier_name,
-            bill_type=EXCLUDED.bill_type,listed_at=CURRENT_TIMESTAMP
-        WHERE demand_documents.owner_id=EXCLUDED.owner_id AND demand_documents.store_id=EXCLUDED.store_id
-            AND demand_documents.bill_no=EXCLUDED.bill_no AND demand_documents.up_bill_no=EXCLUDED.up_bill_no
-            AND demand_documents.deliver_date=EXCLUDED.deliver_date AND demand_documents.supplier_id=EXCLUDED.supplier_id
-        RETURNING owner_id,account_id,remote_id,store_id,store_name,bill_no,up_bill_no,deliver_date,supplier_id,supplier_name,bill_type,raw_detail_json,detail_fetched_at
-        """,affectData=true)
-    DemandDocument upsert(@Param("owner") long owner,@Param("account") long account,@Param("item") DemandModels.Delivery item);
+
+    /** 在账号锁所在事务内写入并核对单据身份。MySQL 无变化时的行数不能区分重复提交和身份冲突。 */
+    default DemandDocument upsert(long owner, long account, DemandModels.Delivery item) {
+        writeDocument(owner, account, item);
+        var saved = document(owner, account, item.id());
+        return saved != null && item.equals(saved.info()) ? saved : null;
+    }
+
+    /** 调用方通过 upsert 核对结果，不能以影响行数判断身份。 */
+    int writeDocument(@Param("owner") long owner,@Param("account") long account,@Param("item") DemandModels.Delivery item);
+
+    /** 明细为首次命中快照，后续并发写入不能覆盖它。 */
+    @Update(databaseId = "mysql", value = """
+            UPDATE demand_documents SET raw_detail_json=#{raw}, detail_fetched_at=CURRENT_TIMESTAMP(6)
+            WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL
+            """)
     @Update("UPDATE demand_documents SET raw_detail_json=CAST(#{raw} AS jsonb),detail_fetched_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL")
     int cache(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("raw") String raw);
+
+    @Update(databaseId = "mysql", value = """
+            UPDATE demand_documents SET raw_list_json=#{raw}
+            WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id}
+            """)
     @Update("UPDATE demand_documents SET raw_list_json=CAST(#{raw} AS jsonb) WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id}")
     int saveRawList(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("raw") String raw);
     @Select("SELECT delivery_code,material_code,material_name,standard_unit,delivery_unit,conversion_factor,conversion_unit FROM catalog_delivery_conversions")

@@ -10,6 +10,7 @@ import java.time.temporal.ChronoUnit;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.DemandModels;
 import com.wallace.whocool.vo.PageView;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -104,8 +105,10 @@ public class DemandRecordService {
     /** 按当前版本更新名称，只在凭证匹配时提交，保留历史快照内容。 */
     @Transactional
     public DemandModels.SavedRecord rename(long owner, long account, long id, RenameDemandRecordRequest request) {
-        var renamed = mapper.rename(request.name().strip(), owner, account, id, request.version());
-        if (renamed != null) return savedRecord(renamed);
+        if (mapper.rename(request.name().strip(), owner, account, id, request.version()) == 1) {
+            // 条件更新持有行锁，回查结果包含本次递增的版本。
+            return savedRecord(mapper.history(owner, account, id));
+        }
         var exists = mapper.exists(owner, account, id);
         if (!Boolean.TRUE.equals(exists)) throw DemandService.missing();
         throw new ApiException(HttpStatus.CONFLICT, "DEMAND_RECORD_CONFLICT", "记录名称已在其他页面更新，请刷新后再重命名");
@@ -113,8 +116,11 @@ public class DemandRecordService {
 
 
     private DemandModels.SavedRecord savedRecord(DemandRecordMapper.History row) {
+        // 同一天可能有多个配送单，ISO 日期字符串按字典倒序即为最近日期优先。
+        var dates = Stream.of(json.readValue(row.dates(), String[].class))
+                .distinct().sorted(Comparator.reverseOrder()).toList();
         return new DemandModels.SavedRecord(row.id(), row.name(), row.version(), row.savedAt(), row.startDate(),
-            row.endDate(), row.orderCount(), row.lineCount(), List.of(json.readValue(row.dates(), String[].class)));
+            row.endDate(), row.orderCount(), row.lineCount(), dates);
     }
 
     public void delete(long owner, long account, long id) {

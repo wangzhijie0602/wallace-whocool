@@ -27,9 +27,6 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.session.SqlSession;
-import org.springframework.transaction.support.SimpleTransactionStatus;
-import org.springframework.transaction.support.TransactionCallback;
-import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 仅使用本次验证创建的账号和合成盘点单，不发起第三方请求。 */
@@ -55,13 +52,7 @@ final class InventoryCheck {
         var accounts = session.getMapper(ManyibaoAccountMapper.class);
         var data = session.getMapper(InventoryMapper.class);
         var json = JsonMapper.builder().build();
-        // 由外层 SqlSession 统一提交或回滚，内部不单独提交。
-        var transactions = new TransactionTemplate() {
-            @Override
-            public <T> T execute(TransactionCallback<T> action) {
-                return action.doInTransaction(new SimpleTransactionStatus());
-            }
-        };
+        var transactions = MysqlDevCheck.transactions();
         return new InventoryService(accounts, data, null, null, new InventoryCalculator(), transactions, json,
                 new InventoryMaterialSyncService(session.getMapper(InventoryMaterialSyncMapper.class), json),
                 new MaterialPriceService(session.getMapper(MaterialPriceMapper.class), new DemandSummaryCalculator()),
