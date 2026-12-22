@@ -5,7 +5,7 @@
 ## 准备
 
 1. 先备份并验证恢复。停止源端写入、任务领取及目标应用。确认无在途任务、运行中的 AI 消息和调用、待处理 AI 动作。核对[兼容性审计](../../docs/development/mysql-compatibility-audit.md)及两端预检结果。
-2. 使用仅可读取源开发库的账号。目标为独立 MySQL 8.4 开发副本，先由 Flyway 执行 V1–V13，保留 3 个角色、22 项权限、15 项授权和 2 个应用锁。不要启动管理员初始化。写入账号只需要目标开发库的读取、插入及补全用户创建人的更新权限。工具不运行 DDL、清表、删除、业务 upsert 或 Flyway。
+2. 使用仅可读取源开发库的账号。目标为独立 MySQL 8.4 开发副本，先由 Flyway 执行 V1–V13，保留 3 个角色、22 项权限、15 项授权和 2 个应用锁。不要启动管理员初始化。写入账号只需要目标开发库的读取、插入及补全用户创建人的更新权限。启用 --preserve-role-names 时还需更新 app_roles.name 的权限。工具不运行 DDL、清表、删除、业务 upsert 或 Flyway。
 3. 在仓库根目录建立独立环境。通过安全方式注入下列变量，工具不读取 Spring 配置文件。不要在命令行、仓库或日志中保存密码和密钥。
 
 ```bash
@@ -41,7 +41,52 @@ python -B migrate.py verify
 
 ## 转换范围
 
-- 37 张表覆盖账号、权限、门店、货物资料、单据、台账、分析记录、工时排班、任务历史和 AI。按源 ID 保留引用，内置角色及权限须与源端编号、编码和名称相符，授权必须是源端子集。自定义角色、委派与新增授权随源迁入。遇到已撤销的种子权限或编号冲突时停止，人工复核后再决定处理方式。
+- 37 张表覆盖账号、权限、门店、货物资料、单据、台账、分析记录、工时排班、任务历史和 AI。按源 ID 保留引用，内置角色及权限须与源端编号、编码和名称相符，授权必须是源端子集。自定义角色、委派与新增授权随源迁入。若仅 ADMIN 或 USER 显示名不同，可在 plan 和 apply 显式指定 `--preserve-role-names`。仅当目标三项角色仍为 V2 默认值、编号和编码匹配、超级管理员未改名时，按源端名称更新。verify 始终逐字段核对。遇到已撤销的种子权限或编号冲突时停止，人工复核后再决定处理方式。
 - 用户先插入再补创建人。绑定保留原密文、所有者和用户名。终态任务清空租约和执行令牌。跳过两张 Spring Session 表、共享缓存、每日销售缓存和代理绑定，需重新登录、重建缓存并单独配置代理。锁、视图、生成列和 Flyway 历史由目标维护。
 - 对商品、物料、配送规格、配送供应商及供应商物料按完整业务键检查待办。V18 仅含编码的配送键从原数据补单位，NULL 和空串分开。拒绝数字键、未知键、重复键和新增冲突。更新须匹配源端正式行 xmin，再读取目标正式行 row_version。不会将过期草稿直接改为新版本。
-- 时间点转 UTC，业务日保留，UUID 写规范字符串，文件按字节回读。JSONB 使用文本传递和精确数值比较，原生 JSON 如发生精度损失则中止。未实现增量追平、跨库分布式事务或备份恢复。
+- 时间点转 UTC，业务日保留，UUID 写规范字符串，文件按字节回读。JSONB 使用文本传递和精确数值比较，原生 JSON 如发生精度损失则中止。未实现增量追平或跨库分布式事务。
+
+## 开发副本备份与恢复
+
+以下操作只用于同名隔离开发库。准备 PostgreSQL 18 客户端并将 pg_dump、pg_restore 加入 PATH。使用前述源端环境变量及可信隧道，另准备权限为 0700 的私有工作目录。备份包括会话和账号凭据，备份、清单、密钥和客户端配置均不可入库。
+
+```bash
+umask 077
+python -B pg_snapshot.py "$work/source"
+mysqldump --defaults-file="$mysql_dev_config" --no-login-paths --ssl-mode=REQUIRED \
+  --single-transaction --quick --skip-lock-tables --skip-add-locks --no-tablespaces \
+  --column-statistics=0 --set-gtid-purged=OFF --hex-blob --default-character-set=utf8mb4 \
+  --skip-dump-date wallace-whocool-dev > "$work/mysql.sql"
+```
+
+使用全新的目录和输出文件。提前用只读连接确认 MySQL 开发实例、DATABASE() 及表引擎，导出期间停止 DDL。任一命令失败均不可使用部分备份。PostgreSQL 只备份 public，MySQL 仅导出指定库。两端均不含实例账号、全局配置和跨库一致性保证。
+
+1. 在两个全新的本机实例中各建空的 `wallace-whocool-dev`。校验主机、端口、实际库名和空表状态。严禁将恢复命令指向原开发实例，MySQL 导出文件含 DROP TABLE。
+2. 使用 pg_restore 的 `--single-transaction --no-owner --no-acl --exit-on-error` 恢复 pg.dump 到隔离 PostgreSQL。若 public 已存在且确认空库，按下方示例只略过重复创建 public 的目录项。MySQL 使用本机专用账号，仅授予同名空库权限。对本次 5 个 SQL SECURITY INVOKER 视图仅在临时副本中移除原 DEFINER，保留 INVOKER。复导核对表结构、视图和数据，比较时忽略等价的显式默认字符集声明。
+   ```bash
+   pg_restore -l "$work/source/pg.dump" > "$work/all.list"
+   grep -v ' SCHEMA - public ' "$work/all.list" > "$work/restore.list"
+   pg_restore -h 127.0.0.1 -p "$local_pg_port" -U "$local_pg_user" -d wallace-whocool-dev \
+     --single-transaction --no-owner --no-acl --exit-on-error \
+     --use-list="$work/restore.list" "$work/source/pg.dump"
+   ```
+
+3. 将脚本两端端口和凭据切换到本机恢复实例。依次运行下列命令，每次都使用源快照附带的原始清单。只接受自己生成并验证来源的清单，清单本身不能证明来源。
+
+```bash
+python -B migrate.py plan --preserve-role-names --restored-manifest "$work/source/pg.json.manifest"
+python -B migrate.py apply --confirm wallace-whocool-dev --preserve-role-names --restored-manifest "$work/source/pg.json.manifest"
+python -B migrate.py verify --restored-manifest "$work/source/pg.json.manifest"
+```
+
+pg_snapshot.py 在 REPEATABLE READ 只读事务中导出快照给 pg_dump，并记录每张基表的行数、排序后的行摘要及更新待办与正式行的原始版本。逻辑恢复会改变 xmin。指定清单时，工具在读取恢复数据的同一事务中验证整库表摘要、待办 ID、旧版本与原始 xmin 相等，再用恢复副本当前版本定位正式行。此模式仅支持已审计的配送供应商更新，其他更新类型拒绝放行。默认模式仍直接检查源 xmin。清单不覆盖序列和 DDL，需独立核对。恢复后禁止启动应用或执行清理任务。
+
+### 本地加密保管
+
+`backup_file.py` 适合能装入内存的小型开发备份。对 pg.dump、pg.json.manifest 和 mysql.sql 分别执行。首次 seal 创建随机 32 字节密钥，后续复用同一密钥，每次生成独立随机数。使用 AES-256-GCM，输出文件必须不存在。解密后用 cmp 与源文件比对，再清理明文和临时实例。密钥须单独安全保管，遗失后无法还原。本机同盘保存不能防止设备损坏。
+
+```bash
+python -B backup_file.py seal "$key" "$work/source/pg.dump" "$archive/pg.dump.aes"
+python -B backup_file.py open "$key" "$archive/pg.dump.aes" "$work/restored.dump"
+cmp "$work/source/pg.dump" "$work/restored.dump"
+```

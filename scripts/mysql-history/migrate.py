@@ -14,6 +14,7 @@ import pymysql
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from psycopg.rows import dict_row
 
+from pg_snapshot import checked_versions, fingerprints, versions as snapshot_versions
 from schema import TABLES
 
 DB = "wallace-whocool-dev"
@@ -117,7 +118,22 @@ def inspect(pg, my):
     return source_types, limits
 
 
-def preflight(pg, my, mode):
+def role_names(source_roles, target_roles):
+    # 只允许从空库 V2 默认名称单向迁入，禁止通过改名合并角色或改写自定义目标。
+    defaults = {(1, "ADMIN", "管理员"), (2, "USER", "普通用户"), (3, "SUPER_ADMIN", "超级管理员")}
+    require(target_roles == defaults, "目标角色已定制")
+    mapped = {(i, code): name for i, code, name in source_roles}
+    changes = []
+    for i, code, old in defaults:
+        name = mapped.get((i, code))
+        require(name and name.strip(), "内置角色编号或编码冲突")
+        if name != old:
+            require(i != 3 and name not in {n for _, _, n in defaults}, "保护角色或名称冲突")
+            changes.append((name, i, code, old))
+    return changes
+
+
+def preflight(pg, my, mode, preserve_names=False):
     # 写入时按固定顺序锁定全部范围（包括空表的间隙），等待锁后再读取种子。
     lock = " FOR UPDATE" if mode == "apply" else ""
     locks = rows(my, "SELECT lock_name FROM application_locks" + lock)
@@ -128,11 +144,15 @@ def preflight(pg, my, mode):
             name = t.upper() if t.startswith("spring_session") else t
             count = scalar(my, f"SELECT COUNT(*) FROM `{name}`" + lock)
             require(count == SEEDS.get(t, 0), t + " 目标非空或初始化状态不符")
+    changes = []
     seeds = {}
     for t in SEEDS:
         cols = TABLES[t][1].replace(" ", ",")
         source_rows = set(rows(pg, f"SELECT {cols} FROM {t}"))
         seeds[t] = set(rows(my, f"SELECT {cols} FROM {t}"))
+        if t == "app_roles" and mode != "verify" and preserve_names:
+            changes = role_names(source_rows, seeds[t])
+            seeds[t] = {row for row in source_rows if row[0] in (1, 2, 3)}
         require(seeds[t] <= source_rows, t + " 内置编号、名称或授权冲突")
     if mode != "verify":
         require({(i, code) for i, code, _ in seeds["app_roles"]} ==
@@ -148,6 +168,12 @@ def preflight(pg, my, mode):
         require(not scalar(pg, f"SELECT EXISTS(SELECT 1 FROM ai_conversations a JOIN {table} b "
                                f"ON b.id=a.{field}_id WHERE (a.owner_id,a.account_id) "
                                "IS DISTINCT FROM (b.owner_id,b.account_id))"), "AI 来源归属不符")
+    if changes:
+        print(f"保留源端内置角色显示名称 {len(changes)} 项")
+        if mode == "apply":
+            for change in changes:
+                my.execute("UPDATE app_roles SET name=%s WHERE id=%s AND code=%s AND name=%s", change)
+                require(my.rowcount == 1, "角色种子已变化")
     return seeds
 
 
@@ -164,7 +190,7 @@ def check_binding(row):
         raise Blocked("绑定凭据校验失败，请核对原密钥及账号归属") from None
 
 
-def pending(pg, my, row, seen, mode):
+def pending(pg, my, row, seen, mode, restored=None):
     table = row["target_table"]
     key = json.loads(row["record_key"])
     # V18 配送待办仅以编码为键，单位保存在 data。统一后才可检查碰撞。
@@ -186,8 +212,13 @@ def pending(pg, my, row, seen, mode):
     if row["action"] == "create":
         require(not matches and row["base_version"] is None, "新增待办已存在或带有旧版本")
         return
+    expected = row["base_version"]
+    if restored is not None:
+        # 逻辑恢复会重写 xmin。仅在同一只读事务已核对完整快照和旧版本时接受新版本。
+        old, expected = restored.get(row["id"], (None, None))
+        require(old == row["base_version"] and expected, "恢复版本证据缺失")
     require(row["action"] == "update"
-            and matches == [(row["base_version"],)], "更新待办已过期、缺失或不支持")
+            and matches == [(expected,)], "更新待办已过期、缺失或不支持")
     if mode != "plan":
         where = " AND ".join(f"{c} <=> %s" for c in KEYS[table])
         versions = rows(my, f"SELECT row_version FROM {table} WHERE {where}", values)
@@ -231,13 +262,13 @@ def normalize(value, meta):
     return value
 
 
-def prepare(table, row, pg, my, seen, mode):
+def prepare(table, row, pg, my, seen, mode, restored=None):
     if table == "app_users":
         require(row["id"] != row["created_by_user_id"], "创建人不能为本人")
     elif table == "manyibao_accounts":
         check_binding(row)
     elif table == "catalog_pending_items":
-        pending(pg, my, row, seen, mode)
+        pending(pg, my, row, seen, mode, restored)
     elif table == "background_tasks":
         require(row["status"] in ("SUCCEEDED", "FAILED"), "任务尚未结束")
         row["execution_token"] = row["lease_until"] = None
@@ -284,7 +315,7 @@ def verify_batch(my, table, pk, fields, batch, json_fields):
             require(val == actual, c + " 回读不一致")
 
 
-def transfer(pg, my, mode, table, types, limits, seeds):
+def transfer(pg, my, mode, table, types, limits, seeds, restored):
     keys, names = TABLES[table]
     fields = names.split()
     json_fields = {c for c in fields if types[table, c] == "jsonb"}
@@ -295,7 +326,7 @@ def transfer(pg, my, mode, table, types, limits, seeds):
         count += len(batch)
         new = []
         for row in batch:
-            prepare(table, row, pg, my, seen, mode)
+            prepare(table, row, pg, my, seen, mode, restored)
             for c in json_fields:
                 if mode == "plan" and limits[table, c][0] == "json" and row[c] is not None:
                     encoded = scalar(my, "SELECT CAST(%s AS JSON)", (row[c],))
@@ -325,7 +356,7 @@ def transfer(pg, my, mode, table, types, limits, seeds):
     print(f"{table}  {count}")
 
 
-def run(mode, confirm):
+def run(mode, confirm, manifest_path=None, preserve_names=False):
     require(mode in ("plan", "apply", "verify"), "未知模式")
     write = mode == "apply"
     require(not write or confirm == DB, "写入需要 --confirm wallace-whocool-dev")
@@ -334,12 +365,22 @@ def run(mode, confirm):
         try:
             begin(pg, my, write)
             types, limits = inspect(pg, my)
-            seeds = preflight(pg, my, mode)
+            restored = None
+            if manifest_path:
+                with open(manifest_path, encoding="utf-8") as file:
+                    manifest = json.load(file)
+                tables = set(TABLES) | SKIP | {"flyway_schema_history"}
+                try:
+                    restored = checked_versions(manifest, fingerprints(pg, tables), snapshot_versions(pg))
+                except ValueError:
+                    raise Blocked("恢复快照摘要或待办版本证据不匹配") from None
+                print(f"已校验恢复快照 {len(tables)} 表，更新待办 {len(restored)} 条")
+            seeds = preflight(pg, my, mode, preserve_names)
             for t in sorted(SKIP):
                 print(f"跳过 {t}  {scalar(pg, f'SELECT COUNT(*) FROM {t}')}")
             for table in TABLES:
                 try:
-                    transfer(pg, my, mode, table, types, limits, seeds)
+                    transfer(pg, my, mode, table, types, limits, seeds, restored)
                 except Blocked as exc:
                     raise Blocked(f"{table} {exc}") from None
                 except Exception as exc:
@@ -363,9 +404,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["plan", "apply", "verify"], nargs="?", default="plan")
     parser.add_argument("--confirm")
+    parser.add_argument("--restored-manifest", help="仅用于隔离恢复副本的同快照清单")
+    parser.add_argument("--preserve-role-names", action="store_true", help="保留源端 ADMIN 和 USER 显示名称")
     args = parser.parse_args()
     try:
-        run(args.mode, args.confirm)
+        run(args.mode, args.confirm, args.restored_manifest, args.preserve_role_names)
     except Exception as error:
         # 驱动异常可能回显 SQL、参数或凭据。
         sys.exit(str(error) if isinstance(error, Blocked) else type(error).__name__)

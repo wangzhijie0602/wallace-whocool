@@ -115,3 +115,63 @@ class HistoryTests(unittest.TestCase):
             self.assertNotIn("sensitive", str(failure.exception))
             dst.commit.assert_not_called()
             dst.rollback.assert_called_once()
+
+    def test_restored_snapshot(self):
+        manifest = {"tables": {"t": [1, "hash"]}, "versions": [[3, "42", "42"]]}
+        current = [[3, "42", "103"]]
+        proof = m.checked_versions(manifest, manifest["tables"], current)
+        pg, my = Mock(), Mock()
+        pg.fetchall.return_value = [("103",)]
+        my.fetchall.return_value = [(1,)]
+        row = dict(id=3, target_table="catalog_delivery_suppliers", action="update",
+                   record_key='{"delivery_code":"001"}', base_version="42")
+        with self.assertRaises(m.Blocked):
+            m.pending(pg, my, row, set(), "apply")
+        m.pending(pg, my, row, set(), "apply", proof)
+        self.assertEqual(row["base_version"], "1")
+
+    def test_restored_snapshot_rejects_drift(self):
+        tables = {"t": [1, "hash"]}
+        original = {"tables": tables, "versions": [[3, "42", "42"]]}
+        for current in ([], [[4, "42", "103"]], [[3, "45", "103"]], [[3, "42", None]]):
+            with self.assertRaises(ValueError):
+                m.checked_versions(original, tables, current)
+        with self.assertRaises(ValueError):
+            m.checked_versions(original, {"t": [1, "changed"]}, [[3, "42", "103"]])
+        with self.assertRaises(ValueError):
+            m.checked_versions(dict(original, versions=[[3, "42", "43"]]), tables, [[3, "42", "103"]])
+
+    def test_backup_authenticated_roundtrip(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from cryptography.exceptions import InvalidTag
+        from backup_file import transform
+
+        with TemporaryDirectory() as directory:
+            key, source, archive, output = [Path(directory) / name for name in
+                                            ("key", "source", "archive", "output")]
+            source.write_bytes(os.urandom(512))
+            transform("seal", key, source, archive)
+            transform("open", key, archive, output)
+            self.assertEqual(source.read_bytes(), output.read_bytes())
+            with self.assertRaises(FileExistsError):
+                transform("open", key, archive, output)
+            damaged = bytearray(archive.read_bytes())
+            damaged[-1] ^= 1
+            archive.write_bytes(damaged)
+            rejected = Path(directory) / "rejected"
+            with self.assertRaises(InvalidTag):
+                transform("open", key, archive, rejected)
+            self.assertFalse(rejected.exists())
+
+    def test_preserve_only_builtin_display_names(self):
+        defaults = {(1, "ADMIN", "管理员"), (2, "USER", "普通用户"), (3, "SUPER_ADMIN", "超级管理员")}
+        renamed = defaults - {(1, "ADMIN", "管理员")} | {(1, "ADMIN", "门店管理")}
+        self.assertEqual(m.role_names(renamed, defaults), [("门店管理", 1, "ADMIN", "管理员")])
+        with self.assertRaises(m.Blocked):
+            m.role_names(defaults, renamed)
+        for source in (defaults - {(2, "USER", "普通用户")},
+                       defaults - {(3, "SUPER_ADMIN", "超级管理员")} | {(3, "SUPER_ADMIN", "其他")},
+                       defaults - {(1, "ADMIN", "管理员")} | {(1, "OTHER", "管理员")}):
+            with self.assertRaises(m.Blocked):
+                m.role_names(source, defaults)
