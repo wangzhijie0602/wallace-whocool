@@ -8,6 +8,12 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useAuthStore } from '../stores/auth'
 import { useManyibaoStore } from '../stores/manyibao'
 
+const ActionPanel = defineAsyncComponent(() => import('./BusinessActionPanel.vue'))
+const KnowledgePanel = defineAsyncComponent(() => import('./StoreKnowledgePanel.vue'))
+const ComparisonPanel = defineAsyncComponent(() => import('./StoreComparisonPanel.vue'))
+const AlertPanel = defineAsyncComponent(() => import('./OperatingAlertPanel.vue'))
+const ReplenishmentPanel = defineAsyncComponent(() => import('./ReplenishmentPanel.vue'))
+const DailyPanel = defineAsyncComponent(() => import('./DailyReportPanel.vue'))
 const Panel = defineAsyncComponent(() => import('./AiAssistantPanel.vue'))
 const props = defineProps<{ accountId: number; standalone: boolean }>()
 const emit = defineEmits<{ changeStore: [id: number] }>()
@@ -19,9 +25,22 @@ const open = ref(false)
 const modules = [
   { kind: 'inventory', label: '盘点差异' },
   { kind: 'marinade', label: '腌制消耗' },
+  { kind: 'sales', label: '销售分析' },
+  { kind: 'scrap', label: '报废分析' },
+  { kind: 'demand', label: '进货价格' },
+  { kind: 'replenishment', label: '智能要货' },
+  { kind: 'correlation', label: '跨模块关联' },
 ] as const
-const allowed = computed(() => modules.filter(item => auth.can(`${item.kind}:access`)))
-const kind = ref<AnalysisKind>('inventory')
+const allowed = computed(() => modules.filter(({ kind }) => {
+  if (kind === 'correlation') return auth.can('inventory:access') && auth.can('sales:access')
+  if (kind === 'replenishment') return auth.can('demand:access') && auth.can('sales:access')
+  return auth.can(`${kind}:access`)
+}))
+const canDaily = computed(() => allowed.value.some(item => item.kind !== 'marinade'))
+const canAlerts = computed(() => auth.can('sales:access') || auth.can('inventory:access')
+  || (auth.can('demand:access') && auth.can('goods:price:view')))
+const canCompare = computed(() => !props.standalone && canAlerts.value && stores.accounts.length >= 2)
+const kind = ref<AnalysisKind | 'actions' | 'knowledge' | 'comparison' | 'alerts' | 'daily' | 'replenishment'>('inventory')
 const standaloneAccount = ref<ManyibaoAccount>()
 const account = computed(() => stores.accounts.find(item => item.id === props.accountId) ?? standaloneAccount.value)
 const accountLabel = (item: ManyibaoAccount) => [item.storeName || item.remark, item.username].filter(Boolean).join(' · ')
@@ -52,7 +71,7 @@ function changeStore(event: Event) {
 }
 
 watch(allowed, value => {
-  if (!value.some(item => item.kind === kind.value)) open.value = false
+  if (kind.value === 'daily' || !value.some(item => item.kind === kind.value)) open.value = false
 }, { flush: 'sync' })
 </script>
 
@@ -82,10 +101,24 @@ watch(allowed, value => {
         <div class="modules" role="group" aria-label="分析范围">
           <button v-for="item in allowed" :key="item.kind" type="button" :aria-pressed="kind === item.kind"
             @click="kind = item.kind">{{ item.label }}</button>
+          <button v-if="canDaily" type="button" :aria-pressed="kind === 'daily'" @click="kind = 'daily'">经营日报</button>
+          <button v-if="canAlerts" type="button" :aria-pressed="kind === 'alerts'" @click="kind = 'alerts'">异常预警</button>
+          <button v-if="canCompare" type="button" :aria-pressed="kind === 'comparison'" @click="kind = 'comparison'">门店对比</button>
+          <button type="button" :aria-pressed="kind === 'knowledge'" @click="kind = 'knowledge'">门店知识库</button>
+          <button v-if="canDaily" type="button" :aria-pressed="kind === 'actions'" @click="kind = 'actions'">业务操作</button>
         </div>
       </div>
       <!-- 账号或业务变更时销毁整个旧面板，同时终止列表、会话和模型请求。 -->
-      <Panel :key="`${accountId}:${kind}`" :account-id="accountId" :kind="kind" />
+      <DailyPanel v-if="kind === 'daily'" :key="accountId" :account-id="accountId" />
+      <template v-else-if="kind === 'comparison'">
+        <ComparisonPanel v-if="canCompare" :key="[accountId, ...stores.accounts.map(a => a.id)].join('/')"
+          :account-id="accountId" :accounts="stores.accounts" />
+      </template>
+      <ActionPanel v-else-if="kind === 'actions'" :key="accountId" :account-id="accountId" />
+      <KnowledgePanel v-else-if="kind === 'knowledge'" :key="accountId" :account-id="accountId" />
+      <AlertPanel v-else-if="kind === 'alerts'" :key="accountId" :account-id="accountId" />
+      <ReplenishmentPanel v-else-if="kind === 'replenishment'" :key="accountId" :account-id="accountId" />
+      <Panel v-else :key="`${accountId}:${kind}`" :account-id="accountId" :kind="kind" />
     </div>
   </ElDrawer>
 </template>
@@ -105,8 +138,10 @@ select { flex: 1; min-width: 0; padding: 0 9px; border: 1px solid #d4e2da; borde
 p { margin: 0; color: #476155; overflow-wrap: anywhere; }
 .modules { display: flex; background: #edf3ef; border-radius: 10px; padding: 4px; gap: 4px; margin-top: 12px; }
 .modules button { flex: 1; min-height: 40px; cursor: pointer; background: transparent; border: 0; color: #4e655b; font: inherit; font-weight: 600; border-radius: 7px; }
+.modules:has(button:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.modules button:nth-child(7):last-child, .modules button:nth-child(10):last-child { grid-column: 1 / -1; }
 .modules [aria-pressed=true] { color: #0b6047; background: #fff; box-shadow: 0 1px 4px #193f3020; }
-@media (max-height: 550px) {
+@media (max-height: 600px) {
   .assistant-shell { overflow-y: auto; }
 }
 @media (max-width: 980px) {
@@ -114,6 +149,10 @@ p { margin: 0; color: #476155; overflow-wrap: anywhere; }
   .assistant-trigger { width: var(--header-control-size); padding: 0; font-size: 15px; }
 }
 @media (max-width: 760px) {
+  .modules:has(button:nth-child(4)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modules:has(button:nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .modules button { padding: 0 3px; }
+  .modules button:nth-child(5):last-child { grid-column: 1 / -1; }
   .modules button, select { min-height: 44px; }
 }
 @media (max-width: 400px) {

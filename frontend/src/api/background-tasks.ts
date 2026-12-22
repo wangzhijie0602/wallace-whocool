@@ -3,6 +3,7 @@ import { nextTick } from 'vue'
 import { http } from './http'
 
 export const taskLabels = {
+  AI_DAILY: '经营日报',
   DEMAND_SUMMARY: '要货汇总',
   DEMAND_LEDGER: '进货台账',
   SALES: '销售查询',
@@ -23,6 +24,7 @@ export interface TaskNotice {
   finishedAt: string | null
   unread: boolean
   error: string | null
+  businessDay?: string | null
   storeName?: string | null
   documentId?: number
   ledgerId?: string | null

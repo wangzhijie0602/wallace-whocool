@@ -14,29 +14,36 @@ import org.apache.ibatis.annotations.Update;
 /** 先按完整归属校验会话并锁定，再在同一事务内按内部主键操作消息。 */
 @Mapper
 public interface AiConversationMapper {
-    /** 归属由登录身份、已校验的业务账号和业务模块共同决定。 */
-    record Scope(long owner, long account, String module) { }
+    /** 门店业务使用已授权账号。跨店和非门店解读以 0 计量，不建立单店会话。 */
+    record Scope(long owner, long account, String module, List<Long> comparisonAccounts) {
+        /** 普通业务保持原有单店范围。多店清单仅供请求内工具复核，不写入会话。 */
+        public Scope(long owner, long account, String module) {
+            this(owner, account, module, List.of());
+        }
+    }
 
     /** 锁定后比较业务版本和摘要，防止配方发生变化后混用旧上下文。 */
     record Snapshot(String recordId, long version, String facts) { }
 
     String VISIBLE = " FROM ai_conversations WHERE owner_id=#{scope.owner} AND account_id=#{scope.account}"
             + " AND module=#{scope.module} AND updated_at > CURRENT_TIMESTAMP - INTERVAL '30 days'";
-    String SNAPSHOT = "SELECT coalesce(ledger_id, marinade_id::text), record_version, facts::text"
+    String SNAPSHOT = "SELECT coalesce(ledger_id, marinade_id::text,sales_id,scrap_id::text,demand_id::text), record_version, facts::text"
             + VISIBLE + " AND id=#{id}";
     String TURNS = "SELECT question,answer,status,created_at FROM ai_messages WHERE conversation_id=#{id}";
 
     @Insert("""
-            INSERT INTO ai_conversations(id,owner_id,account_id,module,ledger_id,marinade_id,record_version,facts)
-            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{version},CAST(#{facts} AS jsonb))
+            INSERT INTO ai_conversations(id,owner_id,account_id,module,ledger_id,marinade_id,sales_id,scrap_id,demand_id,record_version,facts)
+            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{sales},#{scrap},#{demand},#{version},CAST(#{facts} AS jsonb))
             """)
     void create(@Param("scope") Scope scope, @Param("id") UUID id, @Param("ledger") String ledger,
-                @Param("marinade") UUID marinade, @Param("version") long version, @Param("facts") String facts);
+                @Param("marinade") UUID marinade, @Param("sales") String sales, @Param("scrap") Long scrap,
+                @Param("demand") Long demand,
+                @Param("version") long version, @Param("facts") String facts);
 
     @Select("SELECT count(*)" + VISIBLE)
     long count(@Param("scope") Scope scope);
 
-    @Select("SELECT id,coalesce(ledger_id,marinade_id::text),record_version,facts->>'topic' AS topic,facts->>'period' AS period,"
+    @Select("SELECT id,coalesce(ledger_id,marinade_id::text,sales_id,scrap_id::text,demand_id::text),record_version,facts->>'topic' AS topic,facts->>'period' AS period,"
             + "(SELECT status FROM ai_messages WHERE conversation_id=ai_conversations.id ORDER BY id DESC LIMIT 1),"
             + "updated_at" + VISIBLE + " ORDER BY updated_at DESC,id DESC LIMIT #{size} OFFSET #{offset}")
     List<Summary> page(@Param("scope") Scope scope, @Param("size") int size, @Param("offset") long offset);

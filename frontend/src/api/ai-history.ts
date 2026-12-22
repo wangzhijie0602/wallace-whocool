@@ -1,6 +1,9 @@
 import { http } from './http'
 import type { AnalysisKind, AnalysisReport } from './analysis'
 import { inventoryApi, type PageResult } from './inventory'
+import { demandApi } from './demand'
+import { scrapApi } from './scrap'
+import { salesApi } from './sales'
 import { listMarinadeRecords } from './marinade'
 
 export interface AnalysisSource {
@@ -36,14 +39,29 @@ export interface ConversationDetail {
 
 const root = (account: number, kind: AnalysisKind) => `/manyibao-accounts/${account}/ai/${kind}/conversations`
 
+// 与台账的默认销售导入区间一致，先取月初再跨月，避免月末日期溢出。
+function correlationPeriod(date: string) {
+  const start = new Date(`${date.slice(0, 7)}-01T00:00:00Z`)
+  start.setUTCMonth(start.getUTCMonth() + 1)
+  return `来源 ${date} · 对照 ${start.toISOString().slice(0, 7)}`
+}
+
 /** 只读取已保存的记录列表，不重新同步上游数据。 */
 export async function analysisSources(account: number, kind: AnalysisKind, page: number, signal: AbortSignal) {
-  if (kind === 'inventory') {
+  if (kind === 'inventory' || kind === 'correlation') {
     const { data } = await inventoryApi.ledgers(account, page, signal)
     return { ...data, items: data.items.map(({ id, name, version, inventoryDate }) =>
-      ({ id, name, version, period: inventoryDate })) }
+      ({ id, name, version, period: kind === 'correlation' ? correlationPeriod(inventoryDate) : inventoryDate })) }
   }
-  const { data } = await listMarinadeRecords(account, page, signal)
+  if (kind === 'scrap' || kind === 'demand') {
+    // 报废和要货快照使用数字主键，会话接口统一以字符串标识来源。
+    const records = kind === 'demand' ? demandApi.records : scrapApi.records
+    const { data } = await records(account, page, signal)
+    return { ...data, items: data.items.map(({ id, name, version, startDate, endDate }) =>
+      ({ id: String(id), name, version, period: startDate === endDate ? startDate : `${startDate} 至 ${endDate}` })) }
+  }
+  const { data } = kind === 'sales' ? await salesApi.list(account, page, signal)
+    : await listMarinadeRecords(account, page, signal)
   return { ...data, items: data.items.map(({ id, name, version, startDate, endDate }) =>
     ({ id, name, version, period: startDate === endDate ? startDate : `${startDate} 至 ${endDate}` })) }
 }

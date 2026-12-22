@@ -25,6 +25,26 @@ public interface BackgroundTaskMapper {
             @Param("kind") String kind,
             @Param("payload") String payload);
 
+    record DailyTask(UUID id, String status) { }
+
+    /** 在门店锁内串行复用回执，并与过期清理、执行结束互斥。 */
+    @Select(value = """
+            SELECT id, status FROM background_tasks
+            WHERE owner_id=#{owner} AND account_id=#{account} AND kind='AI_DAILY'
+                AND request=CAST(#{payload} AS jsonb) FOR UPDATE
+            """, affectData = true)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    DailyTask dailyTask(@Param("owner") long owner, @Param("account") long account, @Param("payload") String payload);
+
+    /** 原位重排终态任务。清理上轮内容和租约，保留消息主键，领取时生成新的执行令牌。 */
+    @Update("""
+            UPDATE background_tasks SET status='QUEUED', created_at=CURRENT_TIMESTAMP, finished_at=NULL,
+                read_at=NULL, result=NULL, result_ref=NULL, lease_until=NULL, execution_token=NULL, recovered=false,
+                error_status=NULL, error_code=NULL, error_message=NULL
+            WHERE id=#{id} AND kind='AI_DAILY' AND status IN ('FAILED','SUCCEEDED')
+            """)
+    int requeueDaily(@Param("id") UUID id);
+
     @Select("SELECT count(*) FROM background_tasks WHERE account_id=#{account} AND status IN ('QUEUED', 'RUNNING')")
     Integer activeCount(@Param("account") long account);
 

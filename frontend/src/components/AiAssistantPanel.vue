@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import { analysisCopy } from './analysisCopy'
+import AnalysisPriceReview from './AnalysisPriceReview.vue'
+import InventoryAnalysisReview from './InventoryAnalysisReview.vue'
 import { ElButton } from 'element-plus'
 import type { AnalysisKind } from '../api/analysis'
 import {
@@ -9,9 +12,11 @@ import {
 import { errorMessage } from '../api/errors'
 import { useAnalysisRun } from '../composables/useAnalysisRun'
 
+const ForecastPanel = defineAsyncComponent(() => import('./MarinadeForecastPanel.vue'))
+const forecasting = ref(false)
 const props = defineProps<{ accountId: number; kind: AnalysisKind }>()
 const inventory = computed(() => props.kind === 'inventory')
-const question = computed(() => inventory.value ? '哪些物料值得优先复核？' : '哪些品类的消耗波动值得关注？')
+const copy = computed(() => analysisCopy[props.kind])
 const statusNames: Record<TurnStatus, string> = {
   SUCCEEDED: '已完成', CANCELLED: '已停止', FAILED: '未完成', LOCAL: '本地统计', RUNNING: '生成中',
 }
@@ -126,11 +131,14 @@ browse(false)
 </script>
 
 <template>
-  <section class="panel" aria-label="助手工作区">
+  <ForecastPanel v-if="forecasting && selected" :account-id="accountId" :source="selected" @back="forecasting = false" />
+  <section v-else class="panel" aria-label="助手工作区">
     <div class="toolbar">
       <template v-if="selected">
         <button type="button" class="link" @click="browse(history, listPage)">‹ 返回{{ history ? '历史会话' : '记录列表' }}</button>
-        <button v-if="session && !busy && !loading" type="button" class="link danger" @click="confirming = true">删除会话</button>
+        <button v-if="kind === 'marinade' && !session && !loading && !report" class="link" type="button"
+          @click="forecasting = true">次日预测 ›</button>
+        <button v-else-if="session && !busy && !loading" type="button" class="link danger" @click="confirming = true">删除会话</button>
         <button v-else-if="report && !loading" type="button" class="link" @click="browse(true)">历史会话</button>
       </template>
       <template v-else>
@@ -151,14 +159,14 @@ browse(false)
         <template v-if="!history">
           <div class="suggestion">
             <small>推荐问题</small>
-            <h3>{{ question }}</h3>
-            <p>{{ inventory ? '根据调整后的正负差异，找出需要复核的物料。' : '根据当前配方折算理论消耗，查看日均、峰值与缺失日期。' }}</p>
+            <h3>{{ copy.question }}</h3>
+            <p>{{ copy.intro }}</p>
           </div>
-          <h4>选择一份已保存的{{ inventory ? '台账' : '腌制记录' }}</h4>
+          <h4>选择一份已保存的{{ copy.source }}</h4>
           <button v-for="source in sources" :key="source.id" type="button" class="row" @click="selected = source">
             <span><strong>{{ source.name }}</strong><small>{{ source.period }}</small></span><span aria-hidden="true">›</span>
           </button>
-          <p v-if="!sources.length" class="empty">该门店暂无{{ inventory ? '盘点台账，请先在盘点页生成台账。' : '腌制记录，请先在腌制页查询消耗。' }}</p>
+          <p v-if="!sources.length" class="empty">该门店暂无{{ copy.empty }}</p>
         </template>
         <template v-else>
           <p class="hint">按最近活动排序 · 仅保留最近 30 天内有更新的会话</p>
@@ -172,9 +180,12 @@ browse(false)
       <template v-else>
         <h3>{{ selected.name }}</h3>
         <p class="hint">{{ selected.period }} · 已保存版本 {{ selected.version }}</p>
-        <p v-if="!session && !report?.analysis" class="question">{{ question }}</p>
+        <p v-if="!session && !report?.analysis" class="question">{{ copy.question }}</p>
         <template v-if="!session && !report">
-          <p>仅分析这份已保存的{{ inventory ? '盘点台账' : '腌制记录' }}，不会修改数据或重新同步。</p>
+          <p v-if="inventory">对比同店本期和前两个月的已保存台账。金额仅向有单价权限的用户展示，不发送给模型。</p>
+          <p v-else-if="kind === 'scrap' || kind === 'demand' || kind === 'correlation'">{{ copy.scope }}</p>
+          <p v-else-if="kind === 'sales'">{{ copy.scope }}发送的摘要包含商品名称和数量统计。</p>
+          <p v-else>仅分析这份已保存的腌制记录，不会修改数据或重新同步。</p>
         </template>
         <p v-if="loading" role="status">正在生成解读…</p>
         <div v-if="report?.analysis" class="answer"><small>DeepSeek 解读</small><p>{{ report.analysis }}</p></div>
@@ -191,6 +202,8 @@ browse(false)
             </div>
           </article>
         </template>
+        <InventoryAnalysisReview v-if="inventory && facts" :review="facts.review" :amounts="report?.amountReview" />
+        <AnalysisPriceReview v-if="kind === 'scrap' || kind === 'demand'" :kind="kind" :amounts="report?.amountReview" />
         <details v-if="facts" :open="!session">
           <summary>本地统计</summary>
           <p v-for="metric in facts.metrics" :key="metric.label">{{ metric.label }} · {{ metric.value }}</p>
@@ -204,7 +217,7 @@ browse(false)
       </div>
     </div>
     <footer v-if="selected && !busy && !error && !confirming && (loading || action)">
-      <small>启用 DeepSeek 时会发送统计摘要和相关问答，可能产生费用。会话保留 30 天，解读请人工核实。</small>
+      <small>启用 DeepSeek 后会发送统计摘要和相关问答。每次生成或追问最多扣 2 次额度（含工具核对），可能产生费用。会话保留 30 天，请人工核实。</small>
       <ElButton v-if="loading" @click="run.stop">停止生成</ElButton>
       <ElButton v-else type="primary" @click="generate">{{ action }}</ElButton>
     </footer>

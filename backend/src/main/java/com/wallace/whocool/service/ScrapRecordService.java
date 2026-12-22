@@ -10,6 +10,9 @@ import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import com.wallace.whocool.mapper.ScrapRecordMapper;
+import com.wallace.whocool.mapper.AccessMapper;
+import com.wallace.whocool.mapper.SalesRecordMapper;
+import com.wallace.whocool.vo.AnalysisReport.Facts;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +26,15 @@ public class ScrapRecordService {
     private final ManyibaoAccountMapper accounts;
     private final JsonMapper json;
 
-    public ScrapRecordService(ScrapRecordMapper mapper, ManyibaoAccountMapper accounts, JsonMapper json) {
+    private final SalesRecordMapper salesRecords;
+    private final SalesRecordService sales;
+    private final AccessMapper access;
+
+    public ScrapRecordService(ScrapRecordMapper mapper, ManyibaoAccountMapper accounts, JsonMapper json,
+            SalesRecordMapper salesRecords, SalesRecordService sales, AccessMapper access) {
+        this.salesRecords = salesRecords;
+        this.sales = sales;
+        this.access = access;
         this.mapper = mapper;
         this.accounts = accounts;
         this.json = json;
@@ -57,6 +68,24 @@ public class ScrapRecordService {
         String snapshot = mapper.snapshot(owner, account, id);
         if (snapshot == null) throw missing();
         return json.readValue(snapshot, ScrapModels.Summary.class);
+    }
+
+    /** 金额仅供有单价权限的本次终态展示，不能写入会话。 */
+    public record AnalysisSnapshot(long id, long version, Facts facts, List<String> amounts) { }
+
+    /** 在同一只读快照中匹配同期销售。无销售权限时不查询销售记录或配方。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AnalysisSnapshot analysisSnapshot(long owner, long account, long id) {
+        var row = mapper.analysis(owner, account, id);
+        if (row == null) throw missing();
+        var permissions = access.findUserPermissions(owner);
+        boolean canReadSales = permissions.contains("sales:access");
+        String salesId = canReadSales ? salesRecords.latestPeriod(owner, account, row.start(), row.end()) : null;
+        var summary = json.readValue(row.snapshot(), ScrapModels.Summary.class);
+        var result = ScrapAnalysis.summarize(summary, row.start(), row.end(), canReadSales,
+                salesId == null ? null : sales.get(owner, account, salesId));
+        return new AnalysisSnapshot(id, row.version(), result.facts(),
+                permissions.contains("goods:price:view") ? result.amounts() : List.of());
     }
 
     /** 仅按打开编辑器时的版本重命名，避免多标签页互相覆盖。 */

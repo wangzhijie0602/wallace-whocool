@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
         </template>
       </section>
     </template>
-    <DemandSummaryDialog :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary"
+    <DemandSummaryDialog :record="activeRecord" :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary"
       :saved-ledger="savedLedger" :ledger-receipt="ledgerReceipt" :from-history="Boolean(activeRecord)"
       :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
   </AppShell>

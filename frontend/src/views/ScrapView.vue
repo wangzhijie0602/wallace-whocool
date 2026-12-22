@@ -299,7 +299,7 @@ onBeforeUnmount(() => {
       </div>
       </template>
     </section>
-    <ScrapSummaryDialog :open="summaryVisible" :title="summaryTitle" :summary="summary" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
+    <ScrapSummaryDialog :record="activeRecord" :account-id="accountId" :open="summaryVisible" :title="summaryTitle" :summary="summary" :loading="summaryLoading" :error="summaryError" @close="closeSummary" @retry="retrySummary" />
   </AppShell>
 </template>
 

@@ -30,6 +30,15 @@ public interface ScrapRecordMapper {
     @Select("SELECT count(*) FROM scrap_records WHERE owner_id=#{owner} AND account_id=#{account}")
     long count(@Param("owner") long owner, @Param("account") long account);
 
+    /** 分析同时读取快照和版本，避免重命名后仍使用旧版本。 */
+    record AnalysisRow(long version, LocalDate start, LocalDate end, String snapshot) { }
+
+    @Select("""
+            SELECT version, start_date, end_date, snapshot::text FROM scrap_records
+            WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}
+            """)
+    AnalysisRow analysis(@Param("owner") long owner, @Param("account") long account, @Param("id") long id);
+
     record History(long id, String name, long version, OffsetDateTime savedAt, LocalDate startDate,
                    LocalDate endDate, int orderCount, int lineCount, String dates) { }
 

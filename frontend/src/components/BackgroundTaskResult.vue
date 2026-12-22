@@ -10,6 +10,8 @@ import type { SalesReport } from '../types/sales'
 import type { ScrapSummary } from '../types/scrap'
 import { useManyibaoStore } from '../stores/manyibao'
 
+import type { DailyReport } from '../api/daily-report'
+import DailyReportContent from './DailyReportContent.vue'
 import DemandSummaryDialog from './DemandSummaryDialog.vue'
 import DemandLedgerPanel from './DemandLedgerPanel.vue'
 import SalesSummaryDialog from './SalesSummaryDialog.vue'
@@ -97,13 +99,17 @@ onBeforeUnmount(() => controller.abort())
     :summary="(result as ScrapSummary | undefined) ?? null" :loading="loading" :error="error" @close="emit('close')" @retry="load" />
   <ElDialog v-else :model-value="true" :title="title" :before-close="close" @closed="emit('close')"
     class="responsive-dialog" :class="{ 'store-report-dialog demand-summary-ready': task.kind === 'DEMAND_LEDGER' && ledger && !loading && !error }"
-    width="min(1160px, 96vw)" top="6vh">
+    :width="task.kind === 'AI_DAILY' ? 'min(640px, 94vw)' : 'min(1160px, 96vw)'" top="6vh">
     <p v-if="loading" role="status">正在读取任务结果…</p>
     <ElAlert v-else-if="error" :title="error" type="error" :closable="false" show-icon>
       <ElButton link @click="load">重试</ElButton>
     </ElAlert>
     <template v-else-if="result">
-      <MarinadeReport :account-id="task.accountId" v-if="task.kind === 'MARINADE'" :result="result as SavedMarinadeReport" />
+      <template v-if="task.kind === 'AI_DAILY'">
+        <p>门店 · {{ task.storeName || account?.storeName || account?.remark || account?.username || task.accountId }}</p>
+        <DailyReportContent :report="result as DailyReport" />
+      </template>
+      <MarinadeReport :account-id="task.accountId" v-else-if="task.kind === 'MARINADE'" :result="result as SavedMarinadeReport" />
       <DemandLedgerPanel v-else-if="task.kind === 'DEMAND_LEDGER'" :account-id="task.accountId"
         :saved-ledger="ledger" :deliveries="ledgerDates" :download-target="downloadTarget" />
       <template v-else-if="selectedDocument && account">

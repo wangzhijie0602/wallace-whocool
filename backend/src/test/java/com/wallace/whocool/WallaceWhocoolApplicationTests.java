@@ -29,6 +29,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import com.wallace.whocool.mapper.AiUsageMapper;
+import com.wallace.whocool.service.AiSettingsService;
+import com.wallace.whocool.vo.AiSettings;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -81,6 +85,9 @@ class WallaceWhocoolApplicationTests {
 
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private org.apache.ibatis.session.SqlSessionFactory sessions;
+    @Autowired private AiUsageMapper aiUsage;
+    @Autowired private AiSettingsService aiSettings;
     @Autowired private com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper businessCacheMapper;
     @Autowired private BackgroundTaskService tasks;
     @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
@@ -137,6 +144,7 @@ class WallaceWhocoolApplicationTests {
         assertThat(access.findRolePermissions(access.findRoleByCode("SUPER_ADMIN").id())).isEmpty();
         jdbc.update("DELETE FROM spring_session");
         jdbc.update("DELETE FROM app_user_roles");
+        jdbc.execute("TRUNCATE ai_settings");
         jdbc.execute("TRUNCATE app_users CASCADE");
         jdbc.execute("TRUNCATE manyibao_business_cache");
         jdbc.update("DELETE FROM app_roles WHERE code NOT IN ('ADMIN', 'SUPER_ADMIN', 'USER')");
@@ -1294,7 +1302,8 @@ class WallaceWhocoolApplicationTests {
             doAnswer(call -> {
                 contexts.add(call.getArgument(3));
                 return new AnalysisReport(call.getArgument(1), "复核第" + contexts.size() + "轮", "", false);
-            }).when(analysisService).generate(eq(owner), any(), anyString(), any());
+            }).when(analysisService).generate(argThat(scope -> scope.owner() == owner),
+                    any(), anyString(), any());
             var initial = member.request("POST", url, null, true);
             assertThat(initial.status()).isEqualTo(200);
             String id = initial.body().path("conversationId").asString();
@@ -1357,6 +1366,114 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void onlySuperAdminCanReadAndChangeLiveAiLimits() throws Exception {
+        String path = "/admin/ai-settings";
+        createAccount("settings-manager@example.com", adminRoleId);
+        var limits = Map.of("dailyLimit", 7, "userConcurrency", 2, "instanceConcurrency", 5,
+                "maxTokens", 600, "resetMinute", 390, "version", 0);
+        try (Browser manager = new Browser(); Browser admin = new Browser()) {
+            manager.login("settings-manager@example.com");
+            admin.login("admin");
+            assertThat(manager.request("GET", path, null, false).status()).isEqualTo(403);
+            assertThat(manager.request("PUT", path, limits, true).status()).isEqualTo(403);
+            assertThat(admin.request("GET", path, null, false).body().path("version").asInt()).isZero();
+            assertThat(admin.request("PUT", path, limits, false).status()).isEqualTo(403);
+            var invalid = new java.util.HashMap<>(limits);
+            invalid.put("userConcurrency", 6);
+            assertThat(admin.request("PUT", path, invalid, true).status()).isEqualTo(400);
+            invalid.put("resetMinute", 1440);
+            invalid.put("userConcurrency", 1);
+            assertThat(admin.request("PUT", path, invalid, true).status()).isEqualTo(400);
+            var saved = admin.request("PUT", path, limits, true);
+            assertThat(saved.status()).isEqualTo(200);
+            assertThat(saved.body().path("version").asInt()).isOne();
+            assertThat(aiSettings.get(adminId).dailyLimit()).isEqualTo(7);
+            // 同一事务可读取自己的修改，但回滚后其他请求仍须看到原配置。
+            transactions.executeWithoutResult(status -> {
+                aiSettings.save(adminId, new AiSettings(99, 2, 5, 600, 390, 1L));
+                assertThat(aiSettings.get(adminId).dailyLimit()).isEqualTo(99);
+                status.setRollbackOnly();
+            });
+            assertThat(aiSettings.get(adminId).dailyLimit()).isEqualTo(7);
+            assertThat(admin.request("PUT", path, limits, true).status()).isEqualTo(409);
+            var next = new java.util.HashMap<>(limits);
+            next.put("version", 1);
+            next.put("dailyLimit", 12);
+            assertThat(admin.request("PUT", path, next, true).status()).isEqualTo(200);
+            var current = admin.request("GET", path, null, false).body();
+            assertThat(current.path("dailyLimit").asInt()).isEqualTo(12);
+            assertThat(current.path("resetMinute").asInt()).isEqualTo(390);
+            assertThat(current.path("version").asInt()).isEqualTo(2);
+            assertThat(admin.request("PUT", path, next, true).status()).isEqualTo(409);
+        }
+    }
+
+    @Test
+    void aiQuotaUsesConfiguredShanghaiResetMinute() {
+        // 以数据库当前时分选择尚未到达或已到达的重置点，避免依赖 JVM 默认时区。
+        var scope = new Scope(adminId, 200, "inventory");
+        for (int minute : List.of(1, 1439)) {
+            var id = UUID.randomUUID();
+            assertThat(aiUsage.reserve(id, scope, "fixture", 100, minute)).isOne();
+            assertThat(jdbc.queryForObject("""
+                    SELECT usage_day = CASE WHEN local_start::time < make_time(?, ?, 0)
+                        THEN local_start::date - 1 ELSE local_start::date END
+                    FROM (SELECT usage_day, started_at AT TIME ZONE 'Asia/Shanghai' AS local_start
+                          FROM ai_call_usage WHERE id=?) calls
+                    """, Boolean.class, minute / 60, minute % 60, id)).isTrue();
+        }
+    }
+
+    @Test
+    void aiQuotaIsAtomicAcrossIndependentSessionsAndResetsOnShanghaiDay() throws Exception {
+        long owner = createAccount("ai-quota@example.com", userRoleId);
+        // 昨日已满，今天的首次插入和最后一个名额都需要能在多实例下正确竞争。
+        jdbc.update("""
+                INSERT INTO ai_daily_calls VALUES (?, (now() AT TIME ZONE 'Asia/Shanghai')::date - 1, 3)
+                """, owner);
+        var start = new CountDownLatch(1);
+        var ready = new CountDownLatch(8);
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var jobs = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i = 0; i < 8; i++) {
+                var scope = new Scope(owner, 100 + i, "inventory");
+                jobs.add(executor.submit(() -> {
+                    // 各自持有独立的自动提交会话，不共享本地锁或事务。
+                    try (var session = sessions.openSession(true)) {
+                        var mapper = session.getMapper(AiUsageMapper.class);
+                        ready.countDown();
+                        if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("等待并发开始超时");
+                        return mapper.reserve(UUID.randomUUID(), scope, "model-a", 3, 0);
+                    }
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            int admitted = 0;
+            for (var job : jobs) admitted += job.get(10, TimeUnit.SECONDS);
+            assertThat(admitted).isEqualTo(3);
+        }
+        assertThat(aiUsage.reserve(UUID.randomUUID(), new Scope(owner, 200, "marinade"), "model-b", 3, 0)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM ai_call_usage WHERE owner_id=? AND model='model-a'
+                    AND account_id BETWEEN 100 AND 107 AND usage_day=(now() AT TIME ZONE 'Asia/Shanghai')::date
+                """, Integer.class, owner)).isEqualTo(3);
+        var id = UUID.randomUUID();
+        assertThat(aiUsage.reserve(id, new Scope(adminId, 200, "inventory"), "model-b", 3, 0)).isOne();
+        assertThat(aiUsage.finish(id, 0, null, 42, "FAILED")).isOne();
+        assertThat(aiUsage.finish(id, 1, 1, 43, "SUCCEEDED")).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT input_tokens=0 AND output_tokens IS NULL AND duration_ms=42 AND outcome='FAILED'
+                FROM ai_call_usage WHERE id=?
+                """, Boolean.class, id)).isTrue();
+        jdbc.update("UPDATE ai_call_usage SET started_at=now()-interval '6 minutes' WHERE owner_id=?", owner);
+        conversations.recover();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM ai_call_usage WHERE owner_id=? AND outcome='INTERRUPTED' AND duration_ms IS NULL
+                """, Integer.class, owner)).isEqualTo(3);
+    }
+
+    @Test
     void aiHistoryRecoversAbandonedTurnsAndPurgesExpiredConversations() throws Exception {
         grantUserPermission("ai:use");
         long owner = createAccount("history-expiry@example.com", userRoleId);
@@ -1378,7 +1495,7 @@ class WallaceWhocoolApplicationTests {
             conversations.recover();
             assertThat(member.request("GET", detail, null, false).raw()).contains("FAILED", "生成中断");
             assertThat(member.request("POST", next, null, true).status()).isEqualTo(200);
-            verify(analysisService, times(2)).generate(eq(owner), any(), anyString(), eq(List.of()));
+            verify(analysisService, times(2)).generate(eq(new Scope(owner, account.id(), "inventory")), any(), anyString(), eq(List.of()));
             jdbc.update("UPDATE ai_conversations SET record_version=1 WHERE id=?", id);
             assertThat(member.request("POST", next, null, true).status()).isEqualTo(409);
             jdbc.update("UPDATE ai_conversations SET updated_at=now()-interval '31 days' WHERE id=?", id);
@@ -1435,6 +1552,61 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void inventoryAnalysisSelectsSameStoreMonthlySnapshotsAndKeepsAmountsOutOfHistory() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("comparison@example.com", userRoleId);
+        var account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "");
+        configureInventoryGateway();
+        try (Browser browser = new Browser()) {
+            browser.login("comparison@example.com");
+            String root = "/manyibao-accounts/" + account.id();
+            String path = createHistoryLedger(browser, root);
+            String id = path.substring(path.lastIndexOf('/') + 1);
+            var inputs = Map.of("0", Map.of("C", "0", "E", "0", "G", "93", "I", "2", "O", "2.25"));
+            assertThat(browser.request("PUT", path, Map.of("version", 0, "inputs", inputs), true).status()).isEqualTo(200);
+            seedPriorLedger(id, "101", "2026-07-31", 99, 1);
+            seedPriorLedger(id, "101", "2026-08-31", 80, 2);
+            String latest = seedPriorLedger(id, "101", "2026-08-31", 98, 3);
+            seedPriorLedger(id, "202", "2026-08-31", 50, 4);
+            seedPriorLedger(id, "101", "2026-09-29", 60, 5);
+            String url = path + "/analysis?version=1";
+            var first = browser.request("POST", url, null, true);
+            assertThat(first.status()).isEqualTo(200);
+            assertThat(first.body().path("facts").toString()).contains("连续 3 期负差异", "-1 → -2 → -5", "报废单")
+                    .doesNotContain("2.25", "11.25");
+            assertThat(first.body().path("amountReview").toString()).contains("-11.25 元");
+            String conversation = first.body().path("conversationId").asString();
+            var history = browser.request("GET", root + "/ai/inventory/conversations/" + conversation, null, false);
+            assertThat(history.raw()).contains("连续 3 期负差异").doesNotContain("amountReview", "2.25", "11.25");
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='goods:price:view')", userRoleId);
+            String follow = url + "&conversationId=" + conversation;
+            var restricted = browser.request("POST", follow, null, true);
+            assertThat(restricted.status()).isEqualTo(200);
+            assertThat(restricted.raw()).doesNotContain("amountReview", "2.25", "11.25");
+            jdbc.update("DELETE FROM inventory_ledgers WHERE id=?", latest);
+            assertThat(browser.request("POST", follow, null, true).status()).isEqualTo(409);
+        }
+    }
+
+    private String seedPriorLedger(String current, String store, String date, int quantity, int order) {
+        String id = UUID.randomUUID().toString();
+        var info = new InventoryModels.Summary("900", store, "门店A", "ORG", LocalDate.parse(date), "INV900", "");
+        var snapshot = NativeReplies.inventory(info, List.of(new InventoryModels.Material(0, "M1", "鸡肉", "千克",
+                new BigDecimal("100"), null, null, null)));
+        jdbc.update("""
+                INSERT INTO inventory_ledgers(id,owner_id,account_id,document_id,raw_source_json,inputs_json,
+                    source_store_id,source_remote_id,source_store_name,inventory_date,updated_at)
+                SELECT ?,owner_id,account_id,document_id,?::jsonb,?::jsonb,?,source_remote_id,source_store_name,
+                    ?::date, timestamp '2026-10-01' + ? * interval '1 minute'
+                FROM inventory_ledgers WHERE id=?
+                """, id, snapshot.rawResponseJson(), JSON.writeValueAsString(Map.of("0", Map.of("C", 0, "E", 0, "G", quantity))),
+                store, date, order, current);
+        return id;
+    }
+
+    @Test
     void inventorySavesPreciseInputsRejectsStaleVersionsAndNeverOverwritesAnExistingLedger() throws Exception {
         grantUserPermission("ai:use");
         long owner=createAccount("inventory-editor@example.com",userRoleId);
@@ -1465,7 +1637,7 @@ class WallaceWhocoolApplicationTests {
             grantUserPermission("inventory:access");
             assertThat(browser.request("GET", path + "/ledgers/" + id, null, false).status()).isEqualTo(200);
             assertThat(browser.request("POST", analysisPath + 1, null, true).status()).isEqualTo(403);
-            verify(analysisService, times(1)).generate(eq(owner), any(), anyString(), any());
+            verify(analysisService, times(1)).generate(eq(new Scope(owner, account.id(), "inventory")), any(), anyString(), any());
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("P").asString())).isEqualByComparingTo("-195.75");
             assertThat(new BigDecimal(saved.body().path("rows").get(0).path("calculated").path("H").asString())).isEqualByComparingTo("9");
             assertThat(browser.request("PUT",path+"/ledgers/"+id,Map.of("version",0,"inputs",Map.of()),true).status()).isEqualTo(409);
@@ -1874,6 +2046,135 @@ class WallaceWhocoolApplicationTests {
             var latestLedger=admin.request("GET","/admin/catalog/catalog_supplier_materials?query=000-CATALOG-L",null,false).body().path("items").get(0);
             assertThat(latestLedger.path("storage_condition").asString()).isEqualTo("常温");
             assertThat(admin.request("DELETE","/admin/catalog/catalog_supplier_materials",Map.of("keys",ledgerKey,"version",latestLedger.path("version").asString()),true).status()).isEqualTo(204);
+        }
+    }
+
+    @Test
+    void materialMatchingConfirmsOnceWithCompatibleUnitsAndRetainsSnapshot() throws Exception {
+        createAccount("material-match@example.com", userRoleId);
+        grantUserPermission("catalog:manage");
+        String root = "/admin/catalog/material-matches/";
+        try (Browser admin = new Browser(); Browser member = new Browser()) {
+            admin.login("admin");
+            member.login("material-match@example.com");
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('match18-m','火星果粉','克')");
+            jdbc.update("""
+                    INSERT INTO catalog_delivery_options(delivery_code,delivery_name,delivery_unit,material_code,
+                    conversion_factor,conversion_unit,specification)
+                    VALUES('match18-d','星球果粉','袋','match18-m',500,'克','500克/袋')
+                    """);
+            long id = jdbc.queryForObject("""
+                    INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields)
+                    VALUES('catalog_delivery_options','{"delivery_code":"match18-d","delivery_unit":"箱"}',
+                        '{"delivery_code":"match18-d","delivery_name":"星球果粉","delivery_unit":"箱","specification":"10袋/箱"}',
+                        '["conversion_factor"]') RETURNING id
+                    """, Long.class);
+            String path = root + id;
+            assertThat(member.request("GET", path, null, false).status()).isEqualTo(403);
+            var initial = admin.request("GET", path, null, false);
+            assertThat(initial.status()).as(initial.raw()).isEqualTo(200);
+            assertThat(initial.raw()).contains("正式配送别名一致", "已有同配送编码", "配送单位不同");
+            verifyNoInteractions(analysisService);
+            String key = initial.body().path("fingerprint").asString();
+            assertThat(admin.request("POST", path + "/explain?fingerprint=" + key, null, true).status()).isEqualTo(200);
+            var payload = new java.util.HashMap<String, Object>();
+            payload.put("fingerprint", key);
+            payload.put("materialCode", "match18-m");
+            payload.put("factor", "5");
+            payload.put("unit", "千克");
+            String save = path + "/confirm";
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("confirmed", true);
+            assertThat(admin.request("POST", save, payload, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", save, payload, true).status()).isEqualTo(403);
+            payload.put("unit", "升");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("unit", "千克");
+            payload.put("factor", "0");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("factor", "5");
+            jdbc.update("UPDATE catalog_materials SET name='火星果粉新版' WHERE code='match18-m'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(admin.request("GET", root + "recent", null, false).raw()).doesNotContain("match18-m");
+            payload.put("fingerprint", admin.request("GET", path, null, false).body().path("fingerprint").asString());
+            var result = admin.request("POST", save, payload, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(204);
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_delivery_options WHERE delivery_code='match18-d'",
+                    Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_pending_items WHERE id=?", Integer.class, id)).isZero();
+            jdbc.update("UPDATE catalog_materials SET name='改名后' WHERE code='match18-m'");
+            assertThat(admin.request("GET", root + "recent", null, false).raw()).contains("火星果粉新版", "千克", "match18-d")
+                    .doesNotContain("改名后");
+            assertThat(member.request("GET", root + "recent", null, false).status()).isEqualTo(403);
+        } finally {
+            jdbc.update("DELETE FROM catalog_material_match_confirmations WHERE delivery_code='match18-d'");
+            jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'delivery_code'='match18-d'");
+            jdbc.update("DELETE FROM catalog_delivery_options WHERE delivery_code='match18-d'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='match18-m'");
+        }
+    }
+
+    @Test
+    void recipeSuggestionsRequireConfirmationAndRejectStaleSourceMaterialAndTarget() throws Exception {
+        String root = "/admin/catalog/recipes/recipe-ai-target/suggestions";
+        createAccount("recipe-ai@example.com", userRoleId);
+        try (Browser admin = new Browser(); Browser member = new Browser()) {
+            admin.login("admin");
+            member.login("recipe-ai@example.com");
+            grantUserPermission("catalog:manage");
+            assertThat(member.request("GET", root, null, false).status()).isEqualTo(403);
+            jdbc.update("""
+                    INSERT INTO catalog_products(code,name,status) VALUES
+                    ('recipe-ai-target','火星芝士堡（小）',NULL),('recipe-ai-good','火星芝士堡',NULL),
+                    ('recipe-ai-off','火星芝士堡（小）','_已下架'),('recipe-ai-bad','火星芝士堡（小）',NULL)
+                    """);
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('recipe-ai-m','芝士','片'),('recipe-ai-u','未知',NULL)");
+            jdbc.update("""
+                    INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES
+                    ('recipe-ai-good','recipe-ai-m',1),('recipe-ai-off','recipe-ai-m',1),('recipe-ai-bad','recipe-ai-u',1)
+                    """);
+            var response = admin.request("GET", root, null, false);
+            assertThat(response.status()).as(response.raw()).isEqualTo(200);
+            var preview = response.body();
+            assertThat(response.raw()).contains("recipe-ai-good", "芝士", "片").doesNotContain("recipe-ai-off", "recipe-ai-bad");
+            verifyNoInteractions(analysisService);
+            var source = preview.path("candidates").get(0);
+            String fingerprint = preview.path("fingerprint").asString();
+            String explain = root + "/explain?fingerprint=" + fingerprint;
+            assertThat(admin.request("POST", explain, null, true).status()).isEqualTo(200);
+            var payload = new java.util.HashMap<String, Object>();
+            payload.put("version", preview.path("version").asString());
+            payload.put("source", "recipe-ai-good");
+            payload.put("sourceVersion", source.path("version").asString());
+            var selection = Map.of("id", source.path("lines").get(0).path("id").asString(), "quantity", "1.25");
+            payload.put("lines", List.of(selection));
+            String save = root + "/apply";
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("confirmed", true);
+            assertThat(admin.request("POST", save, payload, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", save, payload, true).status()).isEqualTo(403);
+            payload.put("lines", List.of(selection, selection));
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(400);
+            payload.put("lines", List.of(selection));
+            jdbc.update("UPDATE catalog_materials SET standard_unit='克' WHERE code='recipe-ai-m'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(admin.request("POST", explain, null, true).status()).isEqualTo(409);
+            payload.put("sourceVersion", admin.request("GET", root, null, false).body().path("candidates").get(0).path("version").asString());
+            jdbc.update("UPDATE catalog_recipe_lines SET quantity=2 WHERE product_code='recipe-ai-good'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            payload.put("sourceVersion", admin.request("GET", root, null, false).body().path("candidates").get(0).path("version").asString());
+            jdbc.update("UPDATE catalog_products SET name='火星芝士堡（中）' WHERE code='recipe-ai-target'");
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            payload.put("version", admin.request("GET", root, null, false).body().path("version").asString());
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(204);
+            assertThat(admin.request("POST", save, payload, true).status()).isEqualTo(409);
+            assertThat(jdbc.queryForObject("SELECT quantity::text FROM catalog_recipe_lines WHERE product_code='recipe-ai-target'",
+                    String.class)).isEqualTo("1.25");
+        } finally {
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code LIKE 'recipe-ai-%'");
+            jdbc.update("DELETE FROM catalog_products WHERE code LIKE 'recipe-ai-%'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code LIKE 'recipe-ai-%'");
         }
     }
 
@@ -2337,10 +2638,14 @@ class WallaceWhocoolApplicationTests {
         assertThat(jdbc.queryForObject("SELECT to_regclass('manyibao_response_cache')",String.class)).isNull();
     }
     private void configureInventoryGateway() {
+        configureInventoryGateway("M1");
+    }
+
+    private void configureInventoryGateway(String materialCode) {
         when(inventoryGateway.recent(any(),anyString())).thenAnswer(call -> List.of(inventorySummary(((com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0)).username())));
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenAnswer(call -> {
             var account=(com.wallace.whocool.entity.ManyibaoAccount)call.getArgument(0);
-            return NativeReplies.inventory(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,"M1","鸡肉","千克",
+            return NativeReplies.inventory(inventorySummary(account.username()),List.of(new InventoryModels.Material(0,materialCode,"鸡肉","千克",
                 new BigDecimal(account.username().equals("store-a")?"100":"200"),null,null,null)));
         });
     }
@@ -3130,6 +3435,751 @@ class WallaceWhocoolApplicationTests {
     }
 
     @Test
+    void marinadeForecastChecksScopeStockAndChangesWithoutExternalFetch() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("forecast@example.com", userRoleId);
+        long account = queueAccount(owner, "forecast");
+        long other = queueAccount(owner, "elsewhere");
+        var id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO marinade_sales_records(id, owner_id, account_id, start_date, end_date, saved_at,
+                    line_count, name, daily_sales_json)
+                VALUES(?, ?, ?, '2024-02-29', '2024-02-29', now(), 0, '私有备注',
+                    '[{"date":"2024-02-29","cached":false,"rows":[]}]'::jsonb)
+                """, id, owner, account);
+        var path = "/manyibao-accounts/" + account + "/sales/marinade/" + id + "/forecast";
+        var first = Map.of("version", 0, "inputs", Map.of());
+        try (Browser member = new Browser()) {
+            member.login("forecast@example.com");
+            assertThat(member.request("POST", path, first, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", path.replace("/" + account + "/", "/" + other + "/"), first, true).status()).isEqualTo(404);
+            var preview = member.request("POST", path, first, true);
+            assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+            assertThat(preview.raw()).contains("2024-03-01", "样本不足").doesNotContain("私有备注");
+            String key = preview.body().path("fingerprint").asString();
+            var inputs = Map.of("辣肉", Map.of("stock", "1.25", "demand", "3"));
+            assertThat(member.request("POST", path, Map.of("version", 0, "fingerprint", "stale", "inputs", inputs), true)
+                    .status()).isEqualTo(409);
+            assertThat(member.request("POST", path, Map.of("version", 0, "fingerprint", key,
+                    "inputs", Map.of("辣肉", Map.of("stock", "-1"))), true).status()).isEqualTo(400);
+            verifyNoInteractions(analysisService);
+            var request = Map.of("version", 0, "fingerprint", key, "inputs", inputs, "explain", true);
+            var result = member.request("POST", path, request, true);
+            assertThat(result.body().path("lines").get(0).path("suggestion").asString()).isEqualTo("1.8");
+            verify(analysisService).generate(eq(new Scope(owner, account, "forecast")), any(), anyString(), eq(List.of()));
+            jdbc.update("UPDATE marinade_sales_records SET version=1 WHERE id=?", id);
+            assertThat(member.request("POST", path, request, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='marinade:access')", userRoleId);
+            assertThat(member.request("POST", path, first, true).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+        }
+    }
+
+    @Test
+    void replenishmentUsesSavedSalesAndChecksPacksSnapshotAndAccess() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("plan@example.com", userRoleId);
+        long account = queueAccount(owner, "plan");
+        long other = queueAccount(owner, "elsewhere");
+        String sale = salesSample(owner, account, "2026-12-01", "2026-12-03", 0, 10, "plan-product");
+        String path = "/manyibao-accounts/" + account + "/sales/" + sale + "/replenishment";
+        try (Browser member = new Browser()) {
+            jdbc.update("INSERT INTO catalog_products(code,name) VALUES('plan-product','鸡堡')");
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('plan-material','鸡肉','千克')");
+            jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('plan-product','plan-material',1)");
+            jdbc.update("""
+                    INSERT INTO catalog_delivery_options(delivery_code,material_code,delivery_name,delivery_unit,
+                        conversion_factor,conversion_unit,specification)
+                    VALUES ('plan-pack','plan-material','鸡肉','箱',2000,'克','2kg')
+                    """);
+            member.login("plan@example.com");
+            assertThat(member.request("GET", path.replace("/" + account + "/", "/" + other + "/"), null, false).status()).isEqualTo(404);
+            var basis = member.request("GET", path, null, false);
+            assertThat(basis.status()).isEqualTo(200);
+            assertThat(basis.raw()).contains("3.33333333", "plan-pack").doesNotContain("私人备注", "plan-product");
+            String key = basis.body().path("fingerprint").asString();
+            var row = Map.of("code", "plan-material", "pack", "plan-pack", "stock", "3", "transit", "1", "safety", "1", "life", 2);
+            var request = Map.of("fingerprint", key, "cycle", 3, "rows", List.of(row));
+            var result = member.request("POST", path, request, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            assertThat(result.body().path("lines").get(0).path("packs").asString()).isEqualTo("4");
+            assertThat(result.raw()).contains("短于配送周期").doesNotContain("私人备注");
+            assertThat(member.request("POST", path, Map.of("fingerprint", key, "cycle", 3, "rows", List.of(row),
+                    "explain", true), true).status()).isEqualTo(200);
+            assertThat(member.request("POST", path, Map.of("fingerprint", key, "cycle", 3, "rows", List.of(
+                    Map.of("code", "plan-material", "stock", "-1"))), true).status()).isEqualTo(400);
+            jdbc.update("UPDATE catalog_delivery_options SET conversion_factor=3000 WHERE delivery_code='plan-pack'");
+            assertThat(member.request("POST", path, request, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='demand:access')", userRoleId);
+            assertThat(member.request("GET", path, null, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", path, request, true).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+        } finally {
+            jdbc.update("DELETE FROM catalog_delivery_options WHERE delivery_code='plan-pack'");
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code='plan-product'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='plan-material'");
+            jdbc.update("DELETE FROM catalog_products WHERE code='plan-product'");
+        }
+    }
+
+    @Test
+    void correlationUsesLedgerMonthAndChecksBothModulesOnGenerationAndHistory() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("correlation@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        long other = queueAccount(owner, "store-b");
+        configureInventoryGateway("correlation-material");
+        try (Browser member = new Browser()) {
+            member.login("correlation@example.com");
+            String root = "/manyibao-accounts/" + account;
+            String path = createHistoryLedger(member, root);
+            var inputs = Map.of("0", Map.of("C", "20", "G", "75", "K", "80", "L", "2", "I", "5",
+                    "transferIn", "4", "transferOut", "2", "E", "30", "O", "456.78"));
+            assertThat(member.request("PUT", path, Map.of("version", 0, "inputs", inputs), true).status()).isEqualTo(200);
+            // 建台账时会访问上游，下面只校验分析期间没有额外请求。
+            org.mockito.Mockito.clearInvocations(salesClient);
+            String endpoint = path + "/correlation/analysis";
+            String url = endpoint + "?version=1";
+            String start = "2026-10-01";
+            String end = "2026-10-31";
+            salesSample(owner, other, start, end, 5, 501);
+            salesSample(owner, account, start, "2026-10-30", 4, 502);
+            assertThat(member.request("POST", endpoint + "?version=0", null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", url, null, true).raw()).contains("缺少完整销售", start, end);
+            jdbc.update("INSERT INTO catalog_products(code,name) VALUES('correlation-product','鸡堡')");
+            jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('correlation-material','鸡肉','克') "
+                    + "ON CONFLICT(code) DO UPDATE SET standard_unit='克'");
+            jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('correlation-product','correlation-material',1500)");
+            salesSample(owner, account, start, end, 0, 503, "correlation-product");
+            salesSample(owner, account, start, end, 1, 20, "correlation-product");
+            var report = member.request("POST", url, null, true);
+            assertThat(report.status()).isEqualTo(200);
+            assertThat(report.raw()).contains("推算 35，理论 30，差额 5", "待核实", "2026-10-01 至 2026-10-31")
+                    .doesNotContain("correlation-product", "456.78", "amountReview");
+            String id = report.body().path("conversationId").asString();
+            String history = root + "/ai/correlation/conversations/" + id;
+            assertThat(member.request("GET", history, null, false).raw()).contains("推算 35");
+            assertThat(member.request("GET", root + "/ai/inventory/conversations/" + id, null, false).status()).isEqualTo(404);
+            try (var body = member.analysisStream(endpoint + "/stream?version=1&conversationId=" + id).body()) {
+                assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                        .containsSubsequence("event:start", "推算 35", "event:done");
+            }
+            jdbc.update("UPDATE catalog_recipe_lines SET quantity=1600 WHERE product_code='correlation-product'");
+            assertThat(member.request("POST", url + "&conversationId=" + id, null, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='sales:access')", userRoleId);
+            assertThat(member.request("POST", url, null, true).status()).isEqualTo(403);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(403);
+            assertThat(member.request("DELETE", history, null, true).status()).isEqualTo(403);
+            grantUserPermission("sales:access");
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='inventory:access')", userRoleId);
+            assertThat(member.request("POST", url, null, true).status()).isEqualTo(403);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(403);
+            verifyNoInteractions(salesClient);
+        } finally {
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code='correlation-product'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='correlation-material'");
+            jdbc.update("DELETE FROM catalog_products WHERE code='correlation-product'");
+        }
+    }
+
+    @Test
+    void dailyReportReadsOnlyLatestSingleDayDataAndChecksPermissionsAgain() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("daily@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        long other = queueAccount(owner, "store-b");
+        String day = "2026-09-30";
+        salesSample(owner, account, day, day, 0, 301);
+        salesSample(owner, account, day, day, 1, 0);
+        salesSample(owner, account, "2026-09-29", day, 2, 302);
+        salesSample(owner, other, day, day, 3, 303);
+        demandSample(owner, account, day, day, 4, 216);
+        jdbc.update("""
+                INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'报废','2026-09-30','2026-09-30',1,1,
+                '{"billCount":1,"lineCount":1,"cachedCount":0,"fetchedCount":1,"goods":[
+                {"name":"鸡肉","quantity":"2","unit":"克","amount":"777.89","missingAmountLines":0}],
+                "sources":[{"info":{"status":"approved"},"previouslyCached":false,"lines":[]}]}')
+                """, owner, account);
+        configureInventoryGateway();
+        try (Browser browser = new Browser()) {
+            browser.login("daily@example.com");
+            String root = "/manyibao-accounts/" + account;
+            createHistoryLedger(browser, root);
+            String path = root + "/ai/daily?day=" + day;
+            assertThat(browser.request("POST", path, null, false).status()).isEqualTo(403);
+            assertThat(browser.request("POST", root + "/ai/daily?day=2999-01-01", null, true).status()).isEqualTo(400);
+            var accepted = browser.request("POST", path, null, true);
+            assertThat(accepted.status()).isEqualTo(202);
+            String id = accepted.body().path("taskId").asString();
+            awaitQueueIdle();
+            String result = "/background-tasks/" + id + "/result";
+            var report = browser.request("GET", result, null, false);
+            assertThat(report.status()).isEqualTo(200);
+            assertThat(report.raw()).contains("净销量 0", "货单 1 张", "鸡肉 2克", "督导审批通过 1 单", "物料行数", "dataTime")
+                    .doesNotContain("净销量 301", "净销量 302", "净销量 303", "secret-supplier", "777.89", "MISSING");
+            assertThat(browser.request("POST", path, null, true).body().path("taskId").asString()).isEqualTo(id);
+            assertThat(browser.request("GET", result, null, false).body()).isEqualTo(report.body());
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='sales:access')", userRoleId);
+            assertThat(browser.request("GET", result, null, false).status()).isEqualTo(403);
+            assertThat(browser.request("POST", path + "&refresh=true", null, true).body().path("taskId").asString()).isEqualTo(id);
+            awaitQueueIdle();
+            assertThat(browser.request("GET", result, null, false).raw()).contains("DENIED", "物料行数").doesNotContain("净销量");
+            assertThat(tasks.notices(owner).stream().filter(n -> n.kind() == Kind.AI_DAILY).count()).isOne();
+        }
+    }
+
+    @Test
+    void dailyFailureAndConcurrentRetriesReuseOneNotice() throws Exception {
+        long owner = createAccount("daily-retry@example.com", userRoleId);
+        long account = queueAccount(owner, "daily-retry");
+        LocalDate day = LocalDate.parse("2026-03-01");
+        String sale = salesSample(owner, account, day.toString(), day.toString(), 0, 20);
+        jdbc.update("UPDATE sales_records SET raw_response_json='{}' WHERE id=?", sale);
+        try (Browser member = new Browser()) {
+            member.login("daily-retry@example.com");
+            assertThat(member.request("POST", "/manyibao-accounts/" + account + "/ai/daily?day=" + day,
+                    null, true).status()).isEqualTo(403);
+        }
+        grantUserPermission("ai:use");
+        UUID id = tasks.submitDaily(owner, account, day, false).taskId();
+        awaitQueueIdle();
+        assertThat(taskStatus(id)).isEqualTo("FAILED");
+        tasks.markRead(owner, id);
+        salesSample(owner, account, day.toString(), day.toString(), 1, 25);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(3)) {
+            var retries = java.util.stream.IntStream.range(0, 4).mapToObj(i ->
+                    pool.submit(() -> tasks.submitDaily(owner, account, day, false).taskId())).toList();
+            for (var retry : retries) assertThat(retry.get()).isEqualTo(id);
+        }
+        awaitQueueIdle();
+        assertThat(taskStatus(id)).isEqualTo("SUCCEEDED");
+        assertThat(tasks.result(owner, id).value().toString()).contains("净销量 25", "MISSING");
+        var notices = tasks.notices(owner);
+        assertThat(notices).hasSize(1);
+        assertThat(notices.getFirst().id()).isEqualTo(id.toString());
+        assertThat(notices.getFirst().businessDay()).isEqualTo(day.toString());
+        assertThat(notices.getFirst().unread()).isTrue();
+        var next = tasks.submitDaily(owner, account, day.plusDays(1), false).taskId();
+        awaitQueueIdle();
+        assertThat(next).isNotEqualTo(id);
+        assertThat(tasks.result(owner, next).value().toString()).contains("没有可用的单日记录");
+    }
+
+    private long demandSample(long owner, long account, String start, String end, int quantity, int amount) {
+        String snapshot = """
+                {"summary":{"orderCount":1,"deliveryCount":1,"lineCount":1,"cachedCount":0,"fetchedCount":1,
+                 "goods":[{"code":"D","name":"鸡肉","unit":"箱","specification":"1kg","quantity":"%d",
+                 "missingQuantityLines":0,"priceVaries":false,"amount":"%d","mapping":{"materialCode":"ai-dm",
+                 "materialName":"鸡肉","standardUnit":"千克","quantity":"%d","factor":"1","conversionUnit":"千克",
+                 "status":"已匹配"}}],"stock":[],"sources":[{"previouslyCached":false,"info":{"id":"secret-id",
+                 "deliverDate":"%s","supplierName":"secret-supplier"},"lines":[{"code":"D","unit":"箱","specification":"1kg"}]}]}}
+                """.formatted(quantity, amount, quantity, start);
+        return jdbc.queryForObject("""
+                INSERT INTO demand_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'要货',?::date,?::date,1,1,?::jsonb) RETURNING id
+                """, Long.class, owner, account, start, end, snapshot);
+    }
+
+    @Test
+    void operatingAlertsCompareOnlySameStoreLedgersAndApprovedScrapWithSales() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("alert-sources@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        configureInventoryGateway();
+        jdbc.update("INSERT INTO catalog_products(code,name) VALUES('alert-product','鸡堡')");
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('alert-m','鸡肉','克')");
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('alert-product','alert-m',2)");
+        String salesId = null;
+        for (int i = 1; i <= 4; i++) {
+            String day = "2026-03-0" + i;
+            salesId = salesSample(owner, account, day, day, i, 50, "alert-product");
+            String snapshot = """
+                    {"billCount":1,"lineCount":1,"cachedCount":1,"fetchedCount":0,"goods":[],"sources":[
+                      {"previouslyCached":true,"fetchedAt":"2026-03-05T12:00:00Z",
+                       "info":{"id":"11","billDate":"%s","status":"approved"},
+                       "lines":[{"id":"22","materialId":"33","code":"alert-m","name":"鸡肉","unit":"克","quantity":"%d"}]}]}
+                    """.formatted(day, i == 4 ? 7 : 2);
+            jdbc.update("""
+                    INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                    VALUES(?,?,'报废',?::date,?::date,1,1,?::jsonb)
+                    """, owner, account, day, day, snapshot);
+        }
+        try (Browser member = new Browser()) {
+            member.login("alert-sources@example.com");
+            String root = "/manyibao-accounts/" + account;
+            String path = createHistoryLedger(member, root);
+            String id = path.substring(path.lastIndexOf('/') + 1);
+            var inputs = Map.of("0", Map.of("C", "0", "E", "0", "G", "93", "I", "2"));
+            assertThat(member.request("PUT", path, Map.of("version", 0, "inputs", inputs), true).status()).isEqualTo(200);
+            seedPriorLedger(id, "101", "2026-06-30", 99, 1);
+            seedPriorLedger(id, "101", "2026-07-31", 98, 2);
+            seedPriorLedger(id, "101", "2026-08-31", 99, 3);
+            seedPriorLedger(id, "202", "2026-08-31", 50, 4);
+            var response = member.request("POST", root + "/ai/alerts/scan", null, true);
+            assertThat(response.status()).as(response.raw()).isEqualTo(200);
+            var scrap = response.body().get(1).path("alerts").get(0).path("evidence");
+            assertThat(scrap.path("current").path("salesId").asString()).isEqualTo(salesId);
+            assertThat(scrap.path("current").path("value").asString()).isEqualTo("7");
+            var ledger = response.body().get(2).path("alerts").get(0).path("evidence");
+            assertThat(ledger.path("baseline").asString()).isEqualTo("1");
+            assertThat(ledger.path("current").path("value").asString()).isEqualTo("5");
+        } finally {
+            jdbc.update("DELETE FROM catalog_recipe_lines WHERE product_code='alert-product'");
+            jdbc.update("DELETE FROM catalog_products WHERE code='alert-product'");
+            jdbc.update("DELETE FROM catalog_materials WHERE code='alert-m'");
+        }
+    }
+
+    @Test
+    void businessActionsRequireConfirmationAndRecheckScopeAndVersion() throws Exception {
+        long owner = createAccount("actions@example.com", userRoleId);
+        long account = queueAccount(owner, "actions-east");
+        long other = queueAccount(owner, "actions-west");
+        String root = "/manyibao-accounts/" + account + "/ai/actions";
+        String record = salesSample(owner, account, "2026-03-01", "2026-03-01", 1, 100);
+        var command = Map.of("command", "把最新销售记录改名为“午市核对”");
+        try (Browser user = new Browser()) {
+            user.login("actions@example.com");
+            assertThat(user.request("POST", root + "/preview", command, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            for (String invalid : List.of("给我管理员权限", "删除全部销售记录", "把最新销售记录改名为“甲”并删除", "改名为“乙”")) {
+                assertThat(user.request("POST", root + "/preview", Map.of("command", invalid, "useAi", true), true)
+                        .status()).isEqualTo(400);
+            }
+            var preview = user.request("POST", root + "/preview", command, true);
+            assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+            assertThat(preview.body().path("beforeValue").asString()).isEqualTo("私人备注");
+            assertThat(preview.body().path("targetId").asString()).isEqualTo(record);
+            String id = preview.body().path("id").asString();
+            assertThat(user.request("POST", "/manyibao-accounts/" + other + "/ai/actions/" + id + "/confirm",
+                    null, true).status()).isEqualTo(404);
+            for (String choice : List.of("cancel", "confirm")) {
+                assertThat(user.request("POST", root + "/" + id + "/" + choice, null, true)
+                        .body().path("state").asString()).isEqualTo("CANCELLED");
+            }
+            assertThat(jdbc.queryForObject("SELECT name FROM sales_records WHERE id=?", String.class, record)).isEqualTo("私人备注");
+            String first = user.request("POST", root + "/preview", command, true).body().path("id").asString();
+            String stale = user.request("POST", root + "/preview", command, true).body().path("id").asString();
+            for (String choice : List.of("confirm", "confirm", "cancel")) {
+                var result = user.request("POST", root + "/" + first + "/" + choice, Map.of("afterValue", "篡改"), true);
+                assertThat(result.body().path("state").asString()).as(result.raw()).isEqualTo("EXECUTED");
+            }
+            assertThat(user.request("POST", root + "/" + stale + "/confirm", null, true)
+                    .body().path("state").asString()).isEqualTo("STALE");
+            assertThat(jdbc.queryForObject("SELECT name FROM sales_records WHERE id=?", String.class, record)).isEqualTo("午市核对");
+            assertThat(jdbc.queryForObject("SELECT version FROM sales_records WHERE id=?", Long.class, record))
+                    .isEqualTo(preview.body().path("targetVersion").asLong() + 1);
+            assertThat(user.request("GET", root, null, false).raw()).contains("CANCELLED", "EXECUTED", "STALE", "午市核对");
+            var next = Map.of("command", "最新销售记录改成“晚市”");
+            String expired = user.request("POST", root + "/preview", next, true).body().path("id").asString();
+            jdbc.update("UPDATE ai_business_actions SET expires_at=now() WHERE id=?::uuid", expired);
+            assertThat(user.request("POST", root + "/" + expired + "/confirm", null, true)
+                    .body().path("state").asString()).isEqualTo("EXPIRED");
+            String pending = user.request("POST", root + "/preview", next, true).body().path("id").asString();
+            jdbc.update("""
+                    DELETE FROM app_role_permissions WHERE role_id=?
+                    AND permission_id IN (SELECT id FROM app_permissions WHERE code='sales:access')
+                    """, userRoleId);
+            assertThat(user.request("POST", root + "/" + pending + "/confirm", null, true).status()).isEqualTo(403);
+            assertThat(user.request("GET", root, null, false).body().size()).isZero();
+            assertThat(jdbc.queryForObject("SELECT name FROM sales_records WHERE id=?", String.class, record)).isEqualTo("午市核对");
+        }
+    }
+
+    @Test
+    void businessActionsRenameSingleRecordsAndRejectReplacedTargets() throws Exception {
+        grantUserPermission("ai:use");
+        long owner = createAccount("actions-records@example.com", userRoleId);
+        long account = queueAccount(owner, "store-a");
+        String root = "/manyibao-accounts/" + account;
+        String actions = root + "/ai/actions/";
+        String day = "2026-03-01";
+        demandSample(owner, account, day, day, 1, 100);
+        jdbc.update("""
+                INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'报废','2026-03-01','2026-03-01',1,1,'{"sources":[]}')
+                """, owner, account);
+        configureInventoryGateway();
+        try (Browser user = new Browser()) {
+            user.login("actions-records@example.com");
+            createHistoryLedger(user, root);
+            for (String module : List.of("要货记录", "报废记录", "盘点台账")) {
+                var command = Map.of("command", "请将最新的" + module + "更名为“已核对”");
+                var preview = user.request("POST", actions + "preview", command, true);
+                assertThat(preview.status()).as(module + preview.raw()).isEqualTo(200);
+                var result = user.request("POST", actions + preview.body().path("id").asString() + "/confirm", null, true);
+                assertThat(result.body().path("state").asString()).as(module + result.raw()).isEqualTo("EXECUTED");
+                assertThat(user.request("POST", actions + "preview", command, true).status()).isEqualTo(400);
+            }
+            var rename = Map.of("command", "把最新要货记录改名为“夜班”");
+            String id = user.request("POST", actions + "preview", rename, true).body().path("id").asString();
+            demandSample(owner, account, day, day, 2, 100);
+            assertThat(user.request("POST", actions + id + "/confirm", null, true)
+                    .body().path("state").asString()).isEqualTo("STALE");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM demand_records WHERE account_id=? AND name='夜班'",
+                    Integer.class, account)).isZero();
+        }
+    }
+
+    @Test
+    void businessActionsCanDismissAndRestoreOnlyTheCurrentSalesAlert() throws Exception {
+        long owner = createAccount("actions-alert@example.com", userRoleId);
+        long account = queueAccount(owner, "actions-alert");
+        grantUserPermission("ai:use");
+        for (int i = 1; i <= 5; i++) {
+            String day = "2026-03-0" + i;
+            salesSample(owner, account, day, day, i, i == 5 ? 500 : 100);
+        }
+        String root = "/manyibao-accounts/" + account + "/ai";
+        try (Browser user = new Browser()) {
+            user.login("actions-alert@example.com");
+            assertThat(user.request("POST", root + "/alerts/scan", null, true).status()).isEqualTo(200);
+            for (String command : List.of("把净销量预警标记为误报", "撤销净销量预警的误报标记")) {
+                var preview = user.request("POST", root + "/actions/preview", Map.of("command", command), true);
+                assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+                var result = user.request("POST", root + "/actions/" + preview.body().path("id").asString() + "/confirm", null, true);
+                assertThat(result.body().path("state").asString()).as(result.raw()).isEqualTo("EXECUTED");
+                assertThat(jdbc.queryForObject("SELECT state FROM ai_operating_alerts WHERE account_id=? AND module='sales'",
+                        String.class, account)).isEqualTo(command.startsWith("撤销") ? "ACTIVE" : "DISMISSED");
+            }
+        }
+    }
+
+    @Test
+    void knowledgeIsPrivateVersionedAndExpiredOrDeletedSourcesAreNotSearchable() throws Exception {
+        long owner = createAccount("knowledge@example.com", userRoleId);
+        createAccount("stranger-kb@example.com", userRoleId);
+        long account = queueAccount(owner, "kb-east");
+        long west = queueAccount(owner, "kb-west");
+        String root = "/manyibao-accounts/" + account + "/ai/knowledge";
+        String other = "/manyibao-accounts/" + west + "/ai/knowledge";
+        String question = "如何交接班";
+        var request = Map.of("question", question);
+        var doc = Map.of("title", "门店交接制度", "source", "值班手册第3页", "content", "每日检查。\n交接班时双方签字。");
+        try (Browser member = new Browser(); Browser stranger = new Browser()) {
+            member.login("knowledge@example.com");
+            stranger.login("stranger-kb@example.com");
+            assertThat(member.request("GET", root, null, false).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(member.request("POST", root, doc, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", root, doc, true).status()).isEqualTo(201);
+            var first = member.request("POST", root + "/query", request, true);
+            assertThat(first.status()).as(first.raw()).isEqualTo(200);
+            var citation = first.body().path("citations").get(0);
+            assertThat(citation.path("line").asInt()).isEqualTo(2);
+            assertThat(citation.path("source").asString()).isEqualTo("值班手册第3页");
+            String suffix = "/" + citation.path("id").asString();
+            var confirmed = Map.of("question", question, "fingerprint", first.body().path("fingerprint").asString());
+            assertThat(member.request("POST", root + "/query", confirmed, true).status()).isEqualTo(200);
+            assertThat(stranger.request("POST", root + "/query", request, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", other + "/query", request, true).raw()).doesNotContain("签字").contains("没有找到");
+            assertThat(member.request("DELETE", other + suffix + "?version=1", null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "/query", Map.of("question", "外卖包装"), true).raw())
+                    .doesNotContain("签字").contains("没有找到");
+            var revised = Map.of("title", "交接制度", "source", "手册", "content", "交接班填写记录表",
+                    "expiresOn", "2020-01-01", "version", 1);
+            assertThat(member.request("PUT", root + suffix, revised, true).status()).isEqualTo(204);
+            assertThat(member.request("PUT", root + suffix, revised, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "/query", confirmed, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "/query", request, true).raw()).contains("没有找到").doesNotContain("记录表");
+            assertThat(member.request("GET", root, null, false).body().get(0).path("version").asInt()).isEqualTo(2);
+            assertThat(member.request("DELETE", root + suffix + "?version=1", null, true).status()).isEqualTo(409);
+            assertThat(member.request("DELETE", root + suffix + "?version=2", null, true).status()).isEqualTo(204);
+            assertThat(member.request("GET", root, null, false).body().size()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_conversations WHERE owner_id=?", Integer.class, owner)).isZero();
+        }
+    }
+
+    @Test
+    void comparisonScopesAllStoresAndKeepsPricesAndReportsOutOfHistory() throws Exception {
+        long owner = createAccount("compare-stores@example.com", userRoleId);
+        long other = createAccount("compare-other@example.com", userRoleId);
+        long first = queueAccount(owner, "private-east");
+        long second = queueAccount(owner, "private-west");
+        long third = queueAccount(owner, "private-south");
+        long foreign = queueAccount(other, "private-foreign");
+        String url = "/ai/store-comparison";
+        String start = "2026-03-01", end = "2026-03-02";
+        salesSample(owner, first, start, end, 1, 999);
+        salesSample(owner, first, start, end, 2, 0);
+        salesSample(owner, second, start, end, 1, 21);
+        salesSample(owner, third, start, start, 2, 80);
+        salesSample(other, foreign, start, end, 1, 950);
+        demandSample(owner, first, start, end, 2, 100);
+        demandSample(owner, second, start, end, 1, 70);
+        var body = new java.util.HashMap<String, Object>();
+        body.put("start", start);
+        body.put("end", end);
+        body.put("module", "sales");
+        body.put("accounts", List.of(first, second, third));
+        body.put("explain", true);
+        try (Browser user = new Browser()) {
+            user.login("compare-stores@example.com");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(user.request("POST", url, body, false).status()).isEqualTo(403);
+            var result = user.request("POST", url, body, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            var row = result.body().path("summary").path("rows").get(0);
+            assertThat(row.path("coverage").asInt()).isEqualTo(2);
+            assertThat(row.path("median").asString()).isEqualTo("10.5");
+            assertThat(row.path("points").get(0).path("delta").asString()).isEqualTo("-10.5");
+            assertThat(row.path("points").get(2).path("value").isNull()).isTrue();
+            assertThat(result.raw()).contains("缺少完整同期销售").doesNotContain("私人备注", "private-east", "conversationId");
+            body.put("accounts", List.of(first, foreign));
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(404);
+            body.put("accounts", List.of(first, first));
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(400);
+            body.put("accounts", List.of(first, second));
+            body.put("module", "inventory");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(400);
+            body.put("module", "scrap");
+            assertThat(user.request("POST", url, body, true).body().path("summary").path("rows").size()).isZero();
+            body.put("module", "demand");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+            grantUserPermission("goods:price:view");
+            var prices = user.request("POST", url, body, true);
+            assertThat(prices.status()).as(prices.raw()).isEqualTo(200);
+            assertThat(prices.body().path("summary").path("rows").get(0).path("median").asString()).isEqualTo("60");
+            assertThat(prices.body().path("analysis").asString()).isEmpty();
+            assertThat(prices.raw()).doesNotContain("secret-supplier", "secret-id");
+            for (String permission : List.of("goods:price:view", "sales:access")) {
+                jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                        + "(SELECT id FROM app_permissions WHERE code=?)", userRoleId, permission);
+                assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+                body.put("module", "sales");
+            }
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_conversations WHERE owner_id=?", Integer.class, owner)).isZero();
+            verifyNoInteractions(salesClient, demandGateway);
+        }
+    }
+
+    @Test
+    void operatingAlertsMergeRecoverAndRespectStoreAndPriceAccess() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("alerts@example.com", userRoleId);
+        long account = queueAccount(owner, "alert-store");
+        long other = queueAccount(owner, "elsewhere");
+        String root = "/manyibao-accounts/" + account + "/ai/alerts/";
+        for (int i = 1; i <= 5; i++) {
+            String day = "2026-03-0" + i;
+            salesSample(owner, account, day, day, i, i == 5 ? 170 : 100);
+            demandSample(owner, account, day, day, 1, i == 5 ? 9876 : 1234);
+        }
+        salesSample(owner, account, "2026-03-05", "2026-03-05", 0, 999);
+        salesSample(owner, account, "2026-03-02", "2026-03-04", 8, 888);
+        try (Browser member = new Browser()) {
+            member.login("alerts@example.com");
+            var first = member.request("POST", root + "scan", null, true);
+            assertThat(first.status()).as(first.raw()).isEqualTo(200);
+            var sale = first.body().get(0).path("alerts").get(0);
+            assertThat(sale.path("evidence").path("baseline").asString()).isEqualTo("100");
+            assertThat(sale.path("evidence").path("current").path("value").asString()).isEqualTo("170");
+            var id = sale.path("id").asString();
+            var price = first.body().get(2).path("alerts").get(0);
+            assertThat(price.path("evidence").path("current").path("value").asString()).isEqualTo("9876");
+            assertThat(jdbc.queryForObject("SELECT evidence::text FROM ai_operating_alerts WHERE module='demand' AND owner_id=?",
+                    String.class, owner)).doesNotContain("\"9876\"", "\"1234\"");
+            String explain = root + price.path("id").asString() + "/explain?version=0";
+            var result = member.request("POST", explain, null, true);
+            assertThat(result.status()).isEqualTo(200);
+            assertThat(result.raw()).contains("标准进价").doesNotContain("9876", "1234", "secret-supplier");
+            assertThat(member.request("POST", root + "scan", null, true).body()).isEqualTo(first.body());
+            String feedback = id + "/feedback?version=0&dismiss=true";
+            assertThat(member.request("POST", "/manyibao-accounts/" + other + "/ai/alerts/" + feedback,
+                    null, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", root + feedback, null, true).status()).isEqualTo(204);
+            assertThat(member.request("POST", root + feedback, null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", root + "scan", null, true).raw()).contains("DISMISSED");
+            assertThat(member.request("POST", root + id + "/feedback?version=1&dismiss=false", null, true).status()).isEqualTo(204);
+            salesSample(owner, account, "2026-03-06", "2026-03-06", 6, 100);
+            var recovered = member.request("POST", root + "scan", null, true).body().get(0).path("alerts").get(0);
+            assertThat(recovered.path("state").asString()).isEqualTo("RECOVERED");
+            assertThat(recovered.path("id").asString()).isEqualTo(id);
+            salesSample(owner, account, "2026-03-07", "2026-03-07", 7, 30);
+            var reopened = member.request("POST", root + "scan", null, true).body().get(0).path("alerts").get(0);
+            assertThat(reopened.path("direction").asString()).isEqualTo("LOW");
+            assertThat(reopened.path("firstDay").asString()).isEqualTo("2026-03-07");
+            jdbc.update("DELETE FROM sales_records WHERE account_id=? AND end_date='2026-03-07'", account);
+            assertThat(member.request("POST", root + "scan", null, true).body().get(0).path("alerts").get(0)
+                    .path("fresh").asBoolean()).isFalse();
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='goods:price:view')", userRoleId);
+            assertThat(member.request("POST", root + "scan", null, true).raw()).doesNotContain("标准进价", "9876");
+            assertThat(member.request("POST", root + price.path("id").asString() + "/explain?version=0",
+                    null, true).status()).isEqualTo(403);
+        }
+    }
+
+    @Test
+    void demandAnalysisScopesSnapshotsAndKeepsPricesOutOfHistoryAndStreamStart() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("demand-ai@example.com", userRoleId);
+        long account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "").id();
+        long other = businessAccounts.create(owner, "store-b", businessCipher.encrypt(owner, "store-b", "secret"), "").id();
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit,unit_price) VALUES('ai-dm','鸡肉','千克',85.75)");
+        demandSample(owner, account, "2026-03-01", "2026-03-02", 2, 90);
+        demandSample(owner, account, "2026-03-03", "2026-03-03", 1, 999);
+        demandSample(owner, other, "2026-03-02", "2026-03-03", 1, 998);
+        demandSample(owner, account, "2026-03-03", "2026-03-04", 1, 997);
+        long id = demandSample(owner, account, "2026-03-04", "2026-03-05", 4, 216);
+        String root = "/manyibao-accounts/" + account;
+        String path = "/demand/records/" + id + "/analysis";
+        String url = root + path + "?version=0";
+        try (Browser member = new Browser()) {
+            member.login("demand-ai@example.com");
+            assertThat(member.request("POST", "/manyibao-accounts/" + other + path + "?version=0", null, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", root + path + "?version=1", null, true).status()).isEqualTo(409);
+            var first = member.request("POST", url, null, true);
+            assertThat(first.status()).isEqualTo(200);
+            assertThat(first.raw()).contains("2026-03-01 至 2026-03-02", "采购量变化 +2", "本店基期 45，本期 54",
+                    "进价变化 +9（20%）", "共享参考价 85.75").doesNotContain("secret-supplier", "secret-id");
+            String conversation = first.body().path("conversationId").asString();
+            String history = root + "/ai/demand/conversations/" + conversation;
+            assertThat(member.request("GET", history, null, false).raw()).contains("采购量变化")
+                    .doesNotContain("amountReview", "进价变化", "85.75", "secret-supplier");
+            try (var body = member.analysisStream(root + path + "/stream?version=0").body()) {
+                String events = new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                assertThat(events).containsSubsequence("event:start", "采购量变化", "event:done", "85.75");
+                assertThat(events.substring(0, events.indexOf("event:done"))).doesNotContain("amountReview", "进价变化", "85.75");
+            }
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code='goods:price:view')", userRoleId);
+            String follow = url + "&conversationId=" + conversation;
+            var restricted = member.request("POST", follow, null, true);
+            assertThat(restricted.status()).isEqualTo(200);
+            assertThat(restricted.raw()).contains("采购量变化").doesNotContain("amountReview", "进价变化", "85.75");
+            demandSample(owner, account, "2026-03-02", "2026-03-03", 3, 150);
+            assertThat(member.request("POST", follow, null, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM demand_records WHERE id=?", id);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(404);
+            verifyNoInteractions(demandGateway);
+        }
+    }
+
+    @Test
+    void scrapAnalysisSeparatesPricesAndChecksSalesAccessOnHistory() throws Exception {
+        grantUserPermission("ai:use");
+        grantUserPermission("goods:price:view");
+        long owner = createAccount("scrap-ai@example.com", userRoleId);
+        long account = businessAccounts.create(owner, "scrap-ai", businessCipher.encrypt(owner, "scrap-ai", "secret"), "").id();
+        long other = businessAccounts.create(owner, "elsewhere", businessCipher.encrypt(owner, "elsewhere", "secret"), "").id();
+        String snapshot = """
+                {"billCount":1,"lineCount":1,"cachedCount":1,"fetchedCount":0,"goods":[],"sources":[
+                  {"previouslyCached":true,"fetchedAt":"2026-03-02T12:00:00Z",
+                   "info":{"id":"11","billDate":"2026-03-01","status":"approved","reason":"private-reason"},
+                   "lines":[{"id":"22","materialId":"33","code":"scrap-ai-m","name":"鸡肉","unit":"克",
+                             "quantity":"6","price":"7.25","amount":null}]}]}
+                """;
+        long id = jdbc.queryForObject("""
+                INSERT INTO scrap_records(owner_id,account_id,name,start_date,end_date,order_count,line_count,snapshot)
+                VALUES(?,?,'报废','2026-03-01','2026-03-01',1,1,?::jsonb) RETURNING id
+                """, Long.class, owner, account, snapshot);
+        jdbc.update("INSERT INTO catalog_products(code,name) VALUES('private-code','鸡堡')");
+        jdbc.update("INSERT INTO catalog_materials(code,name,standard_unit) VALUES('scrap-ai-m','鸡肉','克')");
+        jdbc.update("INSERT INTO catalog_recipe_lines(product_code,material_code,quantity) VALUES('private-code','scrap-ai-m',2)");
+        salesSample(owner, other, "2026-03-01", "2026-03-01", 4, 500);
+        salesSample(owner, account, "2026-03-01", "2026-03-02", 2, 300);
+        String root = "/manyibao-accounts/" + account;
+        String url = root + "/scrap/records/" + id + "/analysis?version=0";
+        try (Browser member = new Browser()) {
+            member.login("scrap-ai@example.com");
+            assertThat(member.request("POST", url.replace("version=0", "version=1"), null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", url, null, true).raw()).contains("缺少同店同起止日");
+            salesSample(owner, account, "2026-03-01", "2026-03-01", 0, 600);
+            salesSample(owner, account, "2026-03-01", "2026-03-01", 1, 2);
+            var report = member.request("POST", url, null, true);
+            assertThat(report.status()).isEqualTo(200);
+            try (var body = member.analysisStream(url.replace("/analysis?", "/analysis/stream?")).body()) {
+                String events = new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                assertThat(events).containsSubsequence("event:start", "报废率 150%", "event:done", "43.5 元");
+                assertThat(events.substring(0, events.indexOf("event:done"))).doesNotContain("amountReview", "43.5", "7.25");
+            }
+            assertThat(report.raw()).contains("报废率 150%", "异常高值", "43.5 元").doesNotContain("private-reason");
+            String conversation = report.body().path("conversationId").asString();
+            String history = root + "/ai/scrap/conversations/" + conversation;
+            assertThat(member.request("GET", history, null, false).raw()).contains("150%")
+                    .doesNotContain("amountReview", "7.25", "43.5");
+            jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                    + "(SELECT id FROM app_permissions WHERE code IN ('goods:price:view','sales:access'))", userRoleId);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(403);
+            assertThat(member.request("POST", url + "&conversationId=" + conversation, null, true).status()).isEqualTo(409);
+            assertThat(member.request("POST", url, null, true).raw()).contains("无销售权限").doesNotContain("150%", "43.5", "amountReview");
+            jdbc.update("DELETE FROM scrap_records WHERE id=?", id);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(404);
+            verifyNoInteractions(salesClient);
+        }
+    }
+
+    private String salesSample(long owner, long account, String start, String end, int order, int quantity) {
+        return salesSample(owner, account, start, end, order, quantity, "private-code");
+    }
+
+    private String salesSample(long owner, long account, String start, String end, int order, int quantity, String code) {
+        String id = UUID.randomUUID().toString();
+        String raw = """
+                {"status":0,"data":{"columns":[{"id":"item_num"},{"id":"item_name"},{"id":"item_count"}],
+                "rows":[{"item_num":"%s","item_name":"鸡堡","item_count":%d}]}}
+                """.formatted(code, quantity);
+        jdbc.update("""
+                INSERT INTO sales_records(id,owner_id,account_id,start_date,end_date,fetched_at,line_count,name,raw_response_json)
+                VALUES(?,?,?,?::date,?::date,now() + ? * interval '1 day',1,'私人备注',?)
+                """, id, owner, account, start, end, order, raw);
+        return id;
+    }
+
+    @Test
+    void salesAnalysisUsesSelectedAndLatestExactPeriodsAndScopesHistory() throws Exception {
+        long owner = createAccount("sales-ai@example.com", userRoleId);
+        long account = businessAccounts.create(owner, "store-a", businessCipher.encrypt(owner, "store-a", "secret"), "").id();
+        long other = businessAccounts.create(owner, "store-b", businessCipher.encrypt(owner, "store-b", "secret"), "").id();
+        String id = salesSample(owner, account, "2026-03-01", "2026-03-02", 0, 12);
+        salesSample(owner, account, "2026-03-01", "2026-03-02", 1, 500);
+        salesSample(owner, account, "2026-02-27", "2026-02-28", 0, 501);
+        salesSample(owner, account, "2026-02-27", "2026-02-28", 1, 8);
+        salesSample(owner, account, "2026-02-28", "2026-03-01", 2, 502);
+        salesSample(owner, other, "2026-02-27", "2026-02-28", 3, 503);
+        String root = "/manyibao-accounts/" + account;
+        String path = root + "/sales/" + id + "/analysis?version=0";
+        try (Browser member = new Browser()) {
+            member.login("sales-ai@example.com");
+            assertThat(member.request("POST", path, null, true).status()).isEqualTo(403);
+        }
+        grantUserPermission("ai:use");
+        try (Browser member = new Browser()) {
+            member.login("sales-ai@example.com");
+            assertThat(member.request("POST", "/manyibao-accounts/" + other + "/sales/" + id +
+                    "/analysis?version=0", null, true).status()).isEqualTo(404);
+            assertThat(member.request("POST", path.replace("version=0", "version=1"), null, true).status()).isEqualTo(409);
+            var response = member.request("POST", path, null, true);
+            assertThat(response.status()).isEqualTo(200);
+            var facts = response.body().path("facts");
+            assertThat(facts.path("details").toString()).contains("增长率 +50%", "贡献 +4", "2026-02-27")
+                    .doesNotContain("private-code", "私人备注", "503");
+            assertThat(facts.path("metrics").get(5).path("value").asInt()).isEqualTo(2);
+            assertThat(facts.path("metrics").get(6).path("value").asInt()).isEqualTo(1);
+            String conversation = response.body().path("conversationId").asString();
+            String history = root + "/ai/sales/conversations/" + conversation;
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(200);
+            String follow = path + "&conversationId=" + conversation;
+            assertThat(member.request("POST", follow, null, true).status()).isEqualTo(200);
+            salesSample(owner, account, "2026-02-27", "2026-02-28", 4, 0);
+            assertThat(member.request("POST", follow, null, true).status()).isEqualTo(409);
+            jdbc.update("DELETE FROM sales_records WHERE id=?", id);
+            assertThat(member.request("GET", history, null, false).status()).isEqualTo(404);
+            verifyNoInteractions(salesClient);
+        }
+    }
+
+    @Test
     void salesRecordsPersistOriginalJsonRecalculateRecipesAndStayAccountScoped() throws Exception {
         createAccount("sales-owner@example.com",userRoleId);createAccount("sales-other@example.com",userRoleId);
         String product="SALE-P-"+UUID.randomUUID(),material="SALE-M-"+UUID.randomUUID();
@@ -3221,6 +4271,74 @@ class WallaceWhocoolApplicationTests {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog_products WHERE code=?",Integer.class,added)).isEqualTo(1);
             assertThat(owner.request("DELETE","/manyibao-accounts/"+account,null,true).status()).isEqualTo(204);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_records WHERE account_id=?",Integer.class,account)).isZero();
+        }
+    }
+
+    @Test
+    void efficiencyUsesOnlyConfirmedOwnedExactPeriodsAndRechecksPermissions() throws Exception {
+        long owner = createAccount("efficiency@example.com", userRoleId);
+        long other = createAccount("elsewhere-hours@example.com", userRoleId);
+        long account = queueAccount(owner, "hours-store");
+        long foreign = queueAccount(other, "foreign-store");
+        String day = "2026-08-23";
+        salesSample(owner, account, day, "2026-08-24", 1, 700);
+        salesSample(other, foreign, day, day, 2, 900);
+        try (Browser user = new Browser(); Browser stranger = new Browser()) {
+            user.login("efficiency@example.com");
+            stranger.login("elsewhere-hours@example.com");
+            var created = user.uploadHours(WorkHoursFixtures.simple(), "隐私.xlsx", "", true);
+            String url = "/work-hours/" + created.body().path("record").path("id").asString() + "/ai/efficiency";
+            var body = new java.util.HashMap<String, Object>();
+            body.put("version", 0);
+            body.put("explain", false);
+            body.put("confirmed", false);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(stranger.request("POST", url, body, true).status()).isEqualTo(404);
+            var base = user.request("POST", url, body, true);
+            assertThat(base.status()).as(base.raw()).isEqualTo(200);
+            assertThat(base.raw()).contains("配对工时 4.75", "不计算人效").doesNotContain("员工甲", "测试部门", "隐私", "001234");
+            body.put("accountId", account);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(400);
+            body.put("confirmed", true);
+            assertThat(user.request("POST", url, body, true).raw()).contains("没有完整同期");
+            body.put("accountId", foreign);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(404);
+            body.put("accountId", account);
+            var early = salesSample(owner, account, day, day, 1, 500);
+            jdbc.update("UPDATE sales_records SET fetched_at='2026-08-23T15:59:00Z' WHERE id=?", early);
+            assertThat(user.request("POST", url, body, true).raw()).contains("不计算人效");
+            var source = salesSample(owner, account, day, day, 2, 95);
+            body.put("explain", true);
+            var result = user.request("POST", url, body, true);
+            assertThat(result.raw()).contains(source, "人效 20 件/工时").doesNotContain("鸡堡", "私人备注", "员工甲");
+            var date = LocalDate.parse(day);
+            var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "本人", "前台", "001234567890123456789");
+            var night = new ScheduleModels.Shift(UUID.randomUUID().toString(), "夜班", "22:00", "03:00", 15, "green");
+            var cell = new ScheduleModels.Cell(employee.id(), date, List.of(night.id()), false, "私密");
+            var content = new ScheduleModels.Content(List.of(employee), List.of(night), List.of(cell), "");
+            var plan = user.request("POST", "/schedules", new ScheduleModels.Create("私密", date, date, content), true);
+            String id = plan.body().path("record").path("id").asString();
+            body.put("scheduleId", id);
+            body.put("scheduleVersion", 0);
+            body.put("explain", false);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(409);
+            var save = new ScheduleModels.Save("私密", 0L, "PUBLISHED", content);
+            assertThat(user.request("PUT", "/schedules/" + id, save, true).status()).isEqualTo(200);
+            body.put("scheduleVersion", 1);
+            assertThat(user.request("POST", url, body, true).raw()).contains("同期计划 4.75", "已配对出勤人日")
+                    .doesNotContain("私密", "本人", "001234", "前台");
+            for (var permission : List.of("schedules:access", "sales:access")) {
+                jdbc.update("DELETE FROM app_role_permissions WHERE role_id=? AND permission_id IN "
+                        + "(SELECT id FROM app_permissions WHERE code=?)", userRoleId, permission);
+                assertThat(user.request("POST", url, body, true).status()).isEqualTo(403);
+                body.remove("scheduleId");
+                body.remove("scheduleVersion");
+            }
+            body.remove("accountId");
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(200);
+            body.put("version", 1);
+            assertThat(user.request("POST", url, body, true).status()).isEqualTo(409);
         }
     }
 
@@ -3337,6 +4455,39 @@ class WallaceWhocoolApplicationTests {
             assertThat(first.path("items").get(0).path("id")).isNotEqualTo(second.path("items").get(0).path("id"));
             jdbc.update("DELETE FROM app_users WHERE id=?", ownerId);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM work_hours_records", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void schedulePreviewRequiresBothPermissionsAndNeverPublishes() throws Exception {
+        createAccount("plan.owner@example.com", userRoleId);
+        createAccount("plan.other@example.com", userRoleId);
+        var date = LocalDate.of(2026, 11, 2);
+        var employee = new ScheduleModels.Employee(UUID.randomUUID().toString(), "员工甲", "前台", "01");
+        var shift = new ScheduleModels.Shift(UUID.randomUUID().toString(), "早班", "08:00", "16:00", 60, "green");
+        var content = new ScheduleModels.Content(List.of(employee), List.of(shift), List.of(), "私人备注");
+        try (Browser owner = new Browser(); Browser other = new Browser()) {
+            owner.login("plan.owner@example.com");
+            other.login("plan.other@example.com");
+            var created = owner.request("POST", "/schedules", new ScheduleModels.Create("试排", date, date, content), true);
+            assertThat(created.status()).as(created.raw()).isEqualTo(201);
+            String root = "/schedules/" + created.body().path("record").path("id").asString();
+            var request = Map.of("version", 0, "date", date, "explain", false, "restMinutes", 600, "needs", List.of(
+                    Map.of("position", "前台", "shiftId", shift.id(), "count", 2, "available", List.of(employee.id()))));
+            String path = root + "/ai/plan";
+            assertThat(owner.request("POST", path, request, true).status()).isEqualTo(403);
+            grantUserPermission("ai:use");
+            assertThat(other.request("POST", path, request, true).status()).isEqualTo(404);
+            var result = owner.request("POST", path, request, true);
+            assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            assertThat(result.body().path("draft").path("additions").size()).isOne();
+            assertThat(result.raw()).doesNotContain("私人备注", "员工甲");
+            var saved = owner.request("GET", root, null, false);
+            assertThat(saved.body().path("content").path("cells").size()).isZero();
+            assertThat(saved.body().path("record").path("version").asLong()).isZero();
+            var save = new ScheduleModels.Save("试排", 0L, "DRAFT", content);
+            assertThat(owner.request("PUT", root, save, true).status()).isEqualTo(200);
+            assertThat(owner.request("POST", path, request, true).status()).isEqualTo(409);
         }
     }
 

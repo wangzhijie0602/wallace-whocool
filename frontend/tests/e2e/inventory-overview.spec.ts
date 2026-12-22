@@ -1496,8 +1496,11 @@ for (const width of [1280, 320]) {
       const result = {
         facts: { period: ledger.inventoryDate, metrics: ['物料行数', '负差异', '正差异', '无法计算']
           .map((label, i) => ({ label, value: [12, 2, 1, 0][i] })),
+        review: { basis: '盘点日 2026-07-31 → 2026-08-31 → 2026-09-30。与上期可比 10 行，其中 1 行需复核。', signals: ['鸡肉A（千克）· 连续 3 期负差异，突变（幅度至少翻倍），调整后差异 -1 → -2 → -5'],
+          checks: ['按报废单核对报废数量，调整后差异已加回报废，不再扣减。'] },
         details: ['鸡肉A · 应存 90千克，调整后现存 83千克，报废 2千克，调整后差异 -5千克'] },
         conversationId,
+        amountReview: ['鸡肉A · -5千克 × 2.25 元/千克（手填价）= -11.25 元'],
         analysis: calls === 3 ? '追问结果，先核对调拨单。' : '主要发现\n鸡肉A 存在负差异。\n建议核对\n请复核调拨记录和实际盘点数。', notice: '', retryable: false,
       }
       return route.fulfill({ contentType: 'text/event-stream', body:
@@ -1509,14 +1512,23 @@ for (const width of [1280, 320]) {
     await trigger.click()
     const dialog = page.getByRole('dialog', { name: '盘点差异分析' })
     await expect(dialog).toContainText('不会发送账号')
+    await expect(dialog.getByText(/最多扣 2 次额度/)).toBeVisible()
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('inventory-quota.png'), animations: 'disabled' })
     await expect(dialog).toContainText('保留 30 天')
     expect(calls).toBe(0)
     await dialog.getByRole('button', { name: '开始分析' }).click()
     await expect(dialog.getByRole('alert')).toContainText('分析服务繁忙')
     await dialog.getByRole('button', { name: '重试' }).click()
     await expect(dialog).toContainText('请复核调拨记录')
+    await expect(dialog).toContainText('连续 3 期负差异')
+    await expect(dialog).toContainText('-11.25 元')
+    await expect(dialog).toContainText('不再扣减')
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath('inventory-ai.png'), animations: 'disabled' })
+    await dialog.getByText(/-11.25 元/).scrollIntoViewIfNeeded()
+    await expect(dialog.getByText(/-11.25 元/)).toBeInViewport()
+    await page.screenshot({ path: info.outputPath('inventory-amount.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: '追问核对步骤' }).click()
     await expect(dialog).toContainText('先核对调拨单')
     await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()

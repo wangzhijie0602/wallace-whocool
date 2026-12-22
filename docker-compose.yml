@@ -23,6 +23,7 @@ services:
       MANYIBAO_PROXY_API_URL: ${MANYIBAO_PROXY_API_URL:?请在 .env 中填写快代理提取链接 MANYIBAO_PROXY_API_URL}
       DEEPSEEK_ENABLED: ${DEEPSEEK_ENABLED:-true}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      AI_DAILY_CALL_LIMIT: ${AI_DAILY_CALL_LIMIT:-100}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-pro}
     extra_hosts:
       - host.docker.internal:host-gateway

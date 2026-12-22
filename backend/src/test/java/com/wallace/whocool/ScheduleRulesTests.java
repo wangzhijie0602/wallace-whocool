@@ -2,6 +2,9 @@ package com.wallace.whocool;
 
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.service.ScheduleRules;
+import com.wallace.whocool.service.SchedulePlanner;
+import com.wallace.whocool.service.SchedulePlanner.Need;
+import com.wallace.whocool.service.SchedulePlanner.Request;
 import com.wallace.whocool.vo.ScheduleModels.*;
 import java.time.LocalDate;
 import java.util.List;
@@ -16,6 +19,42 @@ class ScheduleRulesTests {
     private final Shift night = new Shift("33333333-3333-4333-8333-333333333333", "夜班", "22:00", "09:00", 60, "purple");
     private Content content(List<Cell> cells) { return new Content(List.of(employee), List.of(day, night), cells, ""); }
     private Cell cell(LocalDate date, Shift shift) { return new Cell(employee.id(), date, List.of(shift.id()), false, ""); }
+
+    private final SchedulePlanner planner = new SchedulePlanner(rules);
+
+    private Detail draft(Content content) {
+        return new Detail(new Summary("id", "草稿", 0, monday, monday.plusDays(6), "DRAFT",
+                content.employees().size(), 0, 0, null, null), content);
+    }
+
+    @Test void reassignsFlexibleStaffWithoutDoubleBookingOrDisclosingNames() {
+        var other = new Employee("44444444-4444-4444-8444-444444444444", "员工乙", "前台", "02");
+        var detail = draft(new Content(List.of(employee, other), List.of(day, night), List.of(), "隐私"));
+        var needs = List.of(new Need("前台", day.id(), 1, List.of(employee.id(), other.id())),
+                new Need("前台", night.id(), 2, List.of(employee.id())));
+        var request = new Request(0L, monday, 600, needs, false);
+        var result = planner.plan(detail, request);
+        assertThat(result.additions()).hasSize(2).contains(cell(monday, night));
+        assertThat(result.coverage().getLast().missing()).isOne();
+        assertThat(planner.facts(request, result).toString()).doesNotContain("员工甲", "员工乙", "前台", "隐私", employee.id());
+        assertThatThrownBy(() -> planner.plan(detail, new Request(0L, monday, 600,
+                List.of(new Need("后厨", day.id(), 1, List.of(employee.id()))), false))).isInstanceOf(ApiException.class);
+    }
+
+    @Test void checksPreviousNightCustomSegmentsRestAndExistingCoverage() {
+        var date = monday.plusDays(1);
+        var need = List.of(new Need("前台", day.id(), 1, List.of(employee.id())));
+        var request = new Request(0L, date, 600, need, false);
+        var prior = new Segment("55555555-5555-4555-8555-555555555555", 1080, 1320, 0, "晚班", "green", "");
+        var detail = draft(content(List.of(new Cell(employee.id(), monday, List.of(), false, "", List.of(prior)))));
+        assertThat(planner.plan(detail, request).additions()).hasSize(1);
+        assertThat(planner.plan(detail, new Request(0L, date, 601, need, false)).additions()).isEmpty();
+        assertThat(planner.plan(draft(content(List.of(cell(monday, night)))), request).coverage().getFirst().blocked()).isOne();
+        assertThat(planner.plan(draft(content(List.of(cell(date, day)))), request).coverage().getFirst().existing()).isOne();
+        var rest = new Cell(employee.id(), date.plusDays(1), List.of(), true, "");
+        var overnight = new Request(0L, date, 0, List.of(new Need("前台", night.id(), 1, List.of(employee.id()))), false);
+        assertThat(planner.plan(draft(content(List.of(rest))), overnight).coverage().getFirst().blocked()).isOne();
+    }
 
     @Test void deductsBreaksAndDistinguishesRestFromUnassigned() {
         var checked = rules.check(monday, monday.plusDays(6), content(List.of(cell(monday, day), new Cell(employee.id(), monday.plusDays(1), List.of(), true, "调休"))));

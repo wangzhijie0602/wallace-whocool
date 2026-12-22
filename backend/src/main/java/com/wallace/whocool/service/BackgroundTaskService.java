@@ -37,11 +37,11 @@ public class BackgroundTaskService {
     public enum Kind {
         DEMAND_SUMMARY("demand"), DEMAND_LEDGER("demand"), SALES("sales"), MARINADE("marinade"),
         INVENTORY_PAGE("inventory"), INVENTORY_SYNC("inventory"), INVENTORY_DETAIL("inventory"), INVENTORY_LEDGER("inventory"),
-        SCRAP_SUMMARY("scrap");
+        SCRAP_SUMMARY("scrap"), AI_DAILY("ai");
 
         private final String permission;
 
-        Kind(String module) { this.permission = module + ":access"; }
+        Kind(String module) { this.permission = "ai".equals(module) ? "ai:use" : module + ":access"; }
     }
 
     public record DateRange(LocalDate startDate, LocalDate endDate) { }
@@ -49,7 +49,7 @@ public class BackgroundTaskService {
     public record Result(JsonNode value, ApiException failure) { }
     public record Notice(String id, long accountId, Kind kind, String status, OffsetDateTime createdAt,
                          OffsetDateTime finishedAt, boolean unread, String error, Long documentId, String ledgerId,
-                         String ledgerName, String storeName) { }
+                         String ledgerName, String storeName, String businessDay) { }
     public record Job(UUID id, UUID token, long owner, long account, Kind kind, String request, String status,
                        String result, String resultRef, int errorStatus, String errorCode, String errorMessage) { }
     private record Output(Object value, String reference) {
@@ -59,6 +59,7 @@ public class BackgroundTaskService {
     private static final int MAX_ACTIVE_TASKS_PER_ACCOUNT = 8;
     private static final int NOTICE_LIMIT = 50;
     private static final Logger log = LoggerFactory.getLogger(BackgroundTaskService.class);
+    private final DailyReportService daily;
     private final BackgroundTaskMapper mapper;
     private final JsonMapper json;
     private final AccessService users;
@@ -82,9 +83,10 @@ public class BackgroundTaskService {
             ManyibaoAccountMapper accounts, DemandSummaryService demand, SalesService sales,
             MarinadeService marinade, InventoryService inventory, ScrapService scrap, BackgroundTaskEvents events,
             DemandRecordService demandRecords, ScrapRecordService scrapRecords, SalesRecordService salesRecords,
-            BackgroundTaskMetrics metrics, @Value("${app.background-tasks.workers:4}") int workers,
+            BackgroundTaskMetrics metrics, DailyReportService daily, @Value("${app.background-tasks.workers:4}") int workers,
             @Value("${app.background-tasks.max-active:128}") int maxActive) {
         if (maxActive < 1) throw new IllegalArgumentException("后台活动任务上限必须为正整数");
+        this.daily = daily;
         this.maxActive = maxActive;
         this.metrics = metrics;
         // 队列只存一个唤醒信号。饱和时合并重复信号，业务任务始终留在数据库，空闲线程会继续领取。
@@ -114,10 +116,32 @@ public class BackgroundTaskService {
      */
     @Transactional
     public Accepted submit(long owner, long account, Kind kind, Object request) {
+        return enqueue(owner, account, kind, request, false);
+    }
+
+    /** 按营业日复用已有回执。失败后手动提交可重跑，成功后仅显式更新才重新生成。 */
+    @Transactional
+    public Accepted submitDaily(long owner, long account, LocalDate day, boolean refresh) {
+        return enqueue(owner, account, Kind.AI_DAILY, day.toString(), refresh);
+    }
+
+    private Accepted enqueue(long owner, long account, Kind kind, Object request, boolean refresh) {
         if (accounts.lock(owner, account) == null) throw missing();
         String payload = json.writeValueAsString(request);
-        var existing = mapper.activeId(owner, account, kind.name(), payload);
-        if (existing != null) return new Accepted(existing);
+        UUID reuse = null;
+        if (kind == Kind.AI_DAILY) {
+            if (!DailyReportService.allowed(access.findUserPermissions(owner))) throw forbidden();
+            var existing = mapper.dailyTask(owner, account, payload);
+            if (existing != null) {
+                if (!"FAILED".equals(existing.status()) && !(refresh && "SUCCEEDED".equals(existing.status()))) {
+                    return new Accepted(existing.id());
+                }
+                reuse = existing.id();
+            }
+        } else {
+            var existing = mapper.activeId(owner, account, kind.name(), payload);
+            if (existing != null) return new Accepted(existing);
+        }
 
         Integer active = mapper.activeCount(account);
         if (active != null && active >= MAX_ACTIVE_TASKS_PER_ACCOUNT)
@@ -129,8 +153,9 @@ public class BackgroundTaskService {
             metrics.reject();
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_CAPACITY_FULL", "系统后台任务已满，请稍后再试");
         }
-        UUID id = UUID.randomUUID();
-        mapper.submit(id, owner, account, kind.name(), payload);
+        UUID id = reuse == null ? UUID.randomUUID() : reuse;
+        if (reuse == null) mapper.submit(id, owner, account, kind.name(), payload);
+        else if (mapper.requeueDaily(id) != 1) throw missing();
         // 提交后才能从其他连接看见新任务。回滚时无需唤醒，定时扫描负责进程重启后的恢复。
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -167,7 +192,7 @@ public class BackgroundTaskService {
     private List<String> visibleKinds(long owner) {
         var permissions = access.findUserPermissions(owner);
         return Arrays.stream(Kind.values())
-                .filter(kind -> permissions.contains(kind.permission))
+                .filter(kind -> kind == Kind.AI_DAILY ? DailyReportService.allowed(permissions) : permissions.contains(kind.permission))
                 .map(Kind::name)
                 .toList();
     }
@@ -195,6 +220,10 @@ public class BackgroundTaskService {
         Job task = mapper.find(id, owner);
         if (task == null) throw missing();
         checkPermission(task);
+        if (task.kind() == Kind.AI_DAILY && "SUCCEEDED".equals(task.status())) {
+            var report = json.readValue(task.result(), DailyReportService.Report.class);
+            if (!DailyReportService.readable(report, access.findUserPermissions(owner))) throw forbidden();
+        }
         return switch (task.status()) {
             case "SUCCEEDED" -> new Result(task.result() == null ? linkedResult(task) : json.readTree(task.result()), null);
             case "FAILED" -> new Result(null, new ApiException(HttpStatus.valueOf(task.errorStatus()), task.errorCode(), task.errorMessage()));
@@ -306,6 +335,7 @@ public class BackgroundTaskService {
     private Output execute(Job task) {
         long owner = task.owner(), account = task.account();
         return switch (task.kind()) {
+            case AI_DAILY -> new Output(daily.generate(owner, account, LocalDate.parse(json.readValue(task.request(), String.class))));
             case DEMAND_SUMMARY -> {
                 var saved = demand.snapshotAndSave(owner, account, ids(task));
                 yield new Output(saved.snapshot(), saved.recordId().toString());
@@ -352,8 +382,14 @@ public class BackgroundTaskService {
     }
 
     private void checkPermission(Job task) {
-        if (!users.requireUser(task.owner()).enabled() || !access.findUserPermissions(task.owner()).contains(task.kind().permission))
-            throw new ApiException(HttpStatus.FORBIDDEN, "BACKGROUND_TASK_FORBIDDEN", "当前账号无权访问该后台任务");
+        var permissions = access.findUserPermissions(task.owner());
+        boolean allowed = task.kind() == Kind.AI_DAILY ? DailyReportService.allowed(permissions)
+                : permissions.contains(task.kind().permission);
+        if (!users.requireUser(task.owner()).enabled() || !allowed) throw forbidden();
+    }
+
+    private ApiException forbidden() {
+        return new ApiException(HttpStatus.FORBIDDEN, "BACKGROUND_TASK_FORBIDDEN", "当前账号无权访问该后台任务");
     }
 
 

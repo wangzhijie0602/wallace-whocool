@@ -1,7 +1,7 @@
 import { http } from './http'
 import { inventoryLedgerPath } from './inventory'
 
-export type AnalysisKind = 'inventory' | 'marinade'
+export type AnalysisKind = 'inventory' | 'marinade' | 'sales' | 'scrap' | 'demand' | 'correlation'
 
 /** 统计由服务端生成。模型未启用或失败时，analysis 为空，notice 提供原因。 */
 export interface AnalysisReport {
@@ -11,7 +11,11 @@ export interface AnalysisReport {
     period: string
     metrics: { label: string; value: number }[]
     details: string[]
+    /** 仅跨月盘点分析包含此字段。 */
+    review?: { basis: string; signals: string[]; checks: string[] }
   }
+  /** 仅本次有查看单价权限的盘点、报废或进货终态返回，不进历史。 */
+  amountReview?: string[]
   analysis: string
   notice: string
   retryable: boolean
@@ -51,9 +55,15 @@ async function* events(body: ReadableStream<Uint8Array>) {
 /** 使用带 CSRF 的 POST 读取事件流。仅结束事件确认最终内容，中断时不自动重发模型请求。 */
 export async function analyzeRecord(kind: AnalysisKind, accountId: number, id: string, version: number,
   signal: AbortSignal, progress: (report: AnalysisReport) => void, conversationId?: string) {
-  const path = kind === 'inventory'
-    ? inventoryLedgerPath(accountId, id)
-    : `/manyibao-accounts/${accountId}/sales/marinade/${id}`
+  const root = `/manyibao-accounts/${accountId}`
+  const path = {
+    correlation: `${inventoryLedgerPath(accountId, id)}/correlation`,
+    inventory: inventoryLedgerPath(accountId, id),
+    sales: `${root}/sales/${id}`,
+    marinade: `${root}/sales/marinade/${id}`,
+    demand: `${root}/demand/records/${id}`,
+    scrap: `${root}/scrap/records/${id}`,
+  }[kind]
   const { data } = await http.post<ReadableStream<Uint8Array>>(`${path}/analysis/stream`, undefined, {
     params: { version, conversationId }, signal, timeout: 55000, adapter: 'fetch', responseType: 'stream',
     headers: { Accept: 'text/event-stream, application/json' },

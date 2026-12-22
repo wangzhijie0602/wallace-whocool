@@ -4,6 +4,7 @@ import com.wallace.whocool.entity.InventoryDocument;
 import com.wallace.whocool.entity.InventoryLedger;
 import com.wallace.whocool.vo.InventoryModels;
 import java.util.List;
+import java.time.LocalDate;
 import org.apache.ibatis.annotations.*;
 
 @Mapper
@@ -55,6 +56,18 @@ public interface InventoryMapper {
 
     @Select("SELECT " + LEDGER + " FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
     InventoryLedger ledger(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);
+    /** 前两个月各取一份同店月盘。先选最近盘点日，同日多份以最后更新者为准，禁止跨账号补齐。 */
+    @Select("""
+            SELECT DISTINCT ON (date_trunc('month', inventory_date::timestamp))
+            """ + LEDGER + " " + """
+             FROM inventory_ledgers
+             WHERE owner_id=#{owner} AND account_id=#{account} AND source_store_id=#{store}
+               AND inventory_date >= #{from} AND inventory_date < #{until}
+             ORDER BY date_trunc('month', inventory_date::timestamp) DESC, inventory_date DESC, updated_at DESC, id DESC
+            """)
+    List<InventoryLedger> comparisonLedgers(@Param("owner") long owner, @Param("account") long account,
+            @Param("store") String store, @Param("from") LocalDate from, @Param("until") LocalDate until);
+
     @Select("SELECT id,account_id,document_id,version,created_at,updated_at," + LEDGER_METADATA + " FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} ORDER BY updated_at DESC,id LIMIT #{size} OFFSET #{offset}")
     List<InventoryModels.LedgerSummary> ledgers(@Param("owner") long owner, @Param("account") long account, @Param("size") int size, @Param("offset") long offset);
     @Select("SELECT count(*) FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account}")

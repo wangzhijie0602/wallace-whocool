@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog, ElPagination } from 'element-plus'
-import type { DemandLedger, DemandSummary } from '../types/demand'
+import RecordAnalysis from './RecordAnalysis.vue'
+import type { DemandLedger, DemandSavedRecord, DemandSummary } from '../types/demand'
 import DemandLedgerPanel from './DemandLedgerPanel.vue'
 import { demandReportPageSize } from '../utils/demand'
 import { exportDemandExcel, exportDemandPdf } from '../utils/demand-export'
@@ -11,7 +12,7 @@ import { viewUnitPricePermission } from '../utils/roles'
 
 const auth = useAuthStore()
 const showPrices = computed(() => auth.can(viewUnitPricePermission))
-const props = defineProps<{ accountId?: number; open: boolean; title: string; summary: DemandSummary | null; savedLedger?: DemandLedger | null; ledgerReceipt?: string; fromHistory?: boolean; loading: boolean; error: string }>()
+const props = defineProps<{ record?: DemandSavedRecord; accountId?: number; open: boolean; title: string; summary: DemandSummary | null; savedLedger?: DemandLedger | null; ledgerReceipt?: string; fromHistory?: boolean; loading: boolean; error: string }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const tab = ref<'goods' | 'sources' | 'ledger'>('goods'), search = ref('')
 watch(() => auth.showDebugInfo, enabled => {
@@ -77,6 +78,8 @@ watch(() => props.open, () => {
         <div class="summary-controls">
           <input v-model="search" type="search" aria-label="搜索汇总货物" placeholder="搜索物料编码、名称或单号" />
           <div class="summary-actions">
+            <RecordAnalysis v-if="open && accountId && record" kind="demand" :account-id="accountId"
+              :record="{ id: String(record.id), version: record.version, name: record.name }" />
             <ElButton :loading="exporting === 'excel'" :disabled="exporting !== null" @click="exportSummary('excel')">导出 Excel</ElButton>
             <ElButton :loading="exporting === 'pdf'" :disabled="exporting !== null" @click="exportSummary('pdf')">导出 PDF</ElButton>
           </div>

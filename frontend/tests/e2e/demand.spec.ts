@@ -28,7 +28,7 @@ function delivery(index: number, account = 11): DemandDelivery {
     supplierId: index < 2 || index === 30 ? '1' : '2', supplierName: index < 2 || index === 30 ? '供应商甲' : '供应商乙',
     billType: index < 2 || index === 30 ? 'YQS' : 'DQS' }
 }
-type Options = { fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean; historyReceipt?: string; debug?: boolean }
+type Options = { ai?: boolean; fail?: boolean; failPage?: number; status?: number; duplicate?: boolean; delayed?: boolean; delayedPage?: number; emptyAccounts?: boolean; empty?: boolean; total?: number; summaryFail?: boolean; delayedSummary?: boolean; unmatched?: boolean; reportFail?: boolean; sourceOrder?: string; ledger?: DemandLedger; hidePrices?: boolean; historyReceipt?: string; debug?: boolean }
 async function setup(page: Page, options: Options = {}) {
   if (options.debug) await page.addInitScript(id => localStorage.setItem(`wallace-whocool:show-debug:${id}`, 'true'), user.id)
   let release = () => {}, failed = false, summaryFailed = false, reportFailed = false
@@ -48,7 +48,8 @@ async function setup(page: Page, options: Options = {}) {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api', '')
     if (path === '/auth/me') return route.fulfill({ json: {
       ...user, roles: options.debug ? ['SUPER_ADMIN'] : user.roles, superAdmin: options.debug ?? false,
-      permissions: options.hidePrices ? ['demand:access'] : user.permissions,
+      permissions: [...(options.hidePrices ? ['demand:access'] : user.permissions),
+        ...(options.ai ? ['ai:use', 'inventory:access', 'marinade:access', 'sales:access', 'scrap:access'] : [])],
     } })
     if (path === '/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'csrf' } })
     if (path === '/manyibao-accounts') return route.fulfill({ json: { items: options.emptyAccounts ? [] : accounts, total: options.emptyAccounts ? 0 : 2 } })
@@ -70,6 +71,20 @@ async function setup(page: Page, options: Options = {}) {
       expect(route.request().headers()['x-csrf-token']).toBe('csrf')
       ledgers.push({ account: Number(ledgerMatch[1]), ids: route.request().postDataJSON().deliveryIds })
       return route.fulfill({ json: options.ledger })
+    }
+    if (path === '/manyibao-accounts/11/demand/records/1/analysis/stream') {
+      expect(route.request().headers()['x-csrf-token']).toBe('csrf')
+      expect(url.searchParams.get('version')).toBe('0')
+      const result = {
+        facts: { period: '2026-10-28 至 2026-10-28', topic: '进货分析',
+          metrics: [{ label: '本期货单', value: 1 }, { label: '本期物料', value: 1 },
+            { label: '可比物料', value: 1 }, { label: '规格变化', value: 0 }, { label: '未匹配项', value: 0 }],
+          details: ['鸡肉（千克）：2 → 4，采购量变化 +2（100%）'] },
+        amountReview: ['鸡肉（千克）：本店基期 45，本期 54，进价变化 +9（20%）；共享参考价 85.75'],
+        analysis: url.searchParams.has('conversationId') ? '请核对配送规格' : '鸡肉采购量增加 2 千克',
+        conversationId: 'demand-session', retryable: false,
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body: `event:done\ndata:${JSON.stringify(result)}\n\n` })
     }
     const recordMatch = path.match(/^\/manyibao-accounts\/(\d+)\/demand\/records(?:\/(\d+)(?:\/name)?)?$/)
     if (recordMatch) {
@@ -1180,3 +1195,41 @@ test('reopens saved demand and the original ledger after reload', async ({ page 
   await page.reload()
   await expect(history.getByText('当前门店暂无要货记录')).toBeVisible()
 })
+
+for (const width of [1280, 320]) {
+  test(`要货历史和助手支持进货分析、价格权限与追问（${width}）`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await setup(page, { total: 1, ai: true, hidePrices: width === 320 })
+    await page.goto('/demand?accountId=11&view=fetch&mode=advanced')
+    await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+    await expect(page.getByRole('table', { name: '货物汇总', exact: true })).toContainText('汇总鸡肉')
+    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('tab', { name: '我的要货', exact: true }).click()
+    await page.getByRole('button', { name: '查看记录', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 分析', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '进货与价格分析' })
+    await dialog.getByRole('button', { name: '开始分析' }).click()
+    await expect(dialog).toContainText('采购量变化 +2')
+    if (width === 320) await expect(dialog).not.toContainText('85.75')
+    else {
+      await dialog.getByText('本店采购价与共享参考价').click()
+      await expect(dialog.getByText(/进价变化/)).toBeVisible()
+      await expect(dialog).toContainText('85.75')
+    }
+    await dialog.getByText(/采购量变化 \+2/).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: info.outputPath('demand-analysis.png'), animations: 'disabled' })
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await expect(dialog).toBeHidden()
+    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 助手' }).click()
+    const drawer = page.getByRole('dialog', { name: 'AI 助手' })
+    await expect(drawer.getByRole('button', { name: '进货价格' })).toHaveAttribute('aria-pressed', 'true')
+    await drawer.getByText(/2026-10-28 要货/).click()
+    await drawer.getByRole('button', { name: '开始分析' }).click()
+    await drawer.getByRole('button', { name: '追问核对步骤' }).click()
+    await expect(drawer).toContainText('请核对配送规格')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('demand-assistant.png'), animations: 'disabled' })
+  })
+}

@@ -238,7 +238,8 @@ test('会话查询缓慢时仍能切换两个管理页面，并合并重复查�
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '门店工作台', exact: true })).toBeVisible()
     const administration = await openNavigationMenu(page, '网站管理')
-    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理'])
+    // 此处模拟超级管理员，网站管理还应显示仅该角色可见的 AI 调用设置。
+    await expect(administration.getByRole('menuitem')).toHaveText(['用户管理', '角色管理', 'AI 调用设置'])
     await administration.getByRole('menuitem', { name: '用户管理', exact: true }).press('Enter')
     await expect(page).toHaveURL('/users', { timeout: 1500 })
     await expect(

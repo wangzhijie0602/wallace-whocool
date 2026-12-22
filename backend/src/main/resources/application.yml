@@ -50,6 +50,7 @@ app:
   analysis:
     enabled: ${DEEPSEEK_ENABLED:true}
     api-key: ${DEEPSEEK_API_KEY:}
+    daily-call-limit: ${AI_DAILY_CALL_LIMIT:100}
     model: ${DEEPSEEK_MODEL:deepseek-v4-pro}
   manyibao:
     base-url: https://mobile.whocool.cn
