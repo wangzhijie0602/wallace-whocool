@@ -88,7 +88,7 @@ Docker 镜像使用 Java 21 多阶段构建，运行时以普通用户启动 JVM
 
 ## 测试和构建
 
-集成测试使用真实 PostgreSQL；指定 `TEST_DATABASE_URL` 后创建随机 `auth_it_…` schema，自动迁移并执行真实 HTTP 请求。
+默认 `test` 任务的集成测试使用真实 PostgreSQL。指定 `TEST_DATABASE_URL` 后创建随机 `auth_it_…` schema，自动迁移并执行真实 HTTP 请求。
 测试最后只删除它自己创建的 schema，不清理 public 下的业务数据。测试账号需要具有创建 schema 的权限。
 
 ```powershell
@@ -99,11 +99,20 @@ $env:TEST_DATABASE_PASSWORD = 'your-test-database-password'
 .\gradlew.bat clean build
 ```
 
-未设置 `TEST_DATABASE_URL` 时，数据库集成测试跳过；不能把跳过视为认证流程通过。
+未设置 `TEST_DATABASE_URL` 时，默认任务的 PostgreSQL 集成测试跳过，不能把跳过视为认证流程通过。
 CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测试。
 
 覆盖注册接口禁用且不写入账号、登录错误和会话轮换、CSRF、权限越权、已有会话上的授权撤销、封禁后的会话删除、超级管理员保护、管理员层级、自助资料与密码维护和参数校验。注册禁用验证携带有效 CSRF，覆盖匿名、普通用户、ADMIN 和 SUPER_ADMIN。最新验证状态见用户模块说明，不将未执行的数据库用例记为通过。
 报告位于 `build/reports/tests/test/index.html`。构建输出位于 `build/libs/`。
+
+### MySQL 隔离集成测试
+
+在安全环境中注入上文的 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER`、`MYSQL_DEV_PASSWORD` 后执行 `./gradlew mysqlIntegrationTest`。此任务独立于 `test`，只接受 `wallace-whocool-dev` 和 MySQL 8.4。缺少凭据会报错。可用 `--tests '*MysqlApplicationTests'` 或 `--tests '*MysqlMigrationTests'` 分开运行。报告位于 `build/reports/tests/mysqlIntegrationTest/index.html`。
+
+- 应用测试复用 99 项业务场景，启动随机回环端口并使用真实会话、事务与任务线程。每项重新初始化用户和业务样本。模型和上游使用测试替身。
+- 16 项迁移测试验证 MySQL 合并基线。在 V2 写入合成样本，依次应用后续脚本，每项断言结束后回滚。PostgreSQL 独有的历史回填、触发器和工作簿导入仍由原库测试验证。
+- 两个测试类分别在 dev 创建随机 `it_<16位十六进制>_` 前缀的独立表和视图。测试按版本读取 MySQL SQL 脚本并替换标识符，不使用已有业务表或 Flyway 历史。脚本执行器只支持当前简单 DDL 和种子语句，新增迁移语法时须同步核对隔离规则。Flyway 校验由 `migrateMysqlDev` 单独负责。
+- 测试结束按创建顺序逆序清理。强制终止 JVM 可能留下对象，先用该次测试输出中的完整前缀核对归属，禁止按通用 `it_` 前缀批量删除。
 
 用 `tasks` 查看可用任务。`bootRun --args` 将参数传给 Spring Boot，`test --tests` 可运行指定测试。
 

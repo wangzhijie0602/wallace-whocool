@@ -26,6 +26,7 @@ class DemandDialectTests {
     @Test
     void mysqlChecksDocumentScopeAndUsesIndexedSpan() throws IOException {
         var config = load("mysql");
+        assertThat(sql(config, "DemandMapper.conversions")).contains("CAST(conversion_factor AS CHAR)");
         assertThat(sql(config, "DemandMapper.writeDocument")).contains("ON DUPLICATE KEY", "incoming.supplier_id");
         assertThat(sql(config, "DemandMapper.cache")).contains("raw_detail_json IS NULL").doesNotContain("jsonb");
         assertThat(sql(config, "DemandRecordMapper.insertRecord")).doesNotContain("jsonb", "RETURNING");

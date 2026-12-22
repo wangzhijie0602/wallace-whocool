@@ -118,3 +118,27 @@ tasks.register('verifyMysqlHttpDev', JavaExec) {
     classpath = sourceSets.mysqlDev.runtimeClasspath
     mainClass = 'com.wallace.whocool.migration.MysqlHttpCheck'
 }
+
+// 独立源集使默认 test 和 PostgreSQL CI 不加载 MySQL 测试入口。
+sourceSets { mysqlIntegration }
+configurations.mysqlIntegrationImplementation.extendsFrom(configurations.testImplementation)
+configurations.mysqlIntegrationRuntimeOnly.extendsFrom(configurations.mysqlDevRuntimeOnly)
+dependencies {
+    mysqlIntegrationImplementation sourceSets.main.output
+    mysqlIntegrationImplementation sourceSets.test.output
+    mysqlIntegrationImplementation sourceSets.mysqlDev.output
+    mysqlIntegrationRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.register('mysqlIntegrationTest', Test) {
+    group = 'verification'
+    description = '仅对 MySQL 开发库随机前缀的独立空表集运行应用和迁移契约'
+    testClassesDirs = sourceSets.mysqlIntegration.output.classesDirs
+    classpath = sourceSets.mysqlIntegration.runtimeClasspath
+    useJUnitPlatform()
+    maxParallelForks = 1
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
+    testLogging { events 'passed', 'failed', 'skipped' }
+    outputs.upToDateWhen { false }
+}
