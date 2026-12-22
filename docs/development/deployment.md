@@ -2,7 +2,7 @@
 
 在仓库根目录执行本文命令。服务器需要 Docker Engine 20.10+、Docker Compose 2.20+，并能访问 `ghcr.io` 拉取镜像。
 
-Compose 只运行两个服务：`backend` 是 Java 21 / Spring Boot，`frontend` 是 Node.js 生产静态服务。**不会创建 Nginx 或 PostgreSQL 容器**，这两项沿用宿主机已有服务。
+默认 Compose 运行 Java 21 后端和 Node.js 前端，连接已有的 MySQL 8.4。Nginx 仍由宿主机提供。需要本机空库时可使用下方开发配置。
 
 前端默认在宿主机发布 `127.0.0.1:3000`，并将 `/api/` 去掉前缀后代理到 Compose 网络内的 `backend:8080`。通过同一个前端端口即可访问页面和 API。前端同时处理 Vue 历史路由回退、资源缓存、Cookie/CSRF 转发和健康检查。
 
@@ -23,7 +23,7 @@ curl --fail http://127.0.0.1:3000/api/actuator/health
 
 启动时 Flyway 自动执行未应用的迁移。`frontend` 等待 `backend` 健康后启动。`/healthz` 检查前端服务，`/api/actuator/health` 同时经过前端代理并检查后端与数据库。
 
-满意堡远端查询经账号固定代理访问。请在 `.env` 设置 `MANYIBAO_PROXY_API_URL` 为快代理 getdps 的完整私有 HTTPS 链接（`num=1&format=json&f_auth=1&f_loc=1`）；实际密钥不要提交。V34/V35 自动创建持久绑定及加密认证字段，首次查询提取，后续及重启后复用，故障时才更换；旧来源绑定在使用前替换。代理自身允许 Basic 认证，满意堡业务始终保持严格 HTTPS；接口无结果或代理连接失败时查询报错，不回退直连。后端需允许访问 `dps.kdlapi.com:443` 及返回的公网代理端口，详见 [账号固定代理与 HTTPS 边界](manyibao-proxy.md)。
+满意堡远端查询经账号固定代理访问。请在 `.env` 设置 `MANYIBAO_PROXY_API_URL` 为快代理 getdps 的完整私有 HTTPS 链接（`num=1&format=json&f_auth=1&f_loc=1`）；实际密钥不要提交。MySQL V1 创建持久绑定及加密认证字段，首次查询提取，后续及重启后复用，故障时才更换；旧来源绑定在使用前替换。代理自身允许 Basic 认证，满意堡业务始终保持严格 HTTPS；接口无结果或代理连接失败时查询报错，不回退直连。后端需允许访问 `dps.kdlapi.com:443` 及返回的公网代理端口，详见 [账号固定代理与 HTTPS 边界](manyibao-proxy.md)。
 
 ## 恢复超级管理员
 
@@ -38,17 +38,32 @@ docker compose up -d --wait backend
 
 此次操作保留原账号及业务关联，并撤销旧会话。登录后可在个人主页修改密码。请限制对包含随机密码的启动输出和容器日志的访问。
 
-## 宿主机 PostgreSQL
+## 外部 MySQL 8.4
 
 ```dotenv
-DATABASE_URL=jdbc:postgresql://host.docker.internal:5432/wallace-whocool
-DATABASE_USERNAME=wallace-whocool
+DATABASE_URL=jdbc:mysql://host.docker.internal:3306/wallace-whocool-dev
+DATABASE_USERNAME=wallace_dev
 DATABASE_PASSWORD='replace-with-your-database-password'
 ```
 
-Compose 已添加 `host.docker.internal:host-gateway`，容器通过它连接宿主机；容器中的 `localhost` 指向容器自身。填写已有数据库的实际名称、账号和密码，JDBC URL 可附加所需 SSL 参数。数据库账号需具备业务表及 Flyway 迁移所需权限。
+Compose 已配置 `host.docker.internal:host-gateway`。容器内的 `localhost` 指向容器自身。宿主机 MySQL 应允许来自实际 Docker 网段的连接，仅向所需网段开放端口。远程开发库使用对应主机名。应用账号仅需目标库的迁移和业务权限，包括表、索引、外键、视图及 Flyway 历史表。连接默认要求 TLS，统一使用 UTC 和 READ COMMITTED。需要校验证书和主机名时，在可信证书配置完毕后使用 `sslMode=VERIFY_IDENTITY`。
 
-宿主机 PostgreSQL 必须监听 Docker 可以访问的地址，并在 `pg_hba.conf` 和防火墙中允许实际 Docker 网段。如果只监听 `127.0.0.1`，通过网关连接会失败。使用 `docker network inspect <项目名>_default` 查看实际网段，仅对所需网段放行，不需要将 5432 暴露到公网。映射方式见 [Docker Compose 网络文档](https://docs.docker.com/compose/how-tos/networking/)。
+**切换数据库前先备份并演练恢复。** 此版本仅打包 MySQL 驱动和 `db/mysql` 下的迁移。不要沿用 PostgreSQL JDBC 地址或复制旧库的 Flyway 历史表。空库启动不会复制账号、门店数据、台账和货物资料。导入、核对及回退演练完成前保留原库、旧镜像及其配置，不切换线上流量。
+
+## 本地独立 MySQL 开发环境
+
+从源码在独立工作目录运行。复制 `.env.example` 为 `.env.dev` 并限制读写权限，填写专用的普通账号 `DATABASE_USERNAME`、`DATABASE_PASSWORD`、独立的 `MYSQL_DEV_ROOT_PASSWORD`、测试加密密钥和代理配置。不要复制线上凭据。建议将 `IMAGE_TAG` 设为 `local-dev`，避免本地构建覆盖已有版本标签。开发配置固定使用 `mysql:3306/wallace-whocool-dev`，禁用外部模型，HTTP 会话默认不要求 HTTPS。
+
+```sh
+export COMPOSE_FILE=docker-compose.yml:docker-compose.mysql-dev.yml
+docker compose --env-file .env.dev config --quiet
+docker compose --env-file .env.dev up -d --build --wait --wait-timeout 240
+curl --fail http://127.0.0.1:3000/api/actuator/health
+docker compose --env-file .env.dev down
+unset COMPOSE_FILE
+```
+
+MySQL 不发布宿主机端口。普通账号通过 TLS 健康检查后，后端才启动并执行 Flyway。数据保存在项目专属的 `mysql-dev-data` 卷中，常规 `down` 保留该卷。数据库初始化变量仅在首次建库时生效。CI 使用独立项目，清理时仅删除该次临时卷。
 
 ## 直接访问前端端口
 
@@ -142,7 +157,7 @@ docker compose config --quiet
 docker compose up -d --pull always --wait --wait-timeout 180
 ```
 
-从旧版升级时，保存原 `.env` 和密钥，可按新示例保留数据库、满意堡和前端入口设置。原先自定义过 `COMPOSE_PROJECT_NAME` 的部署继续沿用原值，以更新现有 Compose 项目。原先配置过 `LOG_DIR` 的部署可在原路径查看历史日志，新的日志写入项目下的 `log/`。将原先直连宿主机后端端口的探活切换到前端的 `/api/actuator/health`。
+从旧版升级时，保存原 `.env` 和密钥，按新示例核对 MySQL 目标、满意堡和前端入口设置。原先自定义过 `COMPOSE_PROJECT_NAME` 的部署继续沿用原值，以更新现有 Compose 项目。原先配置过 `LOG_DIR` 的部署可在原路径查看历史日志，新的日志写入项目下的 `log/`。将原先直连宿主机后端端口的探活切换到前端的 `/api/actuator/health`。
 
 回滚前核对数据库迁移兼容性，保留已经执行的 Flyway 迁移。
 

@@ -2,6 +2,6 @@
 # 启动后端时，请将 backend/ 作为工作目录。
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/wallace-whocool
-    username: wallace-whocool
-    password: replace-with-database-password
+    url: "${DATABASE_URL:jdbc:mysql://127.0.0.1:3306/wallace-whocool-dev}"
+    username: "${DATABASE_USERNAME}"
+    password: "${DATABASE_PASSWORD}"

@@ -12,7 +12,7 @@
 - Spring Boot
 - Gradle
 - MyBatis-Plus
-- PostgreSQL
+- MySQL 8.4（InnoDB）
 
 ### 前端
 
@@ -39,7 +39,7 @@
 
 项目版本统一见根目录 [VERSION](VERSION)，精简盘点台账和工时详情页的顶部导航，保留品牌、门店选择和账号菜单；继续支持共享门店选择、员工排班和台账管理。
 
-已实现 PostgreSQL 接入、登录和角色权限管理；公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
+应用默认使用 MySQL 8.4，部署方式见 [Docker Compose 部署](docs/development/deployment.md)。已实现登录和角色权限管理，公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
 本版用户模块包含个人主页、账号自助维护、管理员创建/重置密码/封禁/删除用户，以及受保护的内置超级管理员，见 [用户模块说明与验证状态](docs/development/user-module.md)。
 
@@ -59,7 +59,7 @@
 
 新增单页排班管理：员工姓名固定右侧，每人一条时间轴，支持拖动安排多个时段、跨周期复制当天时段、批量安排工作与休息、检查跨夜冲突、统计计划工时，并支持发布与撤回，见 [排班管理](docs/development/scheduling.md)。
 
-要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，来源为 `database.xlsx`，详见 [货物数据库](docs/development/goods-catalog.md)。
+要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，PostgreSQL 历史数据来源为 `database.xlsx`，MySQL 新库需另行导入业务资料，详见 [货物数据库](docs/development/goods-catalog.md)。
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 

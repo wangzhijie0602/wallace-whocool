@@ -19,7 +19,8 @@ wallace-whocool/
 │   │   │   │   ├── dto/
 │   │   │   │   └── vo/
 │   │   │   └── resources/
-│   │   │       ├── db/migration/
+│   │   │       ├── db/mysql/
+│   │   │       ├── db/migration/（PostgreSQL 回归）
 │   │   │       ├── mapper/
 │   │   │       ├── application.yml
 │   │   │       ├── application-dev.yml
@@ -61,6 +62,8 @@ wallace-whocool/
 ├── .github/workflows/ci.yml
 ├── scripts/check-versions.mjs
 ├── VERSION
+├── docker-compose.yml
+├── docker-compose.mysql-dev.yml
 ├── .dockerignore
 ├── CHANGELOG.md
 ├── .editorconfig
@@ -71,7 +74,7 @@ wallace-whocool/
 
 ## 编码与审查
 
-- 以 [AGENTS.md](../AGENTS.md) 和 [编辑器配置](../.editorconfig) 为准。后端使用两套 Java 技能的 Spring 和通用规则，阿里 Java 规约优先。数据库使用 PostgreSQL，继续检查通用 SQL、参数绑定和索引要求，MySQL 专用语法和存储约定不适用。
+- 以 [AGENTS.md](../AGENTS.md) 和 [编辑器配置](../.editorconfig) 为准。后端使用两套 Java 技能的 Spring 和通用规则，阿里 Java 规约优先。应用默认使用 MySQL 8.4，历史 PostgreSQL 语句保留供回归。修改 Mapper 时检查方言选择、参数绑定和索引。
 - 前端使用通用 TypeScript 和 JavaScript 规则，组件、路由与状态管理遵循 Vue 3、Vue Router 和 Pinia 的现有写法。React、Next.js 和 Quarkus 专用条款不适用。
 - 审查时记录违反的规则、级别、文件和行号。修复并验证强制项，记录推荐项的例外理由，并按根规范核对本次改动中的注释。
 

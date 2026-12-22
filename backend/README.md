@@ -1,6 +1,6 @@
 # 后端
 
-Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.9.4、MyBatis-Plus 和 PostgreSQL。
+Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.9.4、MyBatis-Plus 和 MySQL 8.4。
 已实现账号密码登录、数据库持久化会话和角色权限管理。公开注册已关闭，旧 `/auth/register` 地址及其子路径在安全配置中对所有身份禁止访问，且不再包含注册创建逻辑。
 
 已支持个人资料/密码维护、单用户授权、管理员创建/重置密码/封禁/删除用户，以及固定内置超级管理员，见 [用户模块说明](../docs/development/user-module.md)。
@@ -11,17 +11,17 @@ V7/V8 增加并导入共享货物资料，涵盖商品、物料、配方、配�
 
 ## MySQL 8.4 开发联调
 
-使用 JDK 21，在 `backend/` 目录运行专用 Gradle 任务。通过安全环境变量提供 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER` 和 `MYSQL_DEV_PASSWORD`。两个任务均先核对 MySQL 版本及实际库名，端口固定为 3306，库名固定为 `wallace-whocool-dev`，强制 TLS。启动前仅加载 `db/mysql` 下的 Flyway 脚本。不要在普通 `bootRun` 上仅切换 profile，开发库连接池和驱动属于独立的 `mysqlDev` 源集。
+使用 JDK 21，在 `backend/` 目录运行专用 Gradle 任务。通过安全环境变量提供 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER` 和 `MYSQL_DEV_PASSWORD`。两个任务均先核对 MySQL 版本及实际库名，端口固定为 3306，库名固定为 `wallace-whocool-dev`，强制 TLS。启动前仅加载 `db/mysql` 下的 Flyway 脚本。普通 `bootRun` 和部署包默认使用 MySQL，读取下述 `DATABASE_*`，与固定目标的开发任务区分。
 
 - `./gradlew verifyMysqlHttpDev` 在随机回环端口启动应用，使用一次性加密密钥和合成账号，禁用管理员初始化、定时扫描、会话定时清理和外部模型。测试通过真实 HTTP 登录、查询、编辑和退出。结束时清理测试会话、用户、绑定及角色并关闭服务。进程若被强制终止，按日志中的随机名称核对残留。不要和其他持有授权写锁的验证任务并行运行。
 - `./gradlew runMysqlDev` 在 `127.0.0.1:8080` 持续运行开发服务，端口可通过 `SERVER_PORT` 指定。还需提供该开发环境原有的 `MANYIBAO_ENCRYPTION_KEY` 和有效的 `MANYIBAO_PROXY_API_URL`。默认关闭模型解读。该入口保留管理员初始化和定时任务，会处理开发库中已有的任务。
 
-## PostgreSQL 本地启动
+## MySQL 本地启动
 
-需要 JDK 21 和可连接的 PostgreSQL。首次构建需联网下载 Gradle 和依赖。
+需要 JDK 21 和支持 TLS 的 MySQL 8.4。提前创建空库 `wallace-whocool-dev`，仅授予应用账号该库的迁移和读写权限。首次构建需联网下载 Gradle 和依赖。
 默认在 `backend/` 目录启动，配置文件也从该目录读取。
 
-1. 将 `application-local.example.yml` 复制为 `application-local.yml`。
+1. 可通过环境变量启动。需要本地配置时，将 `application-local.example.yml` 复制为 `application-local.yml`。
 2. 填写数据库地址、账号和密码，或通过环境变量注入。配置快代理提取地址和 `MANYIBAO_ENCRYPTION_KEY`，使用已有数据库时须沿用原密钥。
 3. 在 `backend/` 执行：
 
@@ -40,9 +40,7 @@ bash ./gradlew bootRun
 首次启动会由 Flyway 建表、初始化角色和权限；已完成的迁移不会重复执行。
 启动现在依赖数据库，数据源不可用或迁移失败时启动失败，不会切换到内存模拟数据。
 
-`application-local.yml` 被 Git 忽略。当前机器已配置实际数据源；管理员初始登录信息保存在同目录下被忽略的 `admin-credentials.local.txt`。
-当前本地数据源为 `wallace-whocool`，使用同名数据库账号；数据库连接密码保存在被忽略的本地配置中。
-复制示例文件仅用于新的开发环境，已有本地文件不要覆盖。
+`application-local.yml` 被 Git 忽略。旧配置若声明了 `spring.datasource`，需更新或移除该段以免覆盖默认值，保留原加密密钥和代理配置。Flyway 仅扫描 `classpath:db/mysql`，不会把 PostgreSQL 的历史数据或物料工作簿导入新库。
 
 ## 超级管理员初始化与恢复
 
@@ -67,7 +65,7 @@ bash ./gradlew bootRun
 
 | 配置 | 说明 |
 | --- | --- |
-| `DATABASE_URL` | 必填，数据库 JDBC 地址 |
+| `DATABASE_URL` | 默认 `jdbc:mysql://127.0.0.1:3306/wallace-whocool-dev`，外部 Compose 部署须显式提供 |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | 必填，数据库账号和密码 |
 | `SPRING_PROFILES_ACTIVE` | 默认 dev，生产使用 prod |
 | `SERVER_PORT` | 默认 8080 |
@@ -78,8 +76,7 @@ bash ./gradlew bootRun
 | `BACKEND_LOG_DIR` | 默认 `./log/backend`，保存 `application.log` 和 `archive/` 下的压缩归档 |
 | `BACKEND_LOG_MAX_FILE_SIZE` / `BACKEND_LOG_MAX_HISTORY` / `BACKEND_LOG_TOTAL_SIZE_CAP` | 后端轮转大小、保留天数、归档总量，默认 20MB / 14 / 1GB |
 
-本地文件支持相同的 Spring 配置项；当前本地连接使用环境变量占位符，显式设置环境变量可覆盖本机默认值。
-示例数据库名和账号统一使用 `wallace-whocool`；已有环境的本地配置或环境变量应填写实际数据库名和账号。
+Hikari 使用 READ COMMITTED。Connector/J 要求 TLS，按 UTC 设置每个连接的时区，并将会话级 `group_concat_max_len` 设置为 16777216。不要在 JDBC 地址中覆盖这些配置。
 生产通过同源 HTTPS 反向代理访问。浏览器 `/api/` 代理至后端并去掉前缀，保留 Cookie 和 CSRF 请求头。
 
 发往满意堡的 HTTPS 请求统一使用按账号持久绑定的快代理 CONNECT 出口，移动端与销售 BI 共用该账号的代理。代理自身 Basic 认证仅发给代理，认证加密保存；提取接口不发送满意堡凭据。故障时重建登录会话，最多尝试三次，不关闭证书或域名校验；详见 [账号固定代理](../docs/development/manyibao-proxy.md)。
@@ -109,7 +106,7 @@ CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测�
 
 GitHub Actions 的 `mysql-integration` 任务在面向 `main` 的 PR、版本标签和手动构建时运行。仅同步已有镜像标签时跳过。每次使用运行器本机的临时 MySQL 8.4 服务，端口只绑定到 `127.0.0.1:3306`，测试账号只拥有 `wallace-whocool-dev` 的库级权限。无需配置远程数据库密钥。
 
-任务通过 TLS 执行健康检查后，先用 `migrateMysqlDev` 从空库执行并校验 Flyway 脚本，再运行下列集成测试。`scripts/check-mysql-tests.py` 检查两组 JUnit 报告的最低用例数及跳过、失败和错误计数。测试结束后还会检查残留表和视图。MySQL 检查通过后才启动原构建任务，继续验证默认 PostgreSQL 配置和容器部署。
+任务通过 TLS 执行健康检查后，先用 `migrateMysqlDev` 从空库执行并校验 Flyway 脚本，再运行下列集成测试。`scripts/check-mysql-tests.py` 检查两组 JUnit 报告的最低用例数及跳过、失败和错误计数。测试结束后还会检查残留表和视图。MySQL 检查通过后才启动原构建任务，继续验证 PostgreSQL 历史兼容性，并通过独立的 MySQL 容器验证镜像部署。
 
 在安全环境中注入上文的 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER`、`MYSQL_DEV_PASSWORD` 后执行 `./gradlew mysqlIntegrationTest`。此任务独立于 `test`，只接受 `wallace-whocool-dev` 和 MySQL 8.4。缺少凭据会报错。可用 `--tests '*MysqlApplicationTests'` 或 `--tests '*MysqlMigrationTests'` 分开运行。报告位于 `build/reports/tests/mysqlIntegrationTest/index.html`。
 

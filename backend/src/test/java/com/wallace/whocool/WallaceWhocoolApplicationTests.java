@@ -86,6 +86,10 @@ class WallaceWhocoolApplicationTests extends ApplicationContracts {
         properties.add("spring.datasource.url", () -> url + separator + "currentSchema=" + SCHEMA);
         properties.add("spring.datasource.username", () -> System.getenv("TEST_DATABASE_USERNAME"));
         properties.add("spring.datasource.password", () -> System.getenv("TEST_DATABASE_PASSWORD"));
+        // 默认应用仅加载 MySQL，历史回归需要 PostgreSQL 驱动并由 Flyway 创建随机模式。
+        properties.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
+        properties.add("spring.flyway.create-schemas", () -> true);
         properties.add("spring.flyway.default-schema", () -> SCHEMA);
         properties.add("spring.flyway.schemas", () -> SCHEMA);
     }

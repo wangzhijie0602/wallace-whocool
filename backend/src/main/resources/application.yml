@@ -11,14 +11,27 @@ spring:
       max-file-size: 10MB
       max-request-size: 11MB
   datasource:
-    url: ${DATABASE_URL}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${DATABASE_URL:jdbc:mysql://127.0.0.1:3306/wallace-whocool-dev}
     username: ${DATABASE_USERNAME}
     password: ${DATABASE_PASSWORD}
     hikari:
       maximum-pool-size: 10
       connection-timeout: 10000
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      # 每条物理连接都使用 UTC，配方汇总长度仅对本会话生效。
+      data-source-properties:
+        sslMode: REQUIRED
+        connectionTimeZone: UTC
+        forceConnectionTimeZoneToSession: true
+        sessionVariables: group_concat_max_len=16777216
+        connectTimeout: 8000
+        socketTimeout: 60000
   flyway:
     enabled: true
+    locations: classpath:db/mysql
+    create-schemas: false
+    baseline-on-migrate: false
     clean-disabled: true
   session:
     timeout: 8h

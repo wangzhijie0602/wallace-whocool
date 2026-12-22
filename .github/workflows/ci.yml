@@ -103,9 +103,10 @@ jobs:
       TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/wallace_test
       TEST_DATABASE_USERNAME: wallace_test
       TEST_DATABASE_PASSWORD: integration-only-password
-      DATABASE_URL: jdbc:postgresql://host.docker.internal:5432/wallace_test
-      DATABASE_USERNAME: wallace_test
-      DATABASE_PASSWORD: integration-only-password
+      # 仅 TEST_DATABASE_* 用于 PostgreSQL 历史回归。运行镜像连接独立 MySQL 容器。
+      DATABASE_URL: jdbc:mysql://mysql:3306/wallace-whocool-dev
+      DATABASE_USERNAME: wallace_ci
+      DATABASE_PASSWORD: mysql-ci-only
       # 仅用于 CI 的 32 字节测试密钥。
       MANYIBAO_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
       MANYIBAO_PROXY_API_URL: 'https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=ci-test&signature=ci-test'
@@ -164,6 +165,8 @@ jobs:
       - name: Build images and smoke test deployment
         env:
           COMPOSE_PROJECT_NAME: wallace-whocool-ci
+          COMPOSE_FILE: docker-compose.yml:docker-compose.mysql-dev.yml
+          MYSQL_DEV_ROOT_PASSWORD: mysql-ci-root-only
           SESSION_COOKIE_SECURE: 'false'
         shell: bash
         run: |
@@ -174,7 +177,7 @@ jobs:
               docker compose --env-file .env.example logs --tail=100 \
                 | sed -E 's/Password: [A-Za-z0-9_-]+/Password: [redacted]/' || true
             fi
-            docker compose --env-file .env.example down || {
+            docker compose --env-file .env.example down --volumes || {
               down_status=$?
               if (( status == 0 )); then status=$down_status; fi
             }
@@ -188,7 +191,8 @@ jobs:
             docker build --file "$service/Dockerfile" --tag "$image" \
               --build-arg APP_VERSION="$IMAGE_TAG" --build-arg VCS_REF="$GITHUB_SHA" .
           done
-          docker compose --env-file .env.example up -d --pull never --wait --wait-timeout 180
+          docker compose --env-file .env.example pull mysql
+          docker compose --env-file .env.example up -d --no-build --pull never --wait --wait-timeout 180
           curl --fail --silent --show-error http://127.0.0.1:3000/healthz
           curl --fail --silent --show-error http://127.0.0.1:3000/login | grep -F 'id="app"' >/dev/null
           curl --fail --silent --show-error http://127.0.0.1:3000/api/actuator/health \
@@ -205,6 +209,11 @@ jobs:
             | curl --fail --silent --show-error --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
                 -H "X-CSRF-TOKEN: $csrf_token" -H 'Content-Type: application/json' \
                 --data-binary @- --output /dev/null http://127.0.0.1:3000/api/auth/login
+          curl --fail --silent --show-error --cookie "$cookie_jar" http://127.0.0.1:3000/api/auth/me \
+            | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'
+          # 换掉 JVM 后继续使用原 Cookie，验证会话确实写入了开发库。
+          docker compose --env-file .env.example up -d --no-build --pull never --no-deps \
+            --force-recreate --wait --wait-timeout 120 backend
           curl --fail --silent --show-error --cookie "$cookie_jar" http://127.0.0.1:3000/api/auth/me \
             | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'
           docker compose --env-file .env.example exec -T backend test -s /app/log/application.log
