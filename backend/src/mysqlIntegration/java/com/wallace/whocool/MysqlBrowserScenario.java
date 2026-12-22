@@ -63,7 +63,11 @@ final class MysqlBrowserScenario {
                 throw new AssertionError("浏览器测试超时");
             }
             if (process.exitValue() != 0) {
-                throw new AssertionError(Files.readString(output));
+                // 只输出聚合状态，不把任务参数、业务结果或会话写入 CI 日志。
+                var states = jdbc.queryForList("""
+                        SELECT kind, status, COUNT(*) AS total FROM background_tasks GROUP BY kind, status
+                        """);
+                throw new AssertionError(Files.readString(output) + "\n后台任务状态 " + states);
             }
         } finally {
             if (process.isAlive()) {

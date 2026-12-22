@@ -1,10 +1,14 @@
 package com.wallace.whocool.service;
 
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -16,6 +20,11 @@ public class BackgroundTaskEvents {
     private static final long SUBSCRIPTION_TIMEOUT_MILLIS = 55_000;
     private static final long RECONNECT_DELAY_MILLIS = 3_000;
 
+    // 推送仅提示客户端重读数据库。队列满时丢弃提示，由铃铛的定时查询补读，禁止回退到业务线程写流。
+    private final ThreadPoolExecutor notifications = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(MAX_SUBSCRIBERS), Thread.ofPlatform().name("task-events-", 1).factory(),
+            new ThreadPoolExecutor.DiscardPolicy());
+
     private record Subscription(long owner, SseEmitter emitter) { }
     private final ConcurrentHashMap<UUID, Subscription> subscribers = new ConcurrentHashMap<>();
 
@@ -26,7 +35,7 @@ public class BackgroundTaskEvents {
             return Optional.empty();
         }
         UUID id = UUID.randomUUID();
-        var subscriber = new Subscription(owner, new SseEmitter(SUBSCRIPTION_TIMEOUT_MILLIS));
+        var subscriber = new Subscription(owner, createEmitter());
         var emitter = subscriber.emitter();
         subscribers.put(id, subscriber);
         emitter.onCompletion(() -> subscribers.remove(id));
@@ -37,9 +46,20 @@ public class BackgroundTaskEvents {
         return Optional.of(emitter);
     }
 
+    SseEmitter createEmitter() {
+        return new SseEmitter(SUBSCRIPTION_TIMEOUT_MILLIS);
+    }
+
+    @PreDestroy
+    void shutdown() {
+        notifications.shutdownNow();
+    }
+
     void changed(long owner) {
         subscribers.forEach((id, subscriber) -> {
-            if (subscriber.owner() == owner) send(id, subscriber.emitter());
+            if (subscriber.owner() == owner) {
+                enqueue(id, subscriber, false);
+            }
         });
     }
 
@@ -55,7 +75,21 @@ public class BackgroundTaskEvents {
         subscribers.values().forEach(item -> counts.merge(item.owner(), 1, Integer::sum));
         subscribers.forEach((id, item) -> {
             if (busy || counts.getOrDefault(item.owner(), 0) >= MAX_SUBSCRIBERS_PER_OWNER / 2) {
-                send(id, item.emitter(), SseEmitter.event().comment("ping"));
+                enqueue(id, item, true);
+            }
+        });
+    }
+
+    // 失效连接可能在排队期间被移除。网络写入不得阻塞租约续期、队列调度或业务任务。
+    private void enqueue(UUID id, Subscription subscriber, boolean heartbeat) {
+        notifications.execute(() -> {
+            if (subscribers.get(id) != subscriber) {
+                return;
+            }
+            if (heartbeat) {
+                send(id, subscriber.emitter(), SseEmitter.event().comment("ping"));
+            } else {
+                send(id, subscriber.emitter());
             }
         });
     }
@@ -69,8 +103,8 @@ public class BackgroundTaskEvents {
             // 只发送刷新信号，任务内容始终通过重新鉴权的接口读取。
             emitter.send(event);
         } catch (IOException | IllegalStateException disconnected) {
+            // 写失败由 Servlet 容器执行错误分派，无需在异常路径再次完成响应。
             subscribers.remove(id);
-            emitter.complete();
         }
     }
 }
