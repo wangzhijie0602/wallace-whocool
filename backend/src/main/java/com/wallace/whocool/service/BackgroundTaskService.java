@@ -3,7 +3,6 @@ package com.wallace.whocool.service;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.dto.SummarizeScrapRequest;
 import com.wallace.whocool.mapper.AccessMapper;
-import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.DemandModels;
 import jakarta.annotation.PreDestroy;
 import java.time.LocalDate;
@@ -19,14 +18,10 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import com.wallace.whocool.mapper.BackgroundTaskMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -56,7 +51,6 @@ public class BackgroundTaskService {
         Output(Object value) { this(value, null); }
     }
 
-    private static final int MAX_ACTIVE_TASKS_PER_ACCOUNT = 8;
     private static final int NOTICE_LIMIT = 50;
     private static final Logger log = LoggerFactory.getLogger(BackgroundTaskService.class);
     private final DailyReportService daily;
@@ -64,7 +58,7 @@ public class BackgroundTaskService {
     private final JsonMapper json;
     private final AccessService users;
     private final AccessMapper access;
-    private final ManyibaoAccountMapper accounts;
+    private final BackgroundTaskQueue queue;
     private final DemandSummaryService demand;
     private final DemandRecordService demandRecords;
     private final ScrapRecordService scrapRecords;
@@ -80,7 +74,7 @@ public class BackgroundTaskService {
     private final Set<UUID> runningTokens = ConcurrentHashMap.newKeySet();
 
     public BackgroundTaskService(BackgroundTaskMapper mapper, JsonMapper json, AccessService users, AccessMapper access,
-            ManyibaoAccountMapper accounts, DemandSummaryService demand, SalesService sales,
+            BackgroundTaskQueue queue, DemandSummaryService demand, SalesService sales,
             MarinadeService marinade, InventoryService inventory, ScrapService scrap, BackgroundTaskEvents events,
             DemandRecordService demandRecords, ScrapRecordService scrapRecords, SalesRecordService salesRecords,
             BackgroundTaskMetrics metrics, DailyReportService daily, @Value("${app.background-tasks.workers:4}") int workers,
@@ -98,7 +92,7 @@ public class BackgroundTaskService {
         this.json = json;
         this.users = users;
         this.access = access;
-        this.accounts = accounts;
+        this.queue = queue;
         this.demand = demand;
         this.demandRecords = demandRecords;
         this.scrapRecords = scrapRecords;
@@ -114,56 +108,22 @@ public class BackgroundTaskService {
      * 先按门店去重，再限制活动任务数。已受理请求即使在满载时也返回原回执。
      * @throws ApiException 门店不存在或容量已满，满载时返回 429 且不创建新任务
      */
-    @Transactional
     public Accepted submit(long owner, long account, Kind kind, Object request) {
         return enqueue(owner, account, kind, request, false);
     }
 
     /** 按营业日复用已有回执。失败后手动提交可重跑，成功后仅显式更新才重新生成。 */
-    @Transactional
     public Accepted submitDaily(long owner, long account, LocalDate day, boolean refresh) {
         return enqueue(owner, account, Kind.AI_DAILY, day.toString(), refresh);
     }
 
     private Accepted enqueue(long owner, long account, Kind kind, Object request, boolean refresh) {
-        if (accounts.lock(owner, account) == null) throw missing();
-        String payload = json.writeValueAsString(request);
-        UUID reuse = null;
-        if (kind == Kind.AI_DAILY) {
-            if (!DailyReportService.allowed(access.findUserPermissions(owner))) throw forbidden();
-            var existing = mapper.dailyTask(owner, account, payload);
-            if (existing != null) {
-                if (!"FAILED".equals(existing.status()) && !(refresh && "SUCCEEDED".equals(existing.status()))) {
-                    return new Accepted(existing.id());
-                }
-                reuse = existing.id();
-            }
-        } else {
-            var existing = mapper.activeId(owner, account, kind.name(), payload);
-            if (existing != null) return new Accepted(existing);
+        try {
+            return queue.submit(owner, account, kind, json.writeValueAsString(request), refresh, maxActive, this::dispatch);
+        } catch (ApiException error) {
+            if ("BACKGROUND_CAPACITY_FULL".equals(error.code())) metrics.reject();
+            throw error;
         }
-
-        Integer active = mapper.activeCount(account);
-        if (active != null && active >= MAX_ACTIVE_TASKS_PER_ACCOUNT)
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_QUEUE_FULL", "该门店还有任务正在处理，请稍后再试");
-        // 所有实例在同一数据库中串行执行容量检查和插入。独立语句使 READ COMMITTED 看到前一个提交。
-        mapper.lockCapacity();
-        Integer total = mapper.totalActive();
-        if (total != null && total >= maxActive) {
-            metrics.reject();
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "BACKGROUND_CAPACITY_FULL", "系统后台任务已满，请稍后再试");
-        }
-        UUID id = reuse == null ? UUID.randomUUID() : reuse;
-        if (reuse == null) mapper.submit(id, owner, account, kind.name(), payload);
-        else if (mapper.requeueDaily(id) != 1) throw missing();
-        // 提交后才能从其他连接看见新任务。回滚时无需唤醒，定时扫描负责进程重启后的恢复。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                dispatch();
-            }
-        });
-        return new Accepted(id);
     }
 
     /** 获取系统消息及任务所属门店的显示名称。未关联明细任务的近期台账直接用台账记录生成提醒。 */
@@ -255,7 +215,7 @@ public class BackgroundTaskService {
     private void drainQueue() {
         try {
             while (!worker.isShutdown()) {
-                Job task = claimNext();
+                Job task = queue.claim();
                 if (task == null) return;
                 runningTokens.add(task.token());
                 try {
@@ -268,15 +228,6 @@ public class BackgroundTaskService {
             }
         } catch (RuntimeException cause) {
             log.error("处理后台任务队列失败", cause);
-        }
-    }
-
-    /** 只领取每个账号最早的任务，避免跳过其他线程正锁定的队首。跨实例竞争由唯一索引兜底。 */
-    private Job claimNext() {
-        try {
-            return mapper.claim(UUID.randomUUID());
-        } catch (DuplicateKeyException concurrentClaim) {
-            return null;
         }
     }
 
@@ -303,22 +254,22 @@ public class BackgroundTaskService {
         // 只续租本实例正在处理的任务，快照采集后已完成的任务由状态条件排除。
         UUID[] tokens = runningTokens.toArray(UUID[]::new);
         if (tokens.length > 0) {
-            mapper.renew(tokens);
+            queue.renew(tokens);
         }
         // 只恢复按单据键覆盖的盘点列表操作。创建历史记录的任务可能已经提交，不能盲目重放。
-        var recovered = mapper.recover();
-        if (!recovered.isEmpty()) {
-            metrics.recover(recovered.size());
+        var expired = queue.reap();
+        int recovered = (int) expired.stream().filter(BackgroundTaskMapper.Expired::retryable).count();
+        if (recovered > 0) {
+            metrics.recover(recovered);
             dispatch();
         }
-        var interrupted = mapper.interrupt();
-        metrics.interrupt(interrupted.size());
-        java.util.stream.Stream.concat(recovered.stream(), interrupted.stream()).distinct().forEach(events::changed);
+        metrics.interrupt(expired.size() - recovered);
+        expired.stream().map(BackgroundTaskMapper.Expired::owner).distinct().forEach(events::changed);
     }
 
     @Scheduled(fixedDelay = 3600000)
     void expireTasks() {
-        mapper.expire();
+        queue.expire();
     }
 
     @PreDestroy
@@ -388,7 +339,7 @@ public class BackgroundTaskService {
         if (!users.requireUser(task.owner()).enabled() || !allowed) throw forbidden();
     }
 
-    private ApiException forbidden() {
+    static ApiException forbidden() {
         return new ApiException(HttpStatus.FORBIDDEN, "BACKGROUND_TASK_FORBIDDEN", "当前账号无权访问该后台任务");
     }
 
@@ -397,7 +348,7 @@ public class BackgroundTaskService {
         mapper.fail(status.value(), code, message, task.id(), task.token());
     }
 
-    private ApiException missing() {
+    static ApiException missing() {
         return new ApiException(HttpStatus.NOT_FOUND, "BACKGROUND_TASK_NOT_FOUND", "后台任务或门店不存在");
     }
 }

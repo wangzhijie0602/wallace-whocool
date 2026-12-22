@@ -88,3 +88,10 @@ tasks.register('verifyInventoryRaceMysqlDev', JavaExec) {
     classpath = sourceSets.mysqlDev.runtimeClasspath
     mainClass = 'com.wallace.whocool.migration.InventoryRaceCheck'
 }
+
+tasks.register('verifyTaskQueueMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '在开发库空表副本上验证多连接任务领取与租约恢复'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.TaskQueueCheck'
+}
