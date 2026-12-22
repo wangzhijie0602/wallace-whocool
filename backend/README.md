@@ -104,9 +104,9 @@ CI 启动独立 PostgreSQL 服务并设置这些变量，强制运行集成测�
 
 ### MySQL 隔离集成测试
 
-GitHub Actions 的 `mysql-integration` 任务在面向 `main` 的 PR、版本标签和手动构建时运行。仅同步已有镜像标签时跳过。每次使用运行器本机的临时 MySQL 8.4 服务，端口只绑定到 `127.0.0.1:3306`，测试账号只拥有 `wallace-whocool-dev` 的库级权限。无需配置远程数据库密钥。
+GitHub Actions 的 `mysql-integration` 任务在推送到 `migration/mysql`、面向 `main` 的 PR、版本标签和手动构建时运行。仅同步已有镜像标签时跳过。每次使用运行器本机的临时 MySQL 8.4 服务，端口只绑定到 `127.0.0.1:3306`，测试账号只拥有 `wallace-whocool-dev` 的库级权限。无需配置远程数据库密钥。
 
-任务通过 TLS 执行健康检查后，先用 `migrateMysqlDev` 从空库执行并校验 Flyway 脚本，再运行下列集成测试。`scripts/check-mysql-tests.py --browser` 检查应用、迁移和双端浏览器三组 JUnit 报告的最低用例数及跳过、失败和错误计数。测试结束后还会检查残留表和视图。MySQL 检查通过后才启动原构建任务，继续验证 PostgreSQL 历史兼容性，并通过独立的 MySQL 容器验证镜像部署。
+任务通过 TLS 执行健康检查后，先用 `migrateMysqlDev` 从空库执行并校验 Flyway 脚本，再运行下列集成测试。`scripts/check-mysql-tests.py --browser` 检查应用、迁移和双端浏览器三组 JUnit 报告的最低用例数及跳过、失败和错误计数。测试结束后还会检查残留表和视图。MySQL 检查通过后才启动原构建任务，使用回环地址 `127.0.0.1:5432` 上的临时 PostgreSQL 服务验证历史兼容性，并通过独立的 MySQL 容器验证镜像部署。两者均使用各自的 `wallace-whocool-dev`。迁移分支推送只执行验证，不上传构建产物、不发布镜像、不更新滚动标签。
 
 在安全环境中注入上文的 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER`、`MYSQL_DEV_PASSWORD` 后执行 `./gradlew mysqlIntegrationTest`。此任务独立于 `test`，只接受 `wallace-whocool-dev` 和 MySQL 8.4。缺少凭据会报错。可用 `--tests '*MysqlApplicationTests'` 或 `--tests '*MysqlMigrationTests'` 分开运行。报告位于 `build/reports/tests/mysqlIntegrationTest/index.html`。
 

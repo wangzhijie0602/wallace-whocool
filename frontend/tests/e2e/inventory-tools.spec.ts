@@ -291,6 +291,8 @@ for (const width of [1099, 360]) {
       const advanced = drawer.getByRole('button', { name: '高级模式', exact: true })
       const date = drawer.getByRole('button', { name: kind === 'purchase' ? /^选择配送日期/ : /^选择报废日期/ })
       await advanced.click({ trial: true })
+      // 操作检查通过时抽屉仍可能有亚像素位移，等入场动画结束再记录两种模式的对齐基准。
+      await expect.poll(() => drawer.evaluate(element => element.getAnimations().length)).toBe(0)
       const simpleDateBox = (await date.boundingBox())!
       const confirmBox = (await confirm.boundingBox())!
       const advancedBox = (await advanced.boundingBox())!

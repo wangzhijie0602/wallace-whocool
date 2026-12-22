@@ -35,6 +35,8 @@ Windows 可直接编辑 `VERSION`，使用 `backend\gradlew.bat -p backend build
 
 ## 构建与部署
 
+推送到 `migration/mysql` 会运行完整 CI，跳过产物上传、镜像发布和滚动标签同步。
+
 GitHub Actions 在版本标签推送、指向 `main` 的 PR 和手动运行时构建并验证。发布时同时推送 `main` 和版本标签，仅版本标签触发构建。检查通过后，工作流将前后端版本镜像发布到 GHCR，再将各自的 `latest` 和兼容标签 `main` 指向相同的摘要。补跑旧版本时，只有与主分支 `VERSION` 一致的版本才能更新这两个标签。
 
 可在 `main` 分支手动运行工作流并启用 `sync_main_image_tag`，将已发布的当前版本同步到 `latest` 和 `main` 镜像标签，无需重建。工作流仅在推送版本标签时上传构建附件，包含根目录 `VERSION`、前端静态文件和后端 JAR，保留 3 天。工作流不会自动部署服务器或创建 GitHub Release。
