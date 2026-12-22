@@ -7,7 +7,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -54,6 +53,13 @@ public interface WorkHoursMapper {
         """)
     DetailRow detail(@Param("owner") long owner, @Param("id") String id);
 
+    /** 时薪和补贴共用计薪版本，独立于名称版本。MySQL 由 JSON 列校验绑定的数组。 */
+    @Update(databaseId = "mysql", value = """
+        UPDATE work_hours_records
+        SET hourly_rates=#{rates},subsidy_standard=#{subsidy},hourly_rates_version=hourly_rates_version+1,
+               updated_at=#{now}
+        WHERE owner_id=#{owner} AND id=#{id} AND hourly_rates_version=#{version}
+        """)
     @Update("""
         UPDATE work_hours_records
         SET hourly_rates=#{rates}::jsonb,subsidy_standard=#{subsidy},hourly_rates_version=hourly_rates_version+1,
@@ -68,20 +74,26 @@ public interface WorkHoursMapper {
             @Param("id") String id,
             @Param("version") long version);
 
-    @Select(value = """
+    /** 仅更新当前用户的匹配版本，返回受影响行数。 */
+    @Update("""
         UPDATE work_hours_records
         SET name=#{name},version=version+1,updated_at=#{now}
         WHERE owner_id=#{owner} AND id=#{id} AND version=#{version}
-        RETURNING id,name,version,source_filename,start_date,end_date,record_count,employee_count,total_hours,
-               night_hours,triple_hours,subsidy_days,anomaly_count,created_at,updated_at
-        """, affectData = true)
-    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    WorkHoursModels.Record rename(
+        """)
+    int rename(
             @Param("name") String name,
             @Param("now") OffsetDateTime now,
             @Param("owner") long owner,
             @Param("id") String id,
             @Param("version") long version);
+
+    /** 改名后只回查摘要，避免传输考勤原件、打卡明细或时薪。 */
+    @Select("""
+        SELECT id,name,version,source_filename,start_date,end_date,record_count,employee_count,total_hours,night_hours,
+               triple_hours,subsidy_days,anomaly_count,created_at,updated_at
+        FROM work_hours_records WHERE owner_id=#{owner} AND id=#{id}
+        """)
+    WorkHoursModels.Record summary(@Param("owner") long owner, @Param("id") String id);
 
     @Delete("DELETE FROM work_hours_records WHERE owner_id=#{owner} AND id=#{id} AND version=#{version}")
     int delete(@Param("owner") long owner, @Param("id") String id, @Param("version") long version);

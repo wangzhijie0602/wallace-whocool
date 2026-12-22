@@ -52,12 +52,16 @@ tasks.named('test') {
 
 // 独立于应用启动流程，避免初始化控制器、定时任务或原 PostgreSQL 数据源。
 sourceSets {
+    // 仅共享合成考勤工作簿，开发库任务不加载应用集成测试及其数据源配置。
+    testSupport
     mysqlDev
 }
 
 configurations.mysqlDevImplementation.extendsFrom(configurations.implementation)
 
 dependencies {
+    testImplementation sourceSets.testSupport.output
+    mysqlDevImplementation sourceSets.testSupport.output
     mysqlDevImplementation sourceSets.main.output
     mysqlDevImplementation 'org.flywaydb:flyway-core'
     mysqlDevRuntimeOnly 'org.flywaydb:flyway-mysql'

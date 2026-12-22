@@ -13,6 +13,7 @@ import com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper;
 import com.wallace.whocool.mapper.MarinadeMapper;
 import com.wallace.whocool.mapper.MaterialMatchMapper;
 import com.wallace.whocool.mapper.MaterialPriceMapper;
+import com.wallace.whocool.mapper.ScheduleMapper;
 import com.wallace.whocool.mapper.UserMapper;
 import com.wallace.whocool.service.CatalogTables;
 import java.math.BigDecimal;
@@ -49,6 +50,10 @@ public final class MysqlDevCheck {
     }
 
     interface Samples {
+        // 在数据库按二进制比较，避免 MyBatis 将返回的 byte[] 解释为多行单字节结果。
+        @Select("SELECT source_file=#{bytes} FROM work_hours_records WHERE owner_id=#{owner} AND id=#{id}")
+        boolean matchesWorkbook(@Param("owner") long owner, @Param("id") String id, @Param("bytes") byte[] bytes);
+
         @Insert("""
             INSERT INTO demand_documents(owner_id, account_id, remote_id, store_id, store_name, deliver_date)
             VALUES (#{owner}, #{account}, '1', '1', '测试', CURRENT_DATE)
@@ -105,10 +110,10 @@ public final class MysqlDevCheck {
         for (var type : new Class<?>[]{UserMapper.class, AccessMapper.class, ManyibaoAccountMapper.class,
                 InventoryCheck.Samples.class, ManyibaoBusinessCacheMapper.class,
                 MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class,
-                DailyReportMapper.class, MarinadeMapper.class, Samples.class}) {
+                DailyReportMapper.class, MarinadeMapper.class, ScheduleMapper.class, Samples.class}) {
             config.addMapper(type);
         }
-        for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper",
+        for (String name : new String[]{"WorkHoursMapper", "CatalogAdministrationMapper", "CatalogRecipeMapper",
                 "ScrapMapper", "ScrapRecordMapper", "DemandMapper", "DemandRecordMapper",
                 "SalesRecordMapper", "InventoryMapper", "InventoryMaterialSyncMapper",
                 "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
@@ -138,6 +143,7 @@ public final class MysqlDevCheck {
                 DemandCheck.verify(session, id.toString());
                 ScrapCheck.verify(session, id.toString());
                 MarinadeCheck.verify(session, id.toString());
+                StaffCheck.verify(session, id.toString());
                 PendingCatalogCheck.verify(session, id.toString());
                 // 第二连接必须立即遇到真实的行锁冲突，不能靠等待超时推断锁是否生效。
                 try (var other = factory.openSession(false)) {
@@ -166,6 +172,7 @@ public final class MysqlDevCheck {
             require(check.getMapper(UserMapper.class).findByUsername("dem-" + id) == null, "要货账号回滚");
             require(check.getMapper(UserMapper.class).findByUsername("bf-" + id) == null, "报废账号回滚");
             require(check.getMapper(UserMapper.class).findByUsername("yz-" + id) == null, "腌制账号回滚");
+            require(check.getMapper(UserMapper.class).findByUsername("hr-" + id) == null, "工时及排班账号回滚");
             check.rollback(true);
         }
         System.out.println("开发库验证通过，样本事务已回滚。");
