@@ -77,7 +77,7 @@ wallace-whocool/
 
 ## 测试入口
 
-- 后端在 `backend/` 下运行 `./gradlew test`，Windows PowerShell 使用 `.\gradlew.bat test`。数据库集成测试需要独立 PostgreSQL 测试库和 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD`，配置见 [后端说明](../backend/README.md)。
+- 后端在 `backend/` 下运行 `./gradlew test`，Windows PowerShell 使用 `.\gradlew.bat test`。默认 PostgreSQL 集成测试使用独立测试库和 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD`。MySQL 使用独立的 `./gradlew mysqlIntegrationTest` 和 `MYSQL_DEV_*` 环境变量，CI 自动创建临时 MySQL 8.4 服务。配置见 [后端说明](../backend/README.md)。
 - 在仓库根目录运行 `pnpm --dir frontend typecheck` 检查类型，运行 `pnpm --dir frontend test:e2e` 检查浏览器流程，运行 `pnpm --dir frontend/server test` 检查静态服务。全量构建与部署验证以 [CI 工作流](../.github/workflows/ci.yml) 为准。
 
 ## 配置与版本管理
