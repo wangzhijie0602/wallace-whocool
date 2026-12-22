@@ -52,13 +52,13 @@ tasks.named('test') {
 
 // 独立于应用启动流程，避免初始化控制器、定时任务或原 PostgreSQL 数据源。
 sourceSets {
-    mysqlDev {
-        resources.srcDir 'src/main/resources'
-        resources.include 'db/mysql/**'
-    }
+    mysqlDev
 }
 
+configurations.mysqlDevImplementation.extendsFrom(configurations.implementation)
+
 dependencies {
+    mysqlDevImplementation sourceSets.main.output
     mysqlDevImplementation 'org.flywaydb:flyway-core'
     mysqlDevRuntimeOnly 'org.flywaydb:flyway-mysql'
     mysqlDevRuntimeOnly 'com.mysql:mysql-connector-j'
@@ -69,4 +69,11 @@ tasks.register('migrateMysqlDev', JavaExec) {
     description = '仅迁移并校验指定的 MySQL 开发库'
     classpath = sourceSets.mysqlDev.runtimeClasspath
     mainClass = 'com.wallace.whocool.migration.MysqlDevMigration'
+}
+
+tasks.register('verifyMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '在开发库用回滚事务验证 MySQL 视图、权限和资料写入'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.MysqlDevCheck'
 }

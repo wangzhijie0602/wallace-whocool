@@ -4,18 +4,20 @@ import com.wallace.whocool.entity.ManyibaoAccount;
 import com.wallace.whocool.vo.ManyibaoAccountView;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ManyibaoAccountMapper {
     String COLUMNS = "id, owner_id, username, password_ciphertext, remark, created_at, updated_at, "
             + "province_code, city_code";
-    String VIEW_COLUMNS = "id, username, remark, created_at, updated_at, NULL::text AS store_name, "
+    String VIEW_COLUMNS = "id, username, remark, created_at, updated_at, NULL AS store_name, "
             + "province_code, city_code";
     String SEARCH = " FROM manyibao_accounts WHERE owner_id = #{owner}"
-            + " AND (username ILIKE #{search} OR remark ILIKE #{search})";
+            + " AND (LOWER(username) LIKE LOWER(#{search}) OR LOWER(remark) LIKE LOWER(#{search}))";
 
     /** 按所属用户查询业务请求所需的凭据。不属于该用户或不存在时返回 null。 */
     @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id = #{owner} AND id = #{id}")
@@ -62,28 +64,48 @@ public interface ManyibaoAccountMapper {
         """)
     boolean hasSales(@Param("owner") long owner, @Param("id") long id);
 
-    @Select(value = """
+    @Insert("""
         INSERT INTO manyibao_accounts (owner_id, username, password_ciphertext, remark, province_code, city_code)
         VALUES (#{owner}, #{username}, #{ciphertext}, #{remark}, #{province}, #{city})
-        RETURNING """ + " " + COLUMNS, affectData = true)
-    ManyibaoAccount create(@Param("owner") long owner, @Param("username") String username,
+        """)
+    void insertAccount(@Param("owner") long owner, @Param("username") String username,
             @Param("ciphertext") String ciphertext, @Param("remark") String remark,
             @Param("province") String province, @Param("city") String city);
+
+    @Select("SELECT " + COLUMNS + " FROM manyibao_accounts WHERE owner_id = #{owner} AND username = #{username}")
+    ManyibaoAccount byUsername(@Param("owner") long owner, @Param("username") String username);
+
+    /** 与插入共用事务，回查必须携带归属人，避免跨用户读取同名绑定。 */
+    default ManyibaoAccount create(long owner, String username, String ciphertext, String remark,
+            String province, String city) {
+        insertAccount(owner, username, ciphertext, remark, province, city);
+        return byUsername(owner, username);
+    }
 
     /** 兼容未显式传地区的内部调用，沿用 V39 的默认地区。 */
     default ManyibaoAccount create(long owner, String username, String ciphertext, String remark) {
         return create(owner, username, ciphertext, remark, "13", "130900");
     }
 
-    @Select(value = """
+    @Update("""
         UPDATE manyibao_accounts
         SET username = #{username}, password_ciphertext = #{ciphertext}, remark = #{remark},
-            province_code = #{province}, city_code = #{city}, updated_at = CURRENT_TIMESTAMP
+            province_code = #{province}, city_code = #{city}, updated_at = CURRENT_TIMESTAMP(6)
         WHERE owner_id = #{owner} AND id = #{id}
-        RETURNING """ + " " + COLUMNS, affectData = true)
-    ManyibaoAccount update(@Param("owner") long owner, @Param("id") long id, @Param("username") String username,
+          AND (username = #{username} OR (
+              NOT EXISTS (SELECT 1 FROM inventory_documents WHERE account_id = #{id})
+              AND NOT EXISTS (SELECT 1 FROM demand_documents WHERE account_id = #{id})
+              AND NOT EXISTS (SELECT 1 FROM scrap_documents WHERE account_id = #{id})))
+        """)
+    int updateAccount(@Param("owner") long owner, @Param("id") long id, @Param("username") String username,
             @Param("ciphertext") String ciphertext, @Param("remark") String remark,
             @Param("province") String province, @Param("city") String city);
+
+    /** 调用方先锁定归属账号并检查历史单据。未匹配或存在禁止改名的单据时返回 null。 */
+    default ManyibaoAccount update(long owner, long id, String username, String ciphertext, String remark,
+            String province, String city) {
+        return updateAccount(owner, id, username, ciphertext, remark, province, city) == 1 ? find(owner, id) : null;
+    }
 
     @Delete("DELETE FROM manyibao_accounts WHERE owner_id = #{owner} AND id = #{id}")
     int delete(@Param("owner") long owner, @Param("id") long id);

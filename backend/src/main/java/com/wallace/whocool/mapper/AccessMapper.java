@@ -23,9 +23,14 @@ public interface AccessMapper {
     @Select("SELECT id, code, name FROM app_roles WHERE code = #{code}")
     Role findRoleByCode(String code);
 
-    @Select(value = "INSERT INTO app_roles (code, name) VALUES (#{code}, #{name}) RETURNING id, code, name",
-            affectData = true)
-    Role createRole(@Param("code") String code, @Param("name") String name);
+    @Insert("INSERT INTO app_roles (code, name) VALUES (#{code}, #{name})")
+    void insertRole(@Param("code") String code, @Param("name") String name);
+
+    /** 调用方持有授权事务锁，同一事务按唯一角色代码回查生成的主键。 */
+    default Role createRole(String code, String name) {
+        insertRole(code, name);
+        return findRoleByCode(code);
+    }
 
     @Update("UPDATE app_roles SET name = #{name} WHERE id = #{id}")
     void renameRole(@Param("id") long id, @Param("name") String name);
@@ -110,7 +115,7 @@ public interface AccessMapper {
     @Delete("DELETE FROM app_role_delegations WHERE assignable_role_id = #{roleId}")
     void removeDelegatedRole(long roleId);
 
-    @Insert("INSERT INTO app_role_delegations VALUES (#{administratorRoleId}, #{assignableRoleId})")
+    @Insert("INSERT INTO app_role_delegations (administrator_role_id, assignable_role_id) VALUES (#{administratorRoleId}, #{assignableRoleId})")
     void allowRoleAssignment(@Param("administratorRoleId") long administratorRoleId, @Param("assignableRoleId") long assignableRoleId);
 
     @Select("SELECT count(*) FROM app_user_roles WHERE role_id = #{roleId}")
