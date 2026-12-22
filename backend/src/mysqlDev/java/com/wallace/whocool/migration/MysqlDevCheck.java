@@ -10,6 +10,7 @@ import com.wallace.whocool.mapper.DailyReportMapper;
 import com.wallace.whocool.mapper.DemandLedgerMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper;
+import com.wallace.whocool.mapper.MarinadeMapper;
 import com.wallace.whocool.mapper.MaterialMatchMapper;
 import com.wallace.whocool.mapper.MaterialPriceMapper;
 import com.wallace.whocool.mapper.UserMapper;
@@ -104,7 +105,7 @@ public final class MysqlDevCheck {
         for (var type : new Class<?>[]{UserMapper.class, AccessMapper.class, ManyibaoAccountMapper.class,
                 InventoryCheck.Samples.class, ManyibaoBusinessCacheMapper.class,
                 MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class,
-                DailyReportMapper.class, Samples.class}) {
+                DailyReportMapper.class, MarinadeMapper.class, Samples.class}) {
             config.addMapper(type);
         }
         for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper",
@@ -136,6 +137,7 @@ public final class MysqlDevCheck {
                 SalesCheck.verify(session, id.toString());
                 DemandCheck.verify(session, id.toString());
                 ScrapCheck.verify(session, id.toString());
+                MarinadeCheck.verify(session, id.toString());
                 PendingCatalogCheck.verify(session, id.toString());
                 // 第二连接必须立即遇到真实的行锁冲突，不能靠等待超时推断锁是否生效。
                 try (var other = factory.openSession(false)) {
@@ -163,6 +165,7 @@ public final class MysqlDevCheck {
             SalesCheck.verifyRollback(check, id.toString());
             require(check.getMapper(UserMapper.class).findByUsername("dem-" + id) == null, "要货账号回滚");
             require(check.getMapper(UserMapper.class).findByUsername("bf-" + id) == null, "报废账号回滚");
+            require(check.getMapper(UserMapper.class).findByUsername("yz-" + id) == null, "腌制账号回滚");
             check.rollback(true);
         }
         System.out.println("开发库验证通过，样本事务已回滚。");
@@ -249,7 +252,7 @@ public final class MysqlDevCheck {
         require(!session.getMapper(Samples.class).compatible(key), "单位不匹配");
     }
 
-    private static void expectConstraint(Runnable write, String name) {
+    static void expectConstraint(Runnable write, String name) {
         try {
             write.run();
         } catch (PersistenceException error) {
