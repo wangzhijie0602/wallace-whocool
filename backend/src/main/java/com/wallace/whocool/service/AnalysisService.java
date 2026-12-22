@@ -1,7 +1,6 @@
 package com.wallace.whocool.service;
 
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
-import com.wallace.whocool.mapper.AiUsageMapper;
 import com.wallace.whocool.vo.AiHistory.Turn;
 import com.wallace.whocool.vo.AiSettings;
 import com.wallace.whocool.vo.AnalysisReport.Facts;
@@ -79,7 +78,7 @@ public class AnalysisService {
     private final JsonMapper json;
 
     private final boolean enabled;
-    private final AiUsageMapper usage;
+    private final AiUsageService usage;
     private final AiSettingsService settings;
     private final AiToolService tools;
     private final String modelName;
@@ -89,11 +88,11 @@ public class AnalysisService {
     public AnalysisService(JsonMapper json, @Value("${app.analysis.api-key:}") String key,
             @Value("${app.analysis.model:deepseek-v4-pro}") String name,
             @Value("${app.analysis.enabled:true}") boolean enabled,
-            AiUsageMapper usage, AiSettingsService settings, AiToolService tools) {
+            AiUsageService usage, AiSettingsService settings, AiToolService tools) {
         this(json, key, name, enabled, usage, settings, tools, DeepSeekApi.builder());
     }
 
-    AnalysisService(JsonMapper json, String key, String name, boolean enabled, AiUsageMapper usage,
+    AnalysisService(JsonMapper json, String key, String name, boolean enabled, AiUsageService usage,
             AiSettingsService settings, AiToolService tools, DeepSeekApi.Builder builder) {
         this.tools = tools;
         this.settings = settings;

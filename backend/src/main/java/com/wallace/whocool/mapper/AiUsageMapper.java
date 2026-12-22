@@ -1,30 +1,40 @@
 package com.wallace.whocool.mapper;
 
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-/** 按数据库的北京时间统一计算业务日，避免不同实例的时钟和时区影响扣减。 */
+/** 提供统一的数据库时刻和用户锁。调用方必须在同一事务完成扣次和登记。 */
 @Mapper
 public interface AiUsageMapper {
-    /** 在一条语句内竞争用户当日额度并登记调用。超限返回 0，登记失败整体回滚。 */
+    /** 锁定用户以串行化跨店首次扣次，返回数据库时间。用户已删除时返回空。 */
+    @Select("SELECT CURRENT_TIMESTAMP(6) FROM app_users WHERE id=#{owner} FOR UPDATE")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    OffsetDateTime lockClock(@Param("owner") long owner);
+
+    /** 读取当前额度，尚未建立当日记录时返回空。 */
+    @Select("SELECT calls FROM ai_daily_calls WHERE owner_id=#{owner} AND usage_day=#{day} FOR UPDATE")
+    Integer calls(@Param("owner") long owner, @Param("day") LocalDate day);
+
+    @Insert("INSERT INTO ai_daily_calls(owner_id,usage_day,calls) VALUES(#{owner},#{day},1)")
+    int first(@Param("owner") long owner, @Param("day") LocalDate day);
+
+    @Update("UPDATE ai_daily_calls SET calls=calls+1 WHERE owner_id=#{owner} AND usage_day=#{day} AND calls < #{limit}")
+    int increment(@Param("owner") long owner, @Param("day") LocalDate day, @Param("limit") int limit);
+
     @Insert("""
-            WITH reserved AS (
-                INSERT INTO ai_daily_calls(owner_id, usage_day, calls)
-                VALUES (#{scope.owner}, ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')
-                    - #{resetMinute} * INTERVAL '1 minute')::date, 1)
-                ON CONFLICT (owner_id, usage_day) DO UPDATE SET calls = ai_daily_calls.calls + 1
-                WHERE ai_daily_calls.calls < #{limit}
-                RETURNING owner_id, usage_day
-            )
-            INSERT INTO ai_call_usage(id, owner_id, account_id, model, usage_day)
-            SELECT #{id}, owner_id, #{scope.account}, #{model}, usage_day FROM reserved
+            INSERT INTO ai_call_usage(id,owner_id,account_id,model,usage_day,started_at)
+            VALUES(#{id},#{scope.owner},#{scope.account},#{model},#{day},#{started})
             """)
-    int reserve(@Param("id") UUID id, @Param("scope") Scope scope, @Param("model") String model,
-            @Param("limit") int limit, @Param("resetMinute") int resetMinute);
+    int register(@Param("id") UUID id, @Param("scope") Scope scope, @Param("model") String model,
+            @Param("day") LocalDate day, @Param("started") OffsetDateTime started);
 
     /** 仅首次结束生效，输入与输出用量各自允许未知。 */
     @Update("""
@@ -36,6 +46,10 @@ public interface AiUsageMapper {
             @Param("duration") long duration, @Param("outcome") String outcome);
 
     /** 与消息中断恢复使用相同宽限期。进程退出时无法确认实际耗时和用量。 */
+    @Update(databaseId = "mysql", value = """
+            UPDATE ai_call_usage SET outcome='INTERRUPTED'
+            WHERE outcome='RUNNING' AND started_at < CURRENT_TIMESTAMP(6) - INTERVAL 5 MINUTE
+            """)
     @Update("""
             UPDATE ai_call_usage SET outcome='INTERRUPTED'
             WHERE outcome='RUNNING' AND started_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'

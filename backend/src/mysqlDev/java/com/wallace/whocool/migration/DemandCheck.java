@@ -96,6 +96,8 @@ final class DemandCheck {
         require(renamed.version() == 1 && "月末要货".equals(renamed.name())
                 && renamed.deliveryDates().equals(current.deliveryDates()), "要货改名回查");
         expect(409, "DEMAND_RECORD_CONFLICT", () -> records.rename(owner, store, id, rename));
+        AiCheck.history(session, AiCheck.conversations(session).demand(owner, store,
+                records.analysisSnapshot(owner, store, id), null), Long.toString(id));
         records.delete(owner, store, id);
         expect(404, "MANYIBAO_ACCOUNT_NOT_FOUND", () -> records.get(owner, store, id));
     }

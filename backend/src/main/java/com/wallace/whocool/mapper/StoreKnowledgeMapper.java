@@ -37,7 +37,7 @@ public interface StoreKnowledgeMapper {
     /** 同一文档并发修改时只接受当前版本。 */
     @Update("""
             UPDATE ai_store_documents SET title=#{edit.title}, source=#{edit.source}, content=#{edit.content},
-                expires_on=#{edit.expiresOn}, version=version+1, updated_at=CURRENT_TIMESTAMP
+                expires_on=#{edit.expiresOn}, version=version+1, updated_at=CURRENT_TIMESTAMP(6)
             WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{edit.version}
             """)
     int update(@Param("owner") long owner, @Param("account") long account, @Param("id") UUID id,

@@ -3,6 +3,11 @@ package com.wallace.whocool.migration;
 import com.wallace.whocool.config.MapperDatabaseId;
 import com.wallace.whocool.config.UuidTypeHandler;
 import com.wallace.whocool.mapper.AccessMapper;
+import com.wallace.whocool.mapper.AiConversationMapper;
+import com.wallace.whocool.mapper.AiSettingsMapper;
+import com.wallace.whocool.mapper.AiUsageMapper;
+import com.wallace.whocool.mapper.BusinessActionMapper;
+import com.wallace.whocool.mapper.StoreKnowledgeMapper;
 import com.wallace.whocool.mapper.CatalogAdministrationMapper;
 import com.wallace.whocool.mapper.CatalogPendingMapper;
 import com.wallace.whocool.mapper.CatalogRecipeMapper;
@@ -108,12 +113,13 @@ public final class MysqlDevCheck {
         config.setCallSettersOnNulls(true);
         config.getTypeHandlerRegistry().register(new UuidTypeHandler());
         for (var type : new Class<?>[]{UserMapper.class, AccessMapper.class, ManyibaoAccountMapper.class,
-                InventoryCheck.Samples.class, ManyibaoBusinessCacheMapper.class,
+                AiConversationMapper.class, AiSettingsMapper.class, AiUsageMapper.class, BusinessActionMapper.class,
+                StoreKnowledgeMapper.class, InventoryCheck.Samples.class, ManyibaoBusinessCacheMapper.class,
                 MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class,
                 DailyReportMapper.class, MarinadeMapper.class, ScheduleMapper.class, Samples.class}) {
             config.addMapper(type);
         }
-        for (String name : new String[]{"WorkHoursMapper", "CatalogAdministrationMapper", "CatalogRecipeMapper",
+        for (String name : new String[]{"OperatingAlertMapper", "WorkHoursMapper", "CatalogAdministrationMapper", "CatalogRecipeMapper",
                 "ScrapMapper", "ScrapRecordMapper", "DemandMapper", "DemandRecordMapper",
                 "SalesRecordMapper", "InventoryMapper", "InventoryMaterialSyncMapper",
                 "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {

@@ -95,3 +95,10 @@ tasks.register('verifyTaskQueueMysqlDev', JavaExec) {
     classpath = sourceSets.mysqlDev.runtimeClasspath
     mainClass = 'com.wallace.whocool.migration.TaskQueueCheck'
 }
+
+tasks.register('verifyAiQuotaMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '仅在开发库用临时禁用账号验证跨门店并发扣次及登记失败回滚'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.AiQuotaCheck'
+}

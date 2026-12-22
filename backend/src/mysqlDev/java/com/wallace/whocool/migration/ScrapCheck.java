@@ -83,6 +83,8 @@ final class ScrapCheck {
                 """.formatted(key);
         sales.save(account, new SalesModels.Report(DAY, DAY, OffsetDateTime.now(), List.of(), raw));
         verifyAnalysis(access, records, owner, store, id, key);
+        AiCheck.history(session, AiCheck.conversations(session).scrap(owner, store,
+                records.analysisSnapshot(owner, store, id), null), Long.toString(id));
         records.delete(owner, store, id);
         expect(404, "SCRAP_RECORD_NOT_FOUND", () -> records.get(owner, store, id));
     }

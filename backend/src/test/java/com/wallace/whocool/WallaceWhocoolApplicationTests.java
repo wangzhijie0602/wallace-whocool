@@ -30,7 +30,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
-import com.wallace.whocool.mapper.AiUsageMapper;
+import com.wallace.whocool.service.AiUsageService;
 import com.wallace.whocool.service.AiSettingsService;
 import com.wallace.whocool.vo.AiSettings;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -85,8 +85,7 @@ class WallaceWhocoolApplicationTests {
 
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbc;
-    @Autowired private org.apache.ibatis.session.SqlSessionFactory sessions;
-    @Autowired private AiUsageMapper aiUsage;
+    @Autowired private AiUsageService aiUsage;
     @Autowired private AiSettingsService aiSettings;
     @Autowired private com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper businessCacheMapper;
     @Autowired private BackgroundTaskService tasks;
@@ -1438,13 +1437,10 @@ class WallaceWhocoolApplicationTests {
             for (int i = 0; i < 8; i++) {
                 var scope = new Scope(owner, 100 + i, "inventory");
                 jobs.add(executor.submit(() -> {
-                    // 各自持有独立的自动提交会话，不共享本地锁或事务。
-                    try (var session = sessions.openSession(true)) {
-                        var mapper = session.getMapper(AiUsageMapper.class);
-                        ready.countDown();
-                        if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("等待并发开始超时");
-                        return mapper.reserve(UUID.randomUUID(), scope, "model-a", 3, 0);
-                    }
+                    // 每个工作线程通过独立短事务竞争同一用户的当日额度。
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("等待并发开始超时");
+                    return aiUsage.reserve(UUID.randomUUID(), scope, "model-a", 3, 0);
                 }));
             }
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();

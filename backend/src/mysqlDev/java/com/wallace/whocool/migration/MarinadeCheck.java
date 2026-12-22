@@ -70,6 +70,7 @@ final class MarinadeCheck {
         require(history.total() == 1 && id.equals(history.items().getFirst().id())
                 && history.items().getFirst().lineCount() == 2, "腌制 UUID 和分页摘要");
         var saved = service.get(owner, account, id);
+        AiCheck.history(session, AiCheck.conversations(session).marinade(owner, account, saved, null), id.toString());
         var days = saved.report().days();
         require(days.size() == 3 && days.stream().allMatch(day -> day.cached())
                 && days.get(1).date().equals(START.plusDays(1)) && days.get(1).quantities() == null,

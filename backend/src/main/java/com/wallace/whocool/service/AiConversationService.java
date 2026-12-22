@@ -5,6 +5,7 @@ import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.AiConversationMapper;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
 import com.wallace.whocool.mapper.AiUsageMapper;
+import com.wallace.whocool.mapper.GeneratedKey;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.AiHistory.Detail;
 import com.wallace.whocool.vo.AiHistory.Summary;
@@ -15,6 +16,7 @@ import com.wallace.whocool.vo.MarinadeModels;
 import com.wallace.whocool.vo.PageView;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -152,9 +154,15 @@ public class AiConversationService {
             if (!context.isEmpty()) question = "结合此前解读，进一步列出核对步骤和仍缺少的数据。";
             history.touch(id);
         }
-        Long message = history.begin(id, question);
-        if (message == null) throw conflict("本会话已有分析正在进行。");
-        return new Pending(scope, facts, id, message, question, context, amounts);
+        var key = new GeneratedKey();
+        try {
+            if (history.begin(id, question, key) != 1 || key.getId() == null) {
+                throw new IllegalStateException("会话消息主键回填失败");
+            }
+        } catch (DuplicateKeyException duplicate) {
+            throw conflict("本会话已有分析正在进行。");
+        }
+        return new Pending(scope, facts, id, key.getId(), question, context, amounts);
     }
 
     /** 按最近活动时间倒序分页，同一快照下读取总数与列表。 */

@@ -97,6 +97,7 @@ final class InventoryCheck {
         var created = service.createLedgerWithNotice(owner, account, doc, task);
         var ledger = created.ledger();
         String id = ledger.id();
+        AiCheck.correlation(session, owner, account, id);
         require(created.noticeId().equals(task.toString()) && ledger.name().contains("2026-01"), "任务关联与跨年名称");
         require(EXACT.equals(ledger.rows().getFirst().source().factQty()), "原始实盘数精度");
         require(service.documents(owner, account, 1, 10).items().getFirst().ledgers().getFirst().id().equals(id),

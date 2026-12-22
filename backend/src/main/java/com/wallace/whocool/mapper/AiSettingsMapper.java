@@ -13,11 +13,11 @@ public interface AiSettingsMapper {
     @Select("SELECT daily_limit,user_concurrency,instance_concurrency,max_tokens,reset_minute,version FROM ai_settings WHERE id=1")
     AiSettings find();
 
-    /** 两个管理窗口同时首次保存时只有一个写入成功。 */
+    /** 调用方须先锁定权限变更记录，串行首次保存，已有配置时返回 0。 */
     @Insert("""
             INSERT INTO ai_settings(id,daily_limit,user_concurrency,instance_concurrency,max_tokens,reset_minute,version)
-            VALUES(1,#{dailyLimit},#{userConcurrency},#{instanceConcurrency},#{maxTokens},#{resetMinute},1)
-            ON CONFLICT DO NOTHING
+            SELECT 1,#{dailyLimit},#{userConcurrency},#{instanceConcurrency},#{maxTokens},#{resetMinute},1
+            WHERE NOT EXISTS (SELECT 1 FROM ai_settings WHERE id=1)
             """)
     int create(AiSettings settings);
 

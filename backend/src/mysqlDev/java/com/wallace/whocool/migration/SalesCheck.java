@@ -62,6 +62,7 @@ final class SalesCheck {
                 .anyMatch(line -> line.contains("净销量变化 +2.123456789012345678")), "只比较选中本期与最新基期");
         require(service.list(owner, store, 1).total() == 5 && data.list(owner, store, 1, 1).getFirst().id().equals(id),
                 "分页及获取时间排序");
+        AiCheck.sales(session, owner, store, other, service.analysisSnapshot(owner, store, id), base.record().id());
         var rename = new RenameSalesRecordRequest(0L, "  月报  ");
         require(data.detail(owner + 1, store, id) == null && data.delete(owner, other, id) == 0,
                 "销售原件归属隔离");
