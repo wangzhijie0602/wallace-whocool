@@ -17,6 +17,17 @@ public interface MaterialMatchMapper {
             String specification, String deliveryUnit, String conversionUnit) { }
 
     /** 只允许配送规格类待完善项。 */
+    // JSON_VALUE 将 JSON null 和缺失字段均读为 SQL NULL，避免把字符串 "null" 当成物料编码。
+    @Select(databaseId = "mysql", value = """
+            SELECT CAST(row_version AS CHAR) AS version,
+                   JSON_VALUE(data, '$.delivery_code') AS code,
+                   JSON_VALUE(data, '$.delivery_name' RETURNING CHAR(4000)) AS name,
+                   COALESCE(JSON_VALUE(data, '$.specification' RETURNING CHAR(4000)), '') AS specification,
+                   COALESCE(JSON_VALUE(data, '$.delivery_unit'), '') AS unit,
+                   COALESCE(JSON_VALUE(data, '$.material_code'), '') AS material_code,
+                   COALESCE(JSON_VALUE(data, '$.conversion_unit' RETURNING CHAR(4000)), '') AS conversion_unit
+            FROM catalog_pending_items WHERE id=#{id} AND target_table='catalog_delivery_options'
+            """)
     @Select("""
             SELECT xmin::text AS version, data->>'delivery_code' AS code, data->>'delivery_name' AS name,
                    coalesce(data->>'specification','') AS specification, coalesce(data->>'delivery_unit','') AS unit,
@@ -51,6 +62,12 @@ public interface MaterialMatchMapper {
             @Param("basis") String basis);
 
     /** 最近二十次确认，数字编码按字符串传输。 */
+    @Select(databaseId = "mysql", value = """
+            SELECT delivery_code, delivery_name, specification, delivery_unit, material_code, material_name,
+                   standard_unit, TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(conversion_factor AS CHAR))) AS factor,
+                   conversion_unit, basis, CAST(actor_id AS CHAR) AS actor_id, confirmed_at
+            FROM catalog_material_match_confirmations ORDER BY id DESC LIMIT 20
+            """)
     @Select("""
             SELECT delivery_code, delivery_name, specification, delivery_unit, material_code, material_name,
                    standard_unit, conversion_factor::text AS factor, conversion_unit, basis,

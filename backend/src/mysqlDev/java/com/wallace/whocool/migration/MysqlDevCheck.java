@@ -4,8 +4,11 @@ import com.wallace.whocool.config.MapperDatabaseId;
 import com.wallace.whocool.config.UuidTypeHandler;
 import com.wallace.whocool.mapper.AccessMapper;
 import com.wallace.whocool.mapper.CatalogAdministrationMapper;
+import com.wallace.whocool.mapper.CatalogPendingMapper;
 import com.wallace.whocool.mapper.CatalogRecipeMapper;
+import com.wallace.whocool.mapper.DemandLedgerMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.mapper.MaterialMatchMapper;
 import com.wallace.whocool.mapper.MaterialPriceMapper;
 import com.wallace.whocool.mapper.UserMapper;
 import com.wallace.whocool.service.CatalogTables;
@@ -65,6 +68,9 @@ public final class MysqlDevCheck {
         void conversation(@Param("id") UUID id, @Param("owner") long owner, @Param("account") long account,
                 @Param("sale") String sale, @Param("module") String module);
 
+        @Select("SELECT 1 FROM application_locks WHERE lock_name = 'catalog_pending_items.write' FOR UPDATE NOWAIT")
+        int tryPendingLock();
+
         @Select("SELECT #{id}")
         UUID echo(UUID id);
 
@@ -81,10 +87,11 @@ public final class MysqlDevCheck {
         config.setCallSettersOnNulls(true);
         config.getTypeHandlerRegistry().register(new UuidTypeHandler());
         for (var type : new Class<?>[]{UserMapper.class, AccessMapper.class, ManyibaoAccountMapper.class,
-                MaterialPriceMapper.class, Samples.class}) {
+                MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class, Samples.class}) {
             config.addMapper(type);
         }
-        for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper"}) {
+        for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper",
+                "InventoryMaterialSyncMapper", "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
             String path = "mapper/" + name + ".xml";
             try (var stream = Resources.getResourceAsStream(path)) {
                 new XMLMapperBuilder(stream, config, path, config.getSqlFragments()).parse();
@@ -101,13 +108,31 @@ public final class MysqlDevCheck {
                 verifySession(new JdbcIndexedSessionRepository(jdbc, TransactionOperations.withoutTransaction()),
                         session.getMapper(UserMapper.class), id.toString());
                 verifyCatalog(session, id.toString());
+                PendingCatalogCheck.verify(session, id.toString());
+                // 第二连接必须立即遇到真实的行锁冲突，不能靠等待超时推断锁是否生效。
+                try (var other = factory.openSession(false)) {
+                    try {
+                        other.getMapper(Samples.class).tryPendingLock();
+                        throw new IllegalStateException("其他事务不应取得待完善资料锁");
+                    } catch (PersistenceException conflict) {
+                        if (!(conflict.getCause() instanceof java.sql.SQLException sql) || sql.getErrorCode() != 3572) {
+                            throw conflict;
+                        }
+                    } finally {
+                        other.rollback(true);
+                    }
+                }
             } finally {
                 session.rollback(true);
             }
         }
         try (var check = factory.openSession(false)) {
+            require(check.getMapper(Samples.class).tryPendingLock() == 1, "回滚后待完善资料行锁释放");
             require(check.getMapper(UserMapper.class).findByUsername(id.toString()) == null, "用户样本已回滚");
             require(check.getMapper(CatalogRecipeMapper.class).product(id.toString()) == null, "配方样本已回滚");
+            require(check.getMapper(CatalogPendingMapper.class)
+                    .count("%" + id + "%", "") == 0, "待完善样本已回滚");
+            check.rollback(true);
         }
         System.out.println("开发库验证通过，样本事务已回滚。");
     }
@@ -206,7 +231,7 @@ public final class MysqlDevCheck {
         throw new IllegalStateException("未拒绝非法数据 " + name);
     }
 
-    private static void require(boolean ok, String item) {
+    static void require(boolean ok, String item) {
         if (!ok) {
             throw new IllegalStateException("验证失败 " + item);
         }

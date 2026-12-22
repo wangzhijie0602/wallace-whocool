@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.InventoryMaterialSyncMapper">
+    <select id="synchronize" resultType="java.lang.Integer" affectData="true" flushCache="true" useCache="false">
+        SELECT sync_inventory_materials(CAST(#{snapshot} AS jsonb))
+    </select>
+
+    <sql id="fillUnit">
+        NULLIF(TRIM(catalog_materials.standard_unit), '') IS NULL AND incoming.next_unit IS NOT NULL
+    </sql>
+
+    <!-- 同一编码仅有一个非空名称时才采用。单位冲突时允许新建物料，但不推断标准单位。
+         两个来源并发补入同一编码时保留先写入的非空单位。赋值顺序必须确保最后才修改单位。 -->
+    <insert id="synchronize" databaseId="mysql">
+        INSERT INTO catalog_materials (code, name, standard_unit)
+        SELECT incoming.item_code, incoming.item_name, incoming.next_unit
+        FROM (
+            SELECT TRIM(src.raw_code) AS item_code,
+                   MIN(NULLIF(TRIM(src.raw_name), '')) AS item_name,
+                   IF(COUNT(DISTINCT NULLIF(TRIM(src.raw_unit), '')) = 1,
+                      MIN(NULLIF(TRIM(src.raw_unit), '')), NULL) AS next_unit
+            FROM JSON_TABLE(#{snapshot}, '$.rows[*]' COLUMNS (
+                raw_code LONGTEXT COLLATE utf8mb4_0900_bin PATH '$.code',
+                raw_name LONGTEXT COLLATE utf8mb4_0900_bin PATH '$.name',
+                raw_unit LONGTEXT COLLATE utf8mb4_0900_bin PATH '$.unit'
+            )) AS src
+            WHERE NULLIF(TRIM(src.raw_code), '') IS NOT NULL
+            GROUP BY TRIM(src.raw_code)
+            HAVING COUNT(DISTINCT NULLIF(TRIM(src.raw_name), '')) = 1
+        ) AS incoming
+        WHERE CHAR_LENGTH(incoming.item_code) &lt;= 4000 AND CHAR_LENGTH(incoming.item_name) &lt;= 4000
+          AND CHAR_LENGTH(COALESCE(incoming.next_unit, '')) &lt;= 4000
+        ORDER BY incoming.item_code
+        ON DUPLICATE KEY UPDATE
+            unit_price = IF(<include refid="fillUnit"/>, NULL, unit_price),
+            unit_price_date = IF(<include refid="fillUnit"/>, NULL, unit_price_date),
+            unit_price_observed_at = IF(<include refid="fillUnit"/>, NULL, unit_price_observed_at),
+            row_version = IF(<include refid="fillUnit"/>, row_version + 1, row_version),
+            standard_unit = IF(<include refid="fillUnit"/>, incoming.next_unit, standard_unit)
+    </insert>
+</mapper>

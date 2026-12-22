@@ -21,13 +21,19 @@ AI 合入后复核新增脚本，将迁移独有的提交移到最新主线。�
 - [x] V3 建立 5 个视图，7 张资料表增加 row_version。验证长配方、单位换算、配方和物料版本更新、旧版拒写、小数回填与换单位清价。
 - [x] V4 增加 AI 会话单来源及模块匹配校验，禁止角色自委派。已测合法与非法输入。
 - [x] 通过开发库真实 Mapper 验证禁止删除或禁用超级管理员、禁止已同步账号改名，以及 UUID 往返、Spring Session 写入、读取与撤销。
-- [ ] 复核所有剩余写入路径。当前账号下未创建触发器，管理员保护、历史账号改名限制及换单位清价由应用层执行，绕过 Mapper 直接写表没有这些保护。迁移待完善资料、供应商及物料匹配时须同步替换 xmin，重建待办 base_version 时防止旧草稿误覆盖。
+- [ ] 复核所有剩余写入路径。当前账号下未创建触发器，管理员保护、历史账号改名限制及换单位清价由应用层执行，绕过 Mapper 直接写表没有这些保护。已适配新草稿的 row_version。导入旧待办时须复核正式资料，不能把 PostgreSQL xmin 直接当成 MySQL base_version。
 - [ ] 切换连接池时对每条连接设置 UTC、READ COMMITTED 和 group_concat_max_len=16777216。验证超长配方汇总为 NULL 时的处理。禁止依赖修改共享服务器的全局参数。
 - [ ] 导入前检查原始编码、名称、单价和换算精度，校验 JSON 唯一键语义。角色、权限和物料目录按业务键核对，保留已有自定义授权，不直接覆盖。
 - [ ] 建立 MySQL 空库基线，明确 UUID 映射、JSON、金额精度、时间精度与时区、大小写和唯一键语义。适配 UuidTypeHandler 与 Spring Session JDBC 会话表。
 - [ ] 验证空库启动、重复启动、Flyway 校验、初始权限和登录退出。已有数据导入时避免重复写入种子数据。
 
 ## 03 业务 SQL 与并发
+
+- [x] V5 建立待完善资料共用事务锁。验证第二连接在锁定期间无法取得该行，回滚后可以重新获取。
+- [x] 迁移供应商与配送规格上报、待办查询和转正、物料预览和人工确认。验证前导零、空白字段、来源去重、只补空字段、歧义物料不预填和历史确认精度。
+- [x] 用 MySQL JSON_TABLE 处理盘点快照。名称冲突不导入，单位冲突不预填，补齐空单位时清价并更新版本，已有非空值保持不变。
+- [ ] 核对历史资料编码和名称长度。原盘点函数允许 4000 字符，V1 的物料编码为 191 字符、名称为 512 字符。真实导入前检查超长数据并制定处理方案，不能静默截断。
+- [ ] 继续迁移盘点原单和台账的创建、改名、编辑、查询与删除，覆盖门店隔离及 409 并发冲突。
 
 - [ ] 逐项处理 Mapper 注解和 XML 中的 RETURNING、ON CONFLICT、JSONB 函数、类型转换、日期计算及排序。多唯一键表验证冲突目标。用相同样本对照销售、要货、报废、工时和物料结果。
 - [ ] 台账保存和改名改为事务内条件更新、检查影响行数、回查。验证双客户端提交同一版本仅一方成功，另一方返回 409。验证跨门店读写拒绝和备注保留。
@@ -48,7 +54,7 @@ AI 合入后复核新增脚本，将迁移独有的提交移到最新主线。�
 
 ## 开发库执行方式
 
-在 `backend` 目录运行 `./gradlew migrateMysqlDev`。从本地安全环境注入 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER`、`MYSQL_DEV_PASSWORD`，不要把凭据放入命令行或版本库。入口固定使用 3306 和 `wallace-whocool-dev`，校验库名及 MySQL 8.4 版本，要求 TLS，禁用 clean 和自动基线。此任务会执行待应用的脚本，不启动应用、不导入用户数据。已应用的脚本保持不变，后续从 V5 追加。
+在 `backend` 目录运行 `./gradlew migrateMysqlDev`。从本地安全环境注入 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER`、`MYSQL_DEV_PASSWORD`，不要把凭据放入命令行或版本库。入口固定使用 3306 和 `wallace-whocool-dev`，校验库名及 MySQL 8.4 版本，要求 TLS，禁用 clean 和自动基线。此任务会执行待应用的脚本，不启动应用、不导入用户数据。已应用的脚本保持不变，后续从 V6 追加。
 
 单独运行 `./gradlew verifyMysqlDev`，复用相同的目标检查和数据库凭据。任务通过 MyBatis 和 Spring Session 操作随机样本，事务结束时回滚，再用另一连接核对用户和配方未保留。自增编号可能出现空号。已有超级管理员时自动跳过超级管理员写入测试。此任务不启动应用，不代表 HTTP 登录及所有业务模块已联调。
 
@@ -58,3 +64,5 @@ AI 合入后复核新增脚本，将迁移独有的提交移到最新主线。�
 - 2026-12-22 · MySQL 开发库初始为空，执行 V1、V2 后复跑 `./gradlew migrateMysqlDev compileJava` 成功，Flyway 校验 2 个脚本，新增 0 个。只读复核 44 张表（含迁移历史）、41 个外键、3 个角色、22 个权限、15 条角色权限映射、1 行容量锁和 0 个用户。未切换应用或导入历史数据。
 - 2026-12-22 · 基于 `bff01b2` 在 MySQL 开发库执行 V3 和 V4，复跑 `./gradlew migrateMysqlDev verifyMysqlDev` 校验 4 个迁移且无新增，回滚测试通过。补充整数和小数回填、独立连接回滚检查后再次通过。未切换主应用数据源。
 - 2026-12-22 · 原编译目录存在重复的 `* 2.class`，改用独立构建目录，离线运行 UserModulePolicyTests（17 项）和 ManyibaoPasswordCipherTests（3 项）全部通过。未运行依赖 PostgreSQL 的集成测试。
+- 2026-12-22 · 基于 `9b967af` 仅对 MySQL 开发库执行 V5，复跑 `migrateMysqlDev verifyMysqlDev` 校验 5 个迁移，新增 0 个。双连接行锁测试、供应商和物料端到端样本（同一回滚事务）通过，独立连接复查用户、配方和待办均未保留。
+- 2026-12-22 · 独立构建目录离线执行 PendingCatalogDialectTests、MaterialMatchServiceTests、MaterialPriceTests、DemandAnalysisTests、UserModulePolicyTests、ManyibaoPasswordCipherTests 共 36 项通过。PostgreSQL 仅验证映射加载及 SQL 选择，未连接实例。

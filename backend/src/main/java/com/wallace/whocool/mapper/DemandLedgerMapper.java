@@ -28,7 +28,7 @@ public interface DemandLedgerMapper {
     @Select("""
         SELECT delivery_code,delivery_unit,delivery_name
         FROM catalog_delivery_options
-        ORDER BY delivery_unit NULLS LAST,id
+        ORDER BY delivery_unit IS NULL, delivery_unit, id
         """)
     List<Option> options();
 }

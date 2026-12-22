@@ -1,6 +1,51 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.DemandSupplierMapper">
+    <insert id="stage" databaseId="mysql">
+        INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,source_json)
+        SELECT 'catalog_supplier_materials', JSON_OBJECT('manyibao_material_id', item.material_id),
+            JSON_OBJECT('manyibao_material_id', item.material_id, 'material_name', #{name},
+                'supplier_name', NULLIF(#{supplier}, ''), 'contact_phone', NULL, 'storage_condition', NULL),
+            JSON_ARRAY('contact_phone','storage_condition'),
+            JSON_OBJECT('type','demand_supplier','storeName',#{store},'date',#{date},'billNo',#{bill})
+        FROM (SELECT CAST(#{id} AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_bin AS material_id) item
+        LEFT JOIN catalog_supplier_materials s ON s.manyibao_material_id = item.material_id
+        LEFT JOIN catalog_delivery_supplier_aliases a ON a.manyibao_material_id = item.material_id
+        LEFT JOIN catalog_pending_items p ON p.target_table = 'catalog_supplier_materials'
+            AND p.data->>'$.manyibao_material_id' = item.material_id
+        WHERE s.manyibao_material_id IS NULL AND a.manyibao_material_id IS NULL AND p.id IS NULL
+    </insert>
+
+    <!-- 每批已按配送编码去重。按正式表快照列出空字段，重复上报保留原始来源与草稿。 -->
+    <insert id="stageDelivery" databaseId="mysql">
+        INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,action,base_version,source_json)
+        SELECT 'catalog_delivery_suppliers', JSON_OBJECT('delivery_code', d.code),
+            JSON_OBJECT('delivery_code', d.code, 'material_name', d.material_name, 'supplier_name', d.supplier_name,
+                'contact_phone', d.contact_phone, 'storage_condition', d.storage_condition),
+            d.missing, IF(d.row_version IS NULL, 'create', 'update'), CAST(d.row_version AS CHAR),
+            JSON_OBJECT('type','demand_delivery_supplier','storeName',d.store,'date',d.delivery_date,'billNo',d.bill)
+        FROM (
+            SELECT item.code, item.store, item.delivery_date, item.bill, s.row_version,
+                   COALESCE(s.material_name, item.name) AS material_name,
+                   s.supplier_name, s.contact_phone, s.storage_condition,
+                   JSON_MERGE_PRESERVE(
+                       IF(s.supplier_name REGEXP '[^[:space:]]', JSON_ARRAY(), JSON_ARRAY('supplier_name')),
+                       IF(s.contact_phone REGEXP '[^[:space:]]', JSON_ARRAY(), JSON_ARRAY('contact_phone')),
+                       IF(s.storage_condition REGEXP '[^[:space:]]', JSON_ARRAY(), JSON_ARRAY('storage_condition'))
+                   ) AS missing
+            FROM (
+                <foreach collection="rows" item="row" separator=" UNION ALL ">
+                    SELECT CAST(#{row.code} AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_bin AS code,
+                           #{row.name} AS name, #{row.store} AS store, #{row.date} AS delivery_date, #{row.bill} AS bill
+                </foreach>
+            ) item
+            LEFT JOIN catalog_delivery_suppliers s ON s.delivery_code = item.code
+        ) d
+        LEFT JOIN catalog_pending_items p ON p.target_table = 'catalog_delivery_suppliers'
+            AND p.data->>'$.delivery_code' = d.code
+        WHERE JSON_LENGTH(d.missing) > 0 AND p.id IS NULL
+    </insert>
+
     <insert id="stage">
         INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,source_json)
         SELECT 'catalog_supplier_materials',jsonb_build_object('manyibao_material_id',CAST(#{id} AS text)),

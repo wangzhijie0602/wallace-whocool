@@ -1,6 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.DemandDeliveryPendingMapper">
+    <!-- V5 事务锁内复查正式资料与待办。依赖真实插入行数统计新增数，重复项不做空更新。 -->
+    <insert id="stage" databaseId="mysql">
+        INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields)
+        SELECT 'catalog_delivery_options',
+            JSON_OBJECT('delivery_code', #{code}, 'delivery_unit', #{unit}),
+            JSON_OBJECT('delivery_code', #{code}, 'delivery_name', #{name},
+                'specification', #{specification}, 'delivery_unit', #{unit},
+                'material_code', m.code, 'conversion_factor', NULL,
+                'conversion_unit', NULLIF(TRIM(m.standard_unit), '')),
+            CASE WHEN m.code IS NULL THEN JSON_ARRAY('material_code','conversion_factor','conversion_unit')
+                 WHEN NULLIF(TRIM(m.standard_unit), '') IS NULL THEN JSON_ARRAY('conversion_factor','conversion_unit')
+                 ELSE JSON_ARRAY('conversion_factor') END
+        FROM (
+            SELECT IF(COUNT(DISTINCT material_code) = 1, MIN(material_code), NULL) AS material_code
+            FROM catalog_delivery_options WHERE delivery_code = #{code}
+        ) mapped
+        LEFT JOIN catalog_materials m ON m.code = mapped.material_code
+        LEFT JOIN catalog_delivery_options existing
+            ON existing.delivery_code = #{code} AND existing.delivery_unit = #{unit}
+        LEFT JOIN catalog_pending_items pending ON pending.target_table = 'catalog_delivery_options'
+            AND pending.data->>'$.delivery_code' = #{code} AND pending.data->>'$.delivery_unit' = #{unit}
+        WHERE existing.id IS NULL AND pending.id IS NULL
+    </insert>
+
     <insert id="stage">
         INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields)
         SELECT 'catalog_delivery_options',

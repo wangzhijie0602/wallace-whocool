@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.CatalogPendingMapper">
+    <sql id="filter" databaseId="mysql">
+        FROM catalog_pending_items
+        WHERE (LOWER(CAST(data AS CHAR)) LIKE LOWER(#{pattern}) ESCAPE '!'
+            OR LOWER(target_table) LIKE LOWER(#{pattern}) ESCAPE '!')
+        <if test="target != ''">AND target_table=#{target}</if>
+    </sql>
+
     <sql id="filter">
         FROM catalog_pending_items WHERE (data::text ILIKE #{pattern} ESCAPE '!' OR target_table ILIKE #{pattern} ESCAPE '!')
         <if test="target != ''">AND target_table=#{target}</if>
@@ -8,6 +15,14 @@
 
     <select id="count" resultType="_long">
         SELECT count(*) <include refid="filter"/>
+    </select>
+
+    <select id="list" databaseId="mysql" resultType="com.wallace.whocool.mapper.CatalogPendingMapper$Draft">
+        SELECT CAST(id AS CHAR) AS id, target_table, CAST(record_key AS CHAR) AS record_key,
+               CAST(data AS CHAR) AS data, CAST(missing_fields AS CHAR) AS missing_fields, action,
+               CAST(source_json AS CHAR) AS source_json, created_at, CAST(row_version AS CHAR) AS version
+        <include refid="filter"/>
+        ORDER BY created_at DESC, catalog_pending_items.id DESC LIMIT #{size} OFFSET #{offset}
     </select>
 
     <select id="list" resultType="com.wallace.whocool.mapper.CatalogPendingMapper$Draft">
