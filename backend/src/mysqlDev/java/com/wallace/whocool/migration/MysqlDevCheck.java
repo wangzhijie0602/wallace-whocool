@@ -93,7 +93,8 @@ public final class MysqlDevCheck {
             config.addMapper(type);
         }
         for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper",
-                "InventoryMapper", "InventoryMaterialSyncMapper", "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
+                "SalesRecordMapper", "InventoryMapper", "InventoryMaterialSyncMapper",
+                "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
             String path = "mapper/" + name + ".xml";
             try (var stream = Resources.getResourceAsStream(path)) {
                 new XMLMapperBuilder(stream, config, path, config.getSqlFragments()).parse();
@@ -116,6 +117,7 @@ public final class MysqlDevCheck {
                 verifySession(new JdbcIndexedSessionRepository(jdbc, TransactionOperations.withoutTransaction()),
                         session.getMapper(UserMapper.class), id.toString());
                 verifyCatalog(session, id.toString());
+                SalesCheck.verify(session, id.toString());
                 PendingCatalogCheck.verify(session, id.toString());
                 // 第二连接必须立即遇到真实的行锁冲突，不能靠等待超时推断锁是否生效。
                 try (var other = factory.openSession(false)) {
@@ -140,6 +142,7 @@ public final class MysqlDevCheck {
             require(check.getMapper(CatalogRecipeMapper.class).product(id.toString()) == null, "配方样本已回滚");
             require(check.getMapper(CatalogPendingMapper.class)
                     .count("%" + id + "%", "") == 0, "待完善样本已回滚");
+            SalesCheck.verifyRollback(check, id.toString());
             check.rollback(true);
         }
         System.out.println("开发库验证通过，样本事务已回滚。");

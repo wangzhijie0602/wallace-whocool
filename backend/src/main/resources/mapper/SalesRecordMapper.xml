@@ -6,13 +6,17 @@
         <foreach collection="products" item="product" separator=",">
             (#{product.code},#{product.name})
         </foreach>
-        ON CONFLICT(code) DO NOTHING
+        <!-- 商品仅以编码唯一。重复时保持原名称、状态和配方，不忽略其他约束错误。 -->
+        <choose>
+            <when test="_databaseId == 'mysql'">ON DUPLICATE KEY UPDATE code=catalog_products.code</when>
+            <otherwise>ON CONFLICT(code) DO NOTHING</otherwise>
+        </choose>
     </insert>
 
     <select id="ingredients" resultType="com.wallace.whocool.mapper.SalesRecordMapper$Ingredient">
         SELECT p.code,p.status,r.material_code,r.material_name,r.unit,r.quantity
         FROM catalog_products p LEFT JOIN catalog_recipe_details r ON r.product_code=p.code
-            AND (p.status IS NULL OR btrim(p.status)='' OR p.status='已记录')
+            AND (p.status IS NULL OR TRIM(p.status)='' OR p.status='已记录')
         WHERE p.code IN <foreach collection="codes" item="code" open="(" close=")" separator=",">#{code}</foreach>
         ORDER BY p.code,r.id
     </select>

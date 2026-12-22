@@ -94,7 +94,8 @@ public class SalesRecordService {
         var saved = mapper.detail(owner, account, id);
         if (saved == null) throw missing();
         var period = new SalesAnalysis.Period(saved.startDate(), saved.endDate());
-        var coverage = mapper.coverage(owner, account, period.previous().start(), period.start(), period.end());
+        var base = period.previous();
+        var coverage = mapper.coverage(owner, account, base.start(), base.end(), period.start(), period.end());
         List<SalesModels.Row> previous = coverage.previousId() == null ? List.of()
                 : analysisRows(mapper.detail(owner, account, coverage.previousId()));
         return new AnalysisSnapshot(id, saved.version(), SalesAnalysis.compare(period, coverage, analysisRows(saved), previous));
@@ -105,14 +106,16 @@ public class SalesRecordService {
         return SalesReportProtocol.parse(json.readTree(row.raw()), row.startDate(), row.endDate()).rows();
     }
 
+    /** 条件更新和摘要回查共用一个事务，成功时持有行锁直到返回新版本。 */
     @Transactional
     public SalesModels.Record rename(long owner,long account,String id,com.wallace.whocool.dto.RenameSalesRecordRequest request) {
         requireAccount(owner,account);
         String name=request.name().strip();
         if(name.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SALES_NAME","请输入销售名称");
-        var renamed = mapper.rename(name, owner, account, id, request.version());
-        if (renamed == null) {
-            if(mapper.countById(owner, account, id)==0) throw missing();
+        int changed = mapper.rename(name, owner, account, id, request.version());
+        var renamed = mapper.summary(owner, account, id);
+        if (renamed == null) throw missing();
+        if (changed != 1) {
             throw new ApiException(HttpStatus.CONFLICT,"SALES_RECORD_CONFLICT","销售名称已在其他页面更新，请刷新后再重命名");
         }
         return renamed;
