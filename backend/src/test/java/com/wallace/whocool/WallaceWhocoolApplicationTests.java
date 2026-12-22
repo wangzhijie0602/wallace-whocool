@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.config.AdminBootstrap;
 import com.wallace.whocool.service.UserAdministrationService;
+import org.springframework.dao.DataAccessException;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.wallace.whocool.mapper.AccessMapper;
@@ -56,6 +57,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.wallace.whocool.service.AnalysisService;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -648,14 +650,16 @@ abstract class ApplicationContracts {
             assertThat(users.findById(adminId).enabled()).isTrue();
             assertThat(admin.request("GET", "/auth/me", null, false).body().path("superAdmin").asBoolean()).isTrue();
         }
-        if (mysql()) {
-            // MySQL 的管理员保护通过 Mapper 条件更新实现，直接校验写入后的真实状态。
-            users.delete(adminId);
-            users.setEnabled(adminId, false);
-            assertThat(users.findById(adminId).enabled()).isTrue();
-        } else {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> users.delete(adminId)).isInstanceOf(org.springframework.dao.DataAccessException.class);
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update("UPDATE app_users SET enabled = FALSE WHERE id = ?", adminId)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        // 两种数据库的 Mapper 都在写入条件中排除超级管理员，不会触发数据库异常。
+        users.delete(adminId);
+        users.setEnabled(adminId, false);
+        assertThat(users.findById(adminId).enabled()).isTrue();
+        if (!mysql()) {
+            // 绕过 Mapper 才能独立验证 PostgreSQL 触发器，避免外键异常导致误判。
+            assertThatThrownBy(() -> jdbc.update("DELETE FROM app_users WHERE id = ?", adminId))
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("不能删除超级管理员");
+            assertThatThrownBy(() -> jdbc.update("UPDATE app_users SET enabled = FALSE WHERE id = ?", adminId))
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("不能停用超级管理员");
         }
         // 未来新增权限也自动属于超级管理员，角色清单与有效权限应保持一致。
         jdbc.update("INSERT INTO app_permissions (code, name) VALUES ('future:read', '未来功能')");
