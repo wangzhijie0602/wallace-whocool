@@ -11,19 +11,6 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface DemandRecordMapper {
-    /** 每次插入使用独立的 JDBC 主键回填对象，禁止按最大编号推测新记录。 */
-    final class GeneratedKey {
-        private Long id;
-
-        public Long getId() {
-            return id;
-        }
-
-        public void setId(Long id) {
-            this.id = id;
-        }
-    }
-
     /** 仅在插入成功且主键已回填时返回新记录编号，否则回滚外层汇总事务。 */
     default long save(long owner, long account, LocalDate start, LocalDate end, String name,
             int orders, int lines, String snapshot) {

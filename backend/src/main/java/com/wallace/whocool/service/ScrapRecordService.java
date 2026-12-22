@@ -7,6 +7,8 @@ import com.wallace.whocool.mapper.ManyibaoAccountMapper;
 import com.wallace.whocool.vo.PageView;
 import com.wallace.whocool.vo.ScrapModels;
 import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import com.wallace.whocool.mapper.ScrapRecordMapper;
@@ -91,16 +93,21 @@ public class ScrapRecordService {
     /** 仅按打开编辑器时的版本重命名，避免多标签页互相覆盖。 */
     @Transactional
     public ScrapModels.SavedRecord rename(long owner, long account, long id, RenameDemandRecordRequest request) {
-        var renamed = mapper.rename(request.name().strip(), owner, account, id, request.version());
-        if (renamed != null) return savedRecord(renamed);
+        if (mapper.rename(request.name().strip(), owner, account, id, request.version()) == 1) {
+            // 更新行锁保持到事务结束，回查本次写入的版本和历史日期。
+            return savedRecord(mapper.history(owner, account, id));
+        }
         var exists = mapper.exists(owner, account, id);
         if (!Boolean.TRUE.equals(exists)) throw missing();
         throw new ApiException(HttpStatus.CONFLICT, "SCRAP_RECORD_CONFLICT", "记录名称已在其他页面更新，请刷新后再重命名");
     }
 
     private ScrapModels.SavedRecord savedRecord(ScrapRecordMapper.History row) {
+        // 同日多单只显示一次，统一按 ISO 日期倒序，避免依赖数据库的 JSON 聚合顺序。
+        var dates = Arrays.stream(json.readValue(row.dates(), String[].class))
+                .distinct().sorted(Comparator.reverseOrder()).toList();
         return new ScrapModels.SavedRecord(row.id(), row.name(), row.version(), row.savedAt(), row.startDate(),
-            row.endDate(), row.orderCount(), row.lineCount(), List.of(json.readValue(row.dates(), String[].class)));
+            row.endDate(), row.orderCount(), row.lineCount(), dates);
     }
 
     public void delete(long owner, long account, long id) {

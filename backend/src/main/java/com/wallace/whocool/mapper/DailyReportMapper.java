@@ -31,6 +31,7 @@ public interface DailyReportMapper {
     }
 
     /** 仅取完整同段的最新报废快照。 */
+    @Select(databaseId = "mysql", value = "SELECT CAST(id AS CHAR),saved_at FROM scrap_records" + PERIOD + LATEST)
     @Select("SELECT id::text,saved_at FROM scrap_records" + PERIOD + LATEST)
     Source scrapPeriod(@Param("owner") long owner, @Param("account") long account,
             @Param("start") LocalDate start, @Param("end") LocalDate end);
