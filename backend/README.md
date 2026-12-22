@@ -9,7 +9,14 @@ Wallace WhoCool 后端使用 Java 21、Spring Boot 4.1.2、Gradle 9.9.4、MyBati
 
 V7/V8 增加并导入共享货物资料，涵盖商品、物料、配方、配送规格和供应商台账；后续要货计算可使用数据库查询视图，见 [货物基础数据库](../docs/development/goods-catalog.md)。
 
-## 本地启动
+## MySQL 8.4 开发联调
+
+使用 JDK 21，在 `backend/` 目录运行专用 Gradle 任务。通过安全环境变量提供 `MYSQL_DEV_HOST`、`MYSQL_DEV_USER` 和 `MYSQL_DEV_PASSWORD`。两个任务均先核对 MySQL 版本及实际库名，端口固定为 3306，库名固定为 `wallace-whocool-dev`，强制 TLS。启动前仅加载 `db/mysql` 下的 Flyway 脚本。不要在普通 `bootRun` 上仅切换 profile，开发库连接池和驱动属于独立的 `mysqlDev` 源集。
+
+- `./gradlew verifyMysqlHttpDev` 在随机回环端口启动应用，使用一次性加密密钥和合成账号，禁用管理员初始化、定时扫描、会话定时清理和外部模型。测试通过真实 HTTP 登录、查询、编辑和退出。结束时清理测试会话、用户、绑定及角色并关闭服务。进程若被强制终止，按日志中的随机名称核对残留。不要和其他持有授权写锁的验证任务并行运行。
+- `./gradlew runMysqlDev` 在 `127.0.0.1:8080` 持续运行开发服务，端口可通过 `SERVER_PORT` 指定。还需提供该开发环境原有的 `MANYIBAO_ENCRYPTION_KEY` 和有效的 `MANYIBAO_PROXY_API_URL`。默认关闭模型解读。该入口保留管理员初始化和定时任务，会处理开发库中已有的任务。
+
+## PostgreSQL 本地启动
 
 需要 JDK 21 和可连接的 PostgreSQL。首次构建需联网下载 Gradle 和依赖。
 默认在 `backend/` 目录启动，配置文件也从该目录读取。

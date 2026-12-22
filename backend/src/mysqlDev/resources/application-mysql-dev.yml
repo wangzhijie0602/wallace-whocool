@@ -1,0 +1,12 @@
+# 仅由 mysqlDev 独立启动器加载，连接及 Flyway 校验由固定开发库入口负责。
+server:
+  address: 127.0.0.1
+spring:
+  flyway:
+    enabled: false
+  sql:
+    init:
+      mode: never
+app:
+  analysis:
+    enabled: false
