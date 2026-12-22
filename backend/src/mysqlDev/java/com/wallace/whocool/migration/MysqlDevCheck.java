@@ -8,6 +8,7 @@ import com.wallace.whocool.mapper.CatalogPendingMapper;
 import com.wallace.whocool.mapper.CatalogRecipeMapper;
 import com.wallace.whocool.mapper.DemandLedgerMapper;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
+import com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper;
 import com.wallace.whocool.mapper.MaterialMatchMapper;
 import com.wallace.whocool.mapper.MaterialPriceMapper;
 import com.wallace.whocool.mapper.UserMapper;
@@ -26,6 +27,7 @@ import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -78,8 +80,7 @@ public final class MysqlDevCheck {
         boolean compatible(String code);
     }
 
-    /** 所有样本在同一连接中验证，成功或异常均回滚。自增主键可能留下空号。 */
-    public static void main(String[] args) throws Exception {
+    static SqlSessionFactory factory() throws Exception {
         var source = MysqlDevMigration.checkedSource();
         var config = new Configuration(new Environment("dev", new JdbcTransactionFactory(), source));
         config.setDatabaseId(new MapperDatabaseId().getDatabaseId(source));
@@ -87,22 +88,29 @@ public final class MysqlDevCheck {
         config.setCallSettersOnNulls(true);
         config.getTypeHandlerRegistry().register(new UuidTypeHandler());
         for (var type : new Class<?>[]{UserMapper.class, AccessMapper.class, ManyibaoAccountMapper.class,
+                InventoryCheck.Samples.class, ManyibaoBusinessCacheMapper.class,
                 MaterialPriceMapper.class, MaterialMatchMapper.class, DemandLedgerMapper.class, Samples.class}) {
             config.addMapper(type);
         }
         for (String name : new String[]{"CatalogAdministrationMapper", "CatalogRecipeMapper",
-                "InventoryMaterialSyncMapper", "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
+                "InventoryMapper", "InventoryMaterialSyncMapper", "CatalogPendingMapper", "DemandDeliveryPendingMapper", "DemandSupplierMapper"}) {
             String path = "mapper/" + name + ".xml";
             try (var stream = Resources.getResourceAsStream(path)) {
                 new XMLMapperBuilder(stream, config, path, config.getSqlFragments()).parse();
             }
         }
-        var factory = new SqlSessionFactoryBuilder().build(config);
+        return new SqlSessionFactoryBuilder().build(config);
+    }
+
+    /** 所有样本在同一连接中验证，成功或异常均回滚。自增主键可能留下空号。 */
+    public static void main(String[] args) throws Exception {
+        var factory = factory();
         var id = UUID.randomUUID();
         try (var session = factory.openSession(false)) {
             try {
                 require(id.equals(session.getMapper(Samples.class).echo(id)), "UUID 往返");
                 verifyAccounts(session, id.toString());
+                InventoryCheck.verify(session, id.toString());
                 // Spring Session 复用外层连接，不允许自己的事务模板提前提交测试数据。
                 var jdbc = new JdbcTemplate(new SingleConnectionDataSource(session.getConnection(), true));
                 verifySession(new JdbcIndexedSessionRepository(jdbc, TransactionOperations.withoutTransaction()),

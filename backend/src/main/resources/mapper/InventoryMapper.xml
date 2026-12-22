@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wallace.whocool.mapper.InventoryMapper">
+    <sql id="insertDocument">
+        INSERT INTO inventory_documents(owner_id, account_id, remote_id, store_id, store_name, org_code, busi_date, bill_no, status)
+        VALUES (#{owner}, #{account}, #{item.remoteId}, #{item.storeId}, #{item.storeName}, #{item.orgCode},
+                #{item.busiDate}, #{item.billNo}, #{item.status})
+    </sql>
+
+    <insert id="writeDocument">
+        <include refid="insertDocument"/>
+        ON CONFLICT(account_id, remote_id) DO UPDATE SET
+            store_name=EXCLUDED.store_name, busi_date=EXCLUDED.busi_date, bill_no=EXCLUDED.bill_no,
+            status=EXCLUDED.status, fetched_at=CURRENT_TIMESTAMP,
+            raw_detail_json=CASE WHEN (inventory_documents.store_name,inventory_documents.busi_date,inventory_documents.bill_no)
+                IS DISTINCT FROM (EXCLUDED.store_name,EXCLUDED.busi_date,EXCLUDED.bill_no) THEN NULL ELSE inventory_documents.raw_detail_json END,
+            detail_fetched_at=CASE WHEN (inventory_documents.store_name,inventory_documents.busi_date,inventory_documents.bill_no)
+                IS DISTINCT FROM (EXCLUDED.store_name,EXCLUDED.busi_date,EXCLUDED.bill_no) THEN NULL ELSE inventory_documents.detail_fetched_at END
+        WHERE inventory_documents.owner_id=EXCLUDED.owner_id AND inventory_documents.store_id=EXCLUDED.store_id
+    </insert>
+
+    <sql id="sameStore">
+        inventory_documents.owner_id=incoming.owner_id AND inventory_documents.store_id=incoming.store_id
+    </sql>
+    <sql id="invalidateDetail">
+        <include refid="sameStore"/> AND (inventory_documents.store_name, inventory_documents.busi_date, inventory_documents.bill_no) &lt;>
+            (incoming.store_name, incoming.busi_date, incoming.bill_no)
+    </sql>
+    <!-- MySQL 从左向右赋值。先用旧单头判断是否同时清除明细和时间，再更新单头。状态变化不清缓存。 -->
+    <insert id="writeDocument" databaseId="mysql">
+        <include refid="insertDocument"/> AS incoming
+        ON DUPLICATE KEY UPDATE
+            raw_detail_json=IF(<include refid="invalidateDetail"/>, NULL, inventory_documents.raw_detail_json),
+            detail_fetched_at=IF(<include refid="invalidateDetail"/>, NULL, inventory_documents.detail_fetched_at),
+            store_name=IF(<include refid="sameStore"/>, incoming.store_name, inventory_documents.store_name),
+            busi_date=IF(<include refid="sameStore"/>, incoming.busi_date, inventory_documents.busi_date),
+            bill_no=IF(<include refid="sameStore"/>, incoming.bill_no, inventory_documents.bill_no),
+            status=IF(<include refid="sameStore"/>, incoming.status, inventory_documents.status),
+            fetched_at=IF(<include refid="sameStore"/>, CURRENT_TIMESTAMP(6), inventory_documents.fetched_at)
+    </insert>
+
+    <sql id="ledgerName">
+        COALESCE(name, CONCAT(source_store_name, ' ',
+            <choose>
+                <when test="_databaseId == 'mysql'">DATE_FORMAT(inventory_date + INTERVAL 1 MONTH, '%Y-%m')</when>
+                <otherwise>TO_CHAR(inventory_date + INTERVAL '1 month', 'YYYY-MM')</otherwise>
+            </choose>
+            , ' 盘点台账 · ', LEFT(id, 8))) AS name
+    </sql>
+    <sql id="summary">
+        id, account_id, document_id, version, created_at, updated_at,
+        <include refid="ledgerName"/>, inventory_date, '盘点' AS module
+    </sql>
+    <sql id="fullLedger">
+        id, owner_id, account_id, document_id, raw_source_json, inputs_json, version, created_at, updated_at,
+        <include refid="ledgerName"/>, inventory_date, '盘点' AS module, source_store_id, source_remote_id,
+        source_store_name, remarks_json
+    </sql>
+    <sql id="scope">owner_id=#{owner} AND account_id=#{account}</sql>
+
+    <select id="ledger" resultType="com.wallace.whocool.entity.InventoryLedger">
+        SELECT <include refid="fullLedger"/> FROM inventory_ledgers WHERE <include refid="scope"/> AND id=#{id}
+    </select>
+    <select id="ledgerSummary" resultType="com.wallace.whocool.vo.InventoryModels$LedgerSummary">
+        SELECT <include refid="summary"/> FROM inventory_ledgers WHERE <include refid="scope"/> AND id=#{id}
+    </select>
+    <select id="ledgers" resultType="com.wallace.whocool.vo.InventoryModels$LedgerSummary">
+        SELECT <include refid="summary"/> FROM inventory_ledgers WHERE <include refid="scope"/>
+        ORDER BY updated_at DESC, id LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <!-- 仅对主键和日期排序，避免把原始响应放入窗口临时表。先按门店和半开日期范围过滤。 -->
+    <select id="comparisonLedgers" resultType="com.wallace.whocool.entity.InventoryLedger">
+        WITH ranked AS (
+            SELECT id AS selected_id, ROW_NUMBER() OVER (
+                PARTITION BY EXTRACT(YEAR FROM inventory_date), EXTRACT(MONTH FROM inventory_date)
+                ORDER BY inventory_date DESC, updated_at DESC, id DESC
+            ) AS position_in_month
+            FROM inventory_ledgers
+            WHERE <include refid="scope"/> AND source_store_id=#{store}
+              AND inventory_date >= #{from} AND inventory_date &lt; #{until}
+        )
+        SELECT <include refid="fullLedger"/> FROM inventory_ledgers
+        JOIN ranked ON selected_id=id AND position_in_month=1
+        WHERE <include refid="scope"/> ORDER BY inventory_date DESC
+    </select>
+
+    <update id="saveLedger">
+        UPDATE inventory_ledgers SET
+        <choose>
+            <when test="_databaseId == 'mysql'">
+                inputs_json=#{inputs},
+                <if test="remarks != null">remarks_json=CAST(#{remarks} AS JSON),</if>
+            </when>
+            <otherwise>
+                inputs_json=CAST(#{inputs} AS jsonb),
+                <if test="remarks != null">remarks_json=CAST(#{remarks} AS jsonb),</if>
+            </otherwise>
+        </choose>
+        version=version+1, updated_at=CURRENT_TIMESTAMP(6)
+        WHERE <include refid="scope"/> AND id=#{id} AND version=#{version}
+    </update>
+
+    <update id="linkLedgerTask">
+        UPDATE background_tasks SET ledger_id=#{ledger}
+        WHERE id=#{task} AND <include refid="scope"/>
+          AND kind='INVENTORY_DETAIL' AND status='SUCCEEDED' AND ledger_id IS NULL
+          AND request =
+          <choose>
+              <when test="_databaseId == 'mysql'">CAST(CAST(#{document} AS CHAR) AS JSON)</when>
+              <otherwise>to_jsonb(CAST(#{document} AS bigint))</otherwise>
+          </choose>
+          AND EXISTS (SELECT 1 FROM inventory_ledgers WHERE <include refid="scope"/>
+                      AND id=#{ledger} AND document_id=#{document})
+    </update>
+
+    <select id="ledgerLinks" resultType="com.wallace.whocool.vo.InventoryModels$DocumentLedgerLink">
+        SELECT document_id, id, <include refid="ledgerName"/> FROM inventory_ledgers
+        WHERE <include refid="scope"/> AND document_id IN
+        <foreach collection="ids" item="document" open="(" separator="," close=")">#{document}</foreach>
+        ORDER BY updated_at DESC, id
+    </select>
+
+    <select id="stores" resultType="com.wallace.whocool.vo.InventoryModels$AccountStore">
+        SELECT account_id, store_name FROM (
+            SELECT account_id, store_name,
+                   ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY fetched_at DESC, id DESC) AS sequence_number
+            FROM inventory_documents WHERE owner_id=#{owner} AND account_id IN
+            <foreach collection="ids" item="account" open="(" separator="," close=")">#{account}</foreach>
+        ) latest WHERE sequence_number=1 ORDER BY account_id
+    </select>
+</mapper>

@@ -80,8 +80,7 @@ public class InventoryService {
             checkLease.run();
             List<InventoryDocument> saved = new ArrayList<>();
             for (var item : result.items()) {
-                var document = data.upsert(owner, accountId, item);
-                if (document == null) throw mismatch();
+                var document = storeDocument(owner, accountId, item);
                 if(result.rawResponseJson()!=null)data.saveRawList(owner,accountId,document.id(),result.rawResponseJson());
                 saved.add(document);
             }
@@ -102,12 +101,21 @@ public class InventoryService {
             unchanged(account);
             checkLease.run();
             return recent.stream().map(item -> {
-                var saved = data.upsert(owner, accountId, item);
-                if (saved == null) throw mismatch();
+                var saved = storeDocument(owner, accountId, item);
                 if(item.rawResponseJson()!=null)data.saveRawList(owner,accountId,saved.id(),item.rawResponseJson());
                 return view(saved);
             }).toList();
         });
+    }
+
+    // 账号锁覆盖写入和回查。门店变更时拒绝整批，不能把列表原文写入原门店的盘点单。
+    private InventoryDocument storeDocument(long owner, long accountId, InventoryModels.Summary item) {
+        data.writeDocument(owner, accountId, item);
+        var saved = data.writtenDocument(owner, accountId, item);
+        if (saved == null) {
+            throw mismatch();
+        }
+        return saved;
     }
 
     public InventoryModels.Snapshot detail(long owner, long accountId, long documentId) {
@@ -153,7 +161,11 @@ public class InventoryService {
             var account = account(owner, accountId);
             unchanged(account);
             detail(owner, accountId, documentId);
-            var saved = data.createLedger(UUID.randomUUID().toString(), owner, accountId, documentId);
+            String id = UUID.randomUUID().toString();
+            if (data.createLedger(id, owner, accountId, documentId) != 1) {
+                throw missing();
+            }
+            var saved = requireLedger(owner, accountId, id);
             boolean linked = taskId != null && data.linkLedgerTask(owner, accountId, documentId, taskId, saved.id()) == 1;
             return new CreatedLedger(ledgerView(saved), linked ? taskId.toString() : saved.id());
         });
@@ -207,10 +219,13 @@ public class InventoryService {
             calculator.validate(request.inputs(), source.rows().size());
             String remarksJson = request.remarks() == null ? null : json.writeValueAsString(
                     validateRemarks(request.remarks(), source.rows()));
-            var saved = data.saveLedger(owner, accountId, id, request.version(),
+            int changed = data.saveLedger(owner, accountId, id, request.version(),
                     json.writeValueAsString(request.inputs()), remarksJson);
-            if (saved == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请重新打开后再编辑");
-            return ledgerView(saved);
+            if (changed != 1) {
+                throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请重新打开后再编辑");
+            }
+            // 仍持有更新产生的行锁，返回本次提交的版本与备注，不在事务外二次读取。
+            return ledgerView(requireLedger(owner, accountId, id));
         });
     }
 
@@ -236,13 +251,15 @@ public class InventoryService {
         return result;
     }
 
+    /** 与输入保存共享版本；过期请求返回 409，成功后在同一事务读取新版本。 */
     public InventoryModels.LedgerSummary rename(long owner, long accountId, String id, RenameInventoryLedgerRequest request) {
         return transactions.execute(status -> {
             unchanged(account(owner, accountId));
             requireLedger(owner, accountId, id);
-            var saved = data.renameLedger(owner, accountId, id, request.version(), request.name().strip());
-            if (saved == null) throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请刷新后再重命名");
-            return saved;
+            if (data.renameLedger(owner, accountId, id, request.version(), request.name().strip()) != 1) {
+                throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_LEDGER_CONFLICT", "台账已在其他页面更新，请刷新后再重命名");
+            }
+            return data.ledgerSummary(owner, accountId, id);
         });
     }
 
