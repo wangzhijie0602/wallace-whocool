@@ -63,7 +63,7 @@ AI 合入后复核新增脚本，将迁移独有的提交移到最新主线。�
 - [x] 配置 GitHub Actions 独立 MySQL 8.4 服务、TLS 健康检查、空库迁移、集成测试和残留检查，保留 PostgreSQL 历史回归，部署冒烟测试改用 MySQL。
 - [x] 应用和 Docker 镜像默认使用 MySQL 8.4。更新外部 MySQL 部署示例和独立开发 Compose，验证健康检查、登录和容器重建后的会话。
 - [x] 通过 `mysqlBrowserTest` 在桌面和手机视口分别回归登录、门店、各业务模块、任务与 AI 操作。
-- [ ] 在 GitHub 托管运行器验证 MySQL 服务、双端联调、完整构建及发布前检查。
+- [x] 在 GitHub 托管运行器验证 MySQL 服务、双端联调、完整构建及发布前检查。[查看通过的运行记录](https://github.com/wangzhijie0602/wallace-whocool/actions/runs/51066065557)。
 - [ ] 确认需要保留的数据范围。先备份并演练恢复，在隔离库试导入，核对账号绑定、人工台账、物料映射、历史记录、外键、自增值、业务汇总与时间。验证原密钥可读取绑定凭据，不在日志记录密钥。
 - [ ] 切换前停止旧库写入与任务领取，处理在途任务，补齐最终差异并复核。验证新库后再开放写入。记录回退版本和连接配置，开放写入后若需回退，先停写并核对回补新增数据，避免两库分叉。
 
@@ -118,3 +118,14 @@ AI 合入后复核新增脚本，将迁移独有的提交移到最新主线。�
 - 2026-12-22 · 在临时 Ubuntu 虚拟机通过 Docker 29.1.3 和 Compose 2.40.3 构建并启动两套部署。开发配置的 MySQL 8.4.13、后端和前端均健康。验证登录页、CSRF、登录、会话、日志文件和后端重建。默认双服务配置通过独立网络连接同一临时 MySQL，复核 13 项迁移无新增，原会话有效。仅使用本机隔离的 `wallace-whocool-dev`，已清理测试容器及卷。工作流通过 actionlint，未触发远端 CI。
 - 2026-12-22 · 在本机 MySQL 8.4.8 的 `wallace-whocool-dev` 上运行 `./gradlew test mysqlBrowserTest mysqlIntegrationTest`。Chrome 桌面 1440×900 和触屏模拟 390×844 各通过 15 项。每种视口使用独立 Spring 上下文和随机前缀表集。验证登录、个人资料、门店绑定与切换、盘点台账自动保存与系统消息、要货和报废历史、销售耗用、腌制、工时、排班、资料、角色、用户、AI 设置、知识库和经营日报。使用合成上游单据，四类分析通过真实事件流核对本地统计，未调用外部模型。
 - 2026-12-22 · 快速切页时旧 SSE 连接占用配额，超限后 JSON 异常响应与事件流不兼容。新增按配额探测断线、正常结束超时流和无响应体 429，保留每账号 8 条上限。常规后端测试通过 276 项，未配置 PostgreSQL 的 115 项按条件跳过。独立 MySQL 集成测试通过 115 项。结束后核对本机临时 dev 库，表与视图残留为 0，已关闭实例。前端模拟接口测试通过 333 项，类型检查和 Vite 构建通过。CI 增加双端联调及报告检查，未触发托管工作流。
+
+### 2026-12-22 GitHub 托管验证
+
+`migration/mysql` 的 [`37ffe5a`](https://github.com/wangzhijie0602/wallace-whocool/commit/37ffe5a7f1ba904ebf34a267bbb64fbef0a1aa0d) 在 Ubuntu 24.04 完整通过。仅使用运行器内独立的 `wallace-whocool-dev` 开发库。未发布镜像、上传版本产物或同步滚动标签。
+
+- [MySQL 验证](https://github.com/wangzhijie0602/wallace-whocool/actions/runs/51066065557/job/157674360822) 从空库应用 Flyway V1–V13，99 项应用测试、16 项迁移测试和桌面、手机两个浏览器套件通过。随机前缀测试表和视图残留为 0。
+- [完整构建](https://github.com/wangzhijie0602/wallace-whocool/actions/runs/51066065557/job/157677529021) 通过版本检查、前端构建、4 项静态服务器测试、333 项浏览器测试、后端 Gradle 构建和 PostgreSQL 历史回归。Compose 验证健康检查、登录、重建后会话恢复及日志写入，随后移除临时容器、卷和网络。
+- [首轮](https://github.com/wangzhijie0602/wallace-whocool/actions/runs/51057714521) 抽屉横坐标测量偏差约 0.51px。`1b51c0e` 等待动画结束后测量，保留原断言。两个视口各重复 4 次均通过。
+- [第二轮](https://github.com/wangzhijie0602/wallace-whocool/actions/runs/51060816112) 手机端 5 个后台任务场景超时。`28acf56` 将 SSE 发送移出任务和调度线程，增加慢连接回归测试与失败时的任务状态汇总。之后两轮均通过，原始日志不足以确认超时的唯一原因。
+- [第三轮](https://github.com/wangzhijie0602/wallace-whocool/actions/runs/51062298049) PostgreSQL 测试仍期望 Mapper 删除超级管理员抛异常。`37ffe5a` 分别核对 Mapper 条件保护和直接 SQL 触发器错误。
+- 非阻断提示包括 Vite 压缩后超过 500 kB 的分块，以及模拟接口浏览器测试中部分台账请求转发到运行器 `127.0.0.1:8080` 被拒绝。独立 MySQL 浏览器套件使用随机端口，已通过真实接口保存和回读验证。
