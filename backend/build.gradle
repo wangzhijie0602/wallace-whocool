@@ -49,3 +49,24 @@ tasks.named('test') {
     useJUnitPlatform()
     systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
 }
+
+// 独立于应用启动流程，避免初始化控制器、定时任务或原 PostgreSQL 数据源。
+sourceSets {
+    mysqlDev {
+        resources.srcDir 'src/main/resources'
+        resources.include 'db/mysql/**'
+    }
+}
+
+dependencies {
+    mysqlDevImplementation 'org.flywaydb:flyway-core'
+    mysqlDevRuntimeOnly 'org.flywaydb:flyway-mysql'
+    mysqlDevRuntimeOnly 'com.mysql:mysql-connector-j'
+}
+
+tasks.register('migrateMysqlDev', JavaExec) {
+    group = 'database'
+    description = '仅迁移并校验指定的 MySQL 开发库'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.MysqlDevMigration'
+}
