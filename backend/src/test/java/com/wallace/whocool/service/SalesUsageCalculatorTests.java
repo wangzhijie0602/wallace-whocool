@@ -58,4 +58,17 @@ class SalesUsageCalculatorTests {
         var result=SalesUsageCalculator.calculate(List.of(row("001","0")),Map.of("001",new SalesUsageCalculator.Product(null,List.of(ingredient("M1","原料","克","2")))));
         assertThat(result.materials().getFirst().quantity()).isZero();assertThat(result.issues()).isEmpty();
     }
+
+    @Test
+    void fixedScaleRecipePreservesSignificantDigitsAndSalesScale() {
+        var products = Map.of("001", new SalesUsageCalculator.Product(null, List.of(
+            ingredient("M1", "原料", "克", "100.00000000000000000000"),
+            ingredient("M2", "辅料", "克", "0.12345678901234567890"),
+            ingredient("M3", "调料", "克", "0.00000000000000000001"))));
+        var result = SalesUsageCalculator.calculate(List.of(row("001", "2.50")), products);
+        assertThat(result.details().getFirst().recipeQuantity().toPlainString()).isEqualTo("100");
+        assertThat(result.details().getFirst().quantity().toPlainString()).isEqualTo("250.00");
+        assertThat(result.details().get(1).recipeQuantity().toPlainString()).isEqualTo("0.1234567890123456789");
+        assertThat(result.details().get(2).recipeQuantity().toPlainString()).isEqualTo("0.00000000000000000001");
+    }
 }

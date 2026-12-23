@@ -105,7 +105,7 @@ test('报废单查询和汇总', async ({ page }) => {
 })
 
 test('销售与配方耗用', async ({ page }) => {
-  await page.goto('/sales')
+  await navigateFromHeader(page, '店铺运营', '销售')
   const picker = await openCalendar(page, '销售日期')
   const month = picker.getByRole('grid').first()
   await calendarDay(month, '01').click()
@@ -121,7 +121,7 @@ test('销售与配方耗用', async ({ page }) => {
 })
 
 test('腌制消耗与本地 AI 分析', async ({ page }) => {
-  await page.goto('/marinade')
+  await navigateFromHeader(page, '日常运营', '腌制')
   await enterCalendarRange(page, '销售日期', '2026-10-26', '2026-10-27')
   await button(page, '获取腌制消耗').click()
   const dialog = page.getByRole('dialog', { name: '每日腌制消耗' })
@@ -160,7 +160,7 @@ test('排班创建、添加员工和刷新', async ({ page }) => {
 })
 
 test('货物资料新增物料和搜索', async ({ page }) => {
-  await page.goto('/catalog')
+  await navigateFromHeader(page, '网站管理', '货物资料')
   await button(page, '物料').click()
   await button(page, '新增物料').click()
   const dialog = page.getByRole('dialog')
@@ -200,7 +200,8 @@ test('AI 助手新增和检索门店知识', async ({ page }) => {
 })
 
 test('AI 调用设置保存与回读', async ({ page }) => {
-  await page.goto('/ai-settings')
+  // 从主导航进入管理页，避免连续硬刷新时上一个页面的任务事件流尚未被服务端回收。
+  await navigateFromHeader(page, '网站管理', 'AI 调用设置')
   const limit = page.getByLabel('每人每日调用次数')
   await limit.fill('107')
   await button(page, '保存设置').click()
@@ -210,7 +211,7 @@ test('AI 调用设置保存与回读', async ({ page }) => {
 })
 
 test('角色管理创建与回读', async ({ page }) => {
-  await page.goto('/roles')
+  await navigateFromHeader(page, '网站管理', '角色管理')
   await button(page, '新建角色').click()
   await page.getByLabel('角色名称').fill('联调专员')
   await button(page, '保存角色').click()
@@ -218,7 +219,7 @@ test('角色管理创建与回读', async ({ page }) => {
 })
 
 test('用户创建及普通角色分配', async ({ page }) => {
-  await page.goto('/users')
+  await navigateFromHeader(page, '网站管理', '用户管理')
   await button(page, '创建用户').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('用户名', { exact: true }).fill('browser-user')

@@ -7,7 +7,13 @@ import com.wallace.whocool.vo.SalesModels;
 /** 商品编码精确匹配；不混合不同物料编码或单位，不将缺配方默认为零。 */
 public final class SalesUsageCalculator {
     private SalesUsageCalculator() { }
-    public record Ingredient(String code,String name,String unit,BigDecimal quantity) { }
+    /** 配方数量去除定点列填充的尾零，保留销量原有精度，避免耗用明细展示多余小数位。 */
+    public record Ingredient(String code, String name, String unit, BigDecimal quantity) {
+        public Ingredient {
+            BigDecimal exact = quantity.stripTrailingZeros();
+            quantity = exact.scale() < 0 ? exact.setScale(0) : exact;
+        }
+    }
     public record Product(String status,List<Ingredient> ingredients) { }
     private record Key(String code,String name,String unit) { }
     public static SalesModels.Usage calculate(List<SalesModels.Row> rows,Map<String,Product> products) {
