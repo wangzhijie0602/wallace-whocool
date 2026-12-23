@@ -175,3 +175,24 @@ class HistoryTests(unittest.TestCase):
                        defaults - {(1, "ADMIN", "管理员")} | {(1, "OTHER", "管理员")}):
             with self.assertRaises(m.Blocked):
                 m.role_names(source, defaults)
+
+    def test_retired_defaults_require_exact_target_and_absent_source(self):
+        current = {(3, "SUPER_ADMIN", "超级管理员"), (5, "CUSTOM", "自定义")}
+        m.check_retired_roles(current, m.DEFAULT_ROLES, m.DEFAULT_GRANTS)
+        for extra in [(1, "CUSTOM_2", "其他"), (4, "ADMIN", "管理员"), (2, "USER", "普通用户")]:
+            with self.assertRaises(m.Blocked):
+                m.check_retired_roles(current | {extra}, m.DEFAULT_ROLES, m.DEFAULT_GRANTS)
+        with self.assertRaises(m.Blocked):
+            m.check_retired_roles(set(), m.DEFAULT_ROLES, m.DEFAULT_GRANTS)
+        with self.assertRaises(m.Blocked):
+            m.check_retired_roles(current, current, m.DEFAULT_GRANTS)
+        with self.assertRaises(m.Blocked):
+            m.check_retired_roles(current, m.DEFAULT_ROLES, m.DEFAULT_GRANTS | {(2, 21)})
+
+    def test_retired_defaults_require_manifest_and_exclude_renaming(self):
+        with patch.object(m, "source") as source:
+            with self.assertRaises(m.Blocked):
+                m.run("apply", m.DB, retired=True)
+            with self.assertRaises(m.Blocked):
+                m.run("apply", m.DB, "manifest", preserve_names=True, retired=True)
+            source.assert_not_called()

@@ -118,9 +118,21 @@ def inspect(pg, my):
     return source_types, limits
 
 
+DEFAULT_ROLES = {(1, "ADMIN", "管理员"), (2, "USER", "普通用户"), (3, "SUPER_ADMIN", "超级管理员")}
+DEFAULT_GRANTS = {(r, p) for r in (1, 2) for p in range(5, 12)} | {(1, 20)}
+
+
+def check_retired_roles(source_roles, target_roles, grants):
+    # 已撤销的默认角色不能因迁移而重新获得授权。编号或编码有任何复用都需人工处理。
+    require(target_roles == DEFAULT_ROLES and grants == DEFAULT_GRANTS, "目标角色或授权已定制")
+    require((3, "SUPER_ADMIN", "超级管理员") in source_roles, "保护角色不符")
+    require(all(i not in (1, 2) and code.upper() not in ("ADMIN", "USER")
+                for i, code, _ in source_roles), "默认角色未全部撤销或编号已复用")
+
+
 def role_names(source_roles, target_roles):
     # 只允许从空库 V2 默认名称单向迁入，禁止通过改名合并角色或改写自定义目标。
-    defaults = {(1, "ADMIN", "管理员"), (2, "USER", "普通用户"), (3, "SUPER_ADMIN", "超级管理员")}
+    defaults = DEFAULT_ROLES
     require(target_roles == defaults, "目标角色已定制")
     mapped = {(i, code): name for i, code, name in source_roles}
     changes = []
@@ -133,7 +145,7 @@ def role_names(source_roles, target_roles):
     return changes
 
 
-def preflight(pg, my, mode, preserve_names=False):
+def preflight(pg, my, mode, preserve_names=False, retired=False):
     # 写入时按固定顺序锁定全部范围（包括空表的间隙），等待锁后再读取种子。
     lock = " FOR UPDATE" if mode == "apply" else ""
     locks = rows(my, "SELECT lock_name FROM application_locks" + lock)
@@ -145,20 +157,27 @@ def preflight(pg, my, mode, preserve_names=False):
             count = scalar(my, f"SELECT COUNT(*) FROM `{name}`" + lock)
             require(count == SEEDS.get(t, 0), t + " 目标非空或初始化状态不符")
     changes = []
-    seeds = {}
+    seeds, original = {}, {}
     for t in SEEDS:
         cols = TABLES[t][1].replace(" ", ",")
-        source_rows = set(rows(pg, f"SELECT {cols} FROM {t}"))
-        seeds[t] = set(rows(my, f"SELECT {cols} FROM {t}"))
-        if t == "app_roles" and mode != "verify" and preserve_names:
-            changes = role_names(source_rows, seeds[t])
-            seeds[t] = {row for row in source_rows if row[0] in (1, 2, 3)}
-        require(seeds[t] <= source_rows, t + " 内置编号、名称或授权冲突")
+        original[t] = set(rows(pg, f"SELECT {cols} FROM {t}"))
+        # 当前读与上方范围锁保持一致，避免早期快照掩盖其他事务刚提交的种子变更。
+        seeds[t] = set(rows(my, f"SELECT {cols} FROM {t}" + lock))
     if mode != "verify":
         require({(i, code) for i, code, _ in seeds["app_roles"]} ==
                 {(1, "ADMIN"), (2, "USER"), (3, "SUPER_ADMIN")}, "内置角色不符")
-        require(seeds["app_role_permissions"] ==
-                {(r, p) for r in (1, 2) for p in range(5, 12)} | {(1, 20)}, "种子授权已变更")
+        require(seeds["app_role_permissions"] == DEFAULT_GRANTS, "种子授权已变更")
+        if retired:
+            check_retired_roles(original["app_roles"], seeds["app_roles"], seeds["app_role_permissions"])
+            require(original["app_permissions"] == seeds["app_permissions"], "权限目录不符")
+            require(scalar(pg, "SELECT count(*) FROM app_users") > 0, "源端用户为空")
+            seeds["app_roles"] = {r for r in seeds["app_roles"] if r[0] == 3}
+            seeds["app_role_permissions"] = set()
+        elif preserve_names:
+            changes = role_names(original["app_roles"], seeds["app_roles"])
+            seeds["app_roles"] = {row for row in original["app_roles"] if row[0] in (1, 2, 3)}
+    for t in SEEDS:
+        require(seeds[t] <= original[t], t + " 内置编号、名称或授权冲突")
     if scalar(pg, "SELECT count(*) FROM app_users"):
         require(scalar(pg, "SELECT count(*) FROM app_user_roles r JOIN app_users u ON u.id=r.user_id "
                            "WHERE role_id=3 AND enabled") == 1, "缺少唯一启用的超级管理员")
@@ -168,6 +187,14 @@ def preflight(pg, my, mode, preserve_names=False):
         require(not scalar(pg, f"SELECT EXISTS(SELECT 1 FROM ai_conversations a JOIN {table} b "
                                f"ON b.id=a.{field}_id WHERE (a.owner_id,a.account_id) "
                                "IS DISTINCT FROM (b.owner_id,b.account_id))"), "AI 来源归属不符")
+    if retired and mode != "verify":
+        print(("预计移除" if mode == "plan" else "事务内移除") + "空库 ADMIN、USER 及 15 条默认授权")
+        if mode == "apply":
+            # 只在导入事务内清理精确匹配的 V2 种子，后续任一失败都会连同种子一起回滚。
+            my.execute("DELETE FROM app_role_permissions WHERE role_id IN (1,2)")
+            require(my.rowcount == len(DEFAULT_GRANTS), "授权种子已变化")
+            my.execute("DELETE FROM app_roles WHERE (id,code) IN ((1,'ADMIN'),(2,'USER'))")
+            require(my.rowcount == 2, "角色种子已变化")
     if changes:
         print(f"保留源端内置角色显示名称 {len(changes)} 项")
         if mode == "apply":
@@ -356,7 +383,8 @@ def transfer(pg, my, mode, table, types, limits, seeds, restored):
     print(f"{table}  {count}")
 
 
-def run(mode, confirm, manifest_path=None, preserve_names=False):
+def run(mode, confirm, manifest_path=None, preserve_names=False, retired=False):
+    require(not retired or (manifest_path and not preserve_names), "撤销默认角色需要独立恢复清单，且不能同时改名")
     require(mode in ("plan", "apply", "verify"), "未知模式")
     write = mode == "apply"
     require(not write or confirm == DB, "写入需要 --confirm wallace-whocool-dev")
@@ -375,7 +403,7 @@ def run(mode, confirm, manifest_path=None, preserve_names=False):
                 except ValueError:
                     raise Blocked("恢复快照摘要或待办版本证据不匹配") from None
                 print(f"已校验恢复快照 {len(tables)} 表，更新待办 {len(restored)} 条")
-            seeds = preflight(pg, my, mode, preserve_names)
+            seeds = preflight(pg, my, mode, preserve_names, retired)
             for t in sorted(SKIP):
                 print(f"跳过 {t}  {scalar(pg, f'SELECT COUNT(*) FROM {t}')}")
             for table in TABLES:
@@ -406,9 +434,10 @@ if __name__ == "__main__":
     parser.add_argument("--confirm")
     parser.add_argument("--restored-manifest", help="仅用于隔离恢复副本的同快照清单")
     parser.add_argument("--preserve-role-names", action="store_true", help="保留源端 ADMIN 和 USER 显示名称")
+    parser.add_argument("--retired-default-roles", action="store_true", help="仅在隔离空库按源快照移除已撤销的 ADMIN 和 USER")
     args = parser.parse_args()
     try:
-        run(args.mode, args.confirm, args.restored_manifest, args.preserve_role_names)
+        run(args.mode, args.confirm, args.restored_manifest, args.preserve_role_names, args.retired_default_roles)
     except Exception as error:
         # 驱动异常可能回显 SQL、参数或凭据。
         sys.exit(str(error) if isinstance(error, Blocked) else type(error).__name__)
