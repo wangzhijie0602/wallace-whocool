@@ -6,11 +6,14 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
+// HTTP 联调使用临时普通用户，不能创建或重置已有管理员。
 @Component
+@Profile("!mysql-dev-check")
 public class AdminBootstrap implements ApplicationRunner {
     private static final String INITIAL_USERNAME = "admin";
     private static final String RESET_PASSWORD_OPTION = "reset-super-admin-password";

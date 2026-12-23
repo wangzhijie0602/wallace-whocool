@@ -117,16 +117,17 @@ public class MarinadeService {
         return new StoredReport(row.summary(), json.readValue(row.dailySales(), DAILY_SALES));
     }
 
+    /** 条件更新与回查共用事务，保留原始销量快照，版本过期时返回 409。 */
     @Transactional
     public MarinadeModels.Record rename(long owner, long accountId, UUID id, RenameSalesRecordRequest request) {
         requireAccount(owner, accountId);
         String name = request.name().strip();
         if (name.isBlank())
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_MARINADE_NAME", "请输入腌制消耗名称");
-        var renamed = mapper.rename(name, owner, accountId, id, request.version());
-        if (renamed != null) return renamed;
-        boolean exists = Boolean.TRUE.equals(mapper.exists(owner, accountId, id));
-        if (!exists) throw missingRecord();
+        int changed = mapper.rename(name, owner, accountId, id, request.version());
+        var renamed = mapper.summary(owner, accountId, id);
+        if (renamed == null) throw missingRecord();
+        if (changed == 1) return renamed;
         throw new ApiException(HttpStatus.CONFLICT, "MARINADE_RECORD_CONFLICT", "腌制消耗名称已在其他页面更新，请刷新后再重命名");
     }
 
@@ -219,10 +220,14 @@ public class MarinadeService {
         return transactions.execute(status -> {
             DemandService.unchanged(account, accounts.lock(account.ownerId(), account.id()));
             int inserted = mapper.cacheDay(account.id(), account.ownerId(), date, serialized);
-            if (inserted == 1)
+            if (inserted == 1) {
                 sharedCache.save(Kind.DAILY_SALES, scope.identity(), serialized, date.toString(), scope.reportContext());
-            return inserted == 1 ? new MarinadeCalculator.DailySales(date, false, rows)
-                : new MarinadeCalculator.DailySales(date, true, cachedRows(account, date));
+                return new MarinadeCalculator.DailySales(date, false, rows);
+            }
+            // 其他实例已先写入时，沿用其原件，不得用本次请求的数据覆盖共享缓存。
+            String saved = mapper.lockedDay(account.id(), account.ownerId(), date);
+            if (saved == null) throw new IllegalStateException("未找到已写入的逐日销量");
+            return new MarinadeCalculator.DailySales(date, true, json.readValue(saved, SALES_ROWS));
         });
     }
 }

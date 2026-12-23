@@ -190,4 +190,31 @@ class ScrapCacheConcurrencyTests {
         assertThat(result.cachedCount()).isEqualTo(1);
         assertThat(result.goods().getFirst().quantity()).isEqualByComparingTo("1");
     }
+
+    @Test
+    void sharedDetailFromEarlierApprovalStageMustBeFetchedAgain() {
+        prepare();
+        var approved = bill("approved");
+        var line = new ScrapModels.Line("1", "110", "M1", "鸡肉", "千克",
+                BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN);
+        var old = NativeReplies.scrap(bill("reviewing"), List.of(line), null);
+        var current = NativeReplies.scrap(approved, List.of(line), null);
+        stored.set(cached(approved, null));
+        var client = mock(ManyibaoClient.class);
+        when(client.cacheIdentity(account, "password", "101")).thenReturn(new ManyibaoClient.CacheIdentity("1", "101"));
+        var shared = mock(ManyibaoBusinessCacheMapper.class);
+        when(shared.find(eq("SCRAP"), eq("1"), eq("101"), anyString()))
+                .thenReturn(new ManyibaoBusinessCache.Entry(old.rawResponseJson(), timestamp));
+        when(gateway.detail(account, "password", approved)).thenReturn(current);
+        var json = JsonMapper.builder().build();
+        var subject = new ScrapService(accounts, documents, cipher, gateway, transactions, prices,
+                new ManyibaoResponseParser(json), listings, client, new ManyibaoBusinessCache(shared, json),
+                mock(ScrapRecordService.class));
+
+        var result = subject.summarize(1, 11, List.of("1001"));
+        verify(shared).find(eq("SCRAP"), eq("1"), eq("101"), anyString());
+        verify(gateway).detail(account, "password", approved);
+        assertThat(result.sources().getFirst().info().status()).isEqualTo("督导审批通过");
+        assertThat(result.fetchedCount()).isEqualTo(1);
+    }
 }

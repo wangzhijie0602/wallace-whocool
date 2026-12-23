@@ -49,13 +49,22 @@ public interface CatalogRecipeMapper {
     @Select("SELECT name,recipe_version FROM catalog_product_recipes WHERE code=#{code}")
     Map<String, String> product(@Param("code") String code);
 
+    /** 固定精度的小数须去除末尾补零，避免回填后超出表单允许的八位小数。 */
     @Select("""
-        SELECT id::text, material_code AS "materialCode", material_name AS "materialName", quantity::text, unit
-        FROM catalog_recipe_details WHERE product_code=#{code} ORDER BY id
+        <script>
+        SELECT CONCAT('', id) AS id, material_code AS "materialCode", material_name AS "materialName",
+               <choose>
+                   <when test="_databaseId == 'mysql'">
+                       TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(quantity AS CHAR)))
+                   </when>
+                   <otherwise>quantity::text</otherwise>
+               </choose> AS quantity, unit
+        FROM catalog_recipe_details WHERE product_code=#{code} ORDER BY catalog_recipe_details.id
+        </script>
         """)
     List<Map<String, String>> lines(@Param("code") String code);
 
-    @Delete("DELETE FROM catalog_recipe_lines WHERE product_code=#{code} AND id::text=#{id}")
+    @Delete("DELETE FROM catalog_recipe_lines WHERE product_code=#{code} AND CONCAT('', id)=#{id}")
     int deleteLine(@Param("code") String code, @Param("id") String id);
 
     @Insert("""
@@ -64,9 +73,12 @@ public interface CatalogRecipeMapper {
     int addLine(@Param("code") String code, @Param("material") String material, @Param("quantity") BigDecimal quantity);
 
     @Update("""
+        <script>
         UPDATE catalog_recipe_lines
         SET material_code=#{material},quantity=#{quantity}
-        WHERE product_code=#{code} AND id::text=#{id}
+        <if test="_databaseId == 'mysql'">, row_version = row_version + 1</if>
+        WHERE product_code=#{code} AND CONCAT('', id)=#{id}
+        </script>
         """)
     int updateLine(
             @Param("material") String material,

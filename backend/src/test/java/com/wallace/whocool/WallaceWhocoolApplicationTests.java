@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import com.wallace.whocool.common.ApiException;
 import com.wallace.whocool.config.AdminBootstrap;
 import com.wallace.whocool.service.UserAdministrationService;
+import org.springframework.dao.DataAccessException;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.wallace.whocool.mapper.AccessMapper;
@@ -30,7 +31,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
-import com.wallace.whocool.mapper.AiUsageMapper;
+import com.wallace.whocool.service.AiUsageService;
 import com.wallace.whocool.service.AiSettingsService;
 import com.wallace.whocool.vo.AiSettings;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -56,6 +57,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.wallace.whocool.service.AnalysisService;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -73,20 +75,75 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
-/** 使用真实 HTTP 和 PostgreSQL 验证；本测试类仅创建和删除自己的独立 schema。 */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+/** PostgreSQL 仍只运行在自己的随机 schema。 */
 @EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = "jdbc:postgresql:.*")
+class WallaceWhocoolApplicationTests extends ApplicationContracts {
+    private static final String SCHEMA = "auth_it_" + UUID.randomUUID().toString().replace("-", "");
+
+    @DynamicPropertySource
+    static void postgresProperties(DynamicPropertyRegistry properties) {
+        String url = System.getenv("TEST_DATABASE_URL");
+        // 测试连接和 Flyway 使用同一个随机 schema，避免碰触现有表。
+        String separator = url.contains("?") ? "&" : "?";
+        properties.add("spring.datasource.url", () -> url + separator + "currentSchema=" + SCHEMA);
+        properties.add("spring.datasource.username", () -> System.getenv("TEST_DATABASE_USERNAME"));
+        properties.add("spring.datasource.password", () -> System.getenv("TEST_DATABASE_PASSWORD"));
+        // 默认应用仅加载 MySQL，历史回归需要 PostgreSQL 驱动并由 Flyway 创建随机模式。
+        properties.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
+        properties.add("spring.flyway.create-schemas", () -> true);
+        properties.add("spring.flyway.default-schema", () -> SCHEMA);
+        properties.add("spring.flyway.schemas", () -> SCHEMA);
+    }
+
+    @Override
+    void resetTables() {
+        // 在任何清理操作之前核对连接实际 schema；绝不允许回落到业务 public。
+        assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
+        jdbc.update("DELETE FROM spring_session");
+        jdbc.update("DELETE FROM app_user_roles");
+        jdbc.execute("TRUNCATE ai_settings");
+        jdbc.execute("TRUNCATE app_users CASCADE");
+        jdbc.execute("TRUNCATE manyibao_business_cache");
+    }
+
+    @AfterAll
+    void removeOnlyTheGeneratedSchema() {
+        if (!SCHEMA.matches("auth_it_[a-f0-9]{32}")) {
+            throw new IllegalStateException("数据库模式名称不符合预期");
+        }
+        assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
+        jdbc.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+    }
+
+}
+
+/** 两种数据库共用相同的 HTTP、并发和权限断言。建库与清理由具体测试入口独立负责。 */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-class WallaceWhocoolApplicationTests {
-    private static final String SCHEMA = "auth_it_" + UUID.randomUUID().toString().replace("-", "");
+abstract class ApplicationContracts {
+    abstract void resetTables();
+
+    boolean hasLegacyCache() {
+        return jdbc.queryForObject("SELECT to_regclass('manyibao_response_cache')", String.class) != null;
+    }
+
+    boolean mysql() {
+        return false;
+    }
+
     private static final String PASSWORD = "Integration-password-42!";
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    // 两种数据库都取出完整原文再检查小数。MySQL JSON_EXTRACT 会先将长小数转成双精度。
+    private static final JsonMapper PRECISE_JSON = JsonMapper.builder()
+            .enable(tools.jackson.databind.cfg.JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(tools.jackson.databind.cfg.JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build();
 
     @LocalServerPort private int port;
-    @Autowired private JdbcTemplate jdbc;
-    @Autowired private org.apache.ibatis.session.SqlSessionFactory sessions;
-    @Autowired private AiUsageMapper aiUsage;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired private AiUsageService aiUsage;
     @Autowired private AiSettingsService aiSettings;
     @Autowired private com.wallace.whocool.mapper.ManyibaoBusinessCacheMapper businessCacheMapper;
     @Autowired private BackgroundTaskService tasks;
@@ -115,14 +172,6 @@ class WallaceWhocoolApplicationTests {
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry properties) {
-        String url = System.getenv("TEST_DATABASE_URL");
-        // 测试连接和 Flyway 使用同一个随机 schema，避免碰触现有表。
-        String separator = url.contains("?") ? "&" : "?";
-        properties.add("spring.datasource.url", () -> url + separator + "currentSchema=" + SCHEMA);
-        properties.add("spring.datasource.username", () -> System.getenv("TEST_DATABASE_USERNAME"));
-        properties.add("spring.datasource.password", () -> System.getenv("TEST_DATABASE_PASSWORD"));
-        properties.add("spring.flyway.default-schema", () -> SCHEMA);
-        properties.add("spring.flyway.schemas", () -> SCHEMA);
         properties.add("MANYIBAO_ENCRYPTION_KEY", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
         properties.add("app.manyibao.proxy.api-url", () ->
                 "https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=test&signature=test");
@@ -139,16 +188,12 @@ class WallaceWhocoolApplicationTests {
             com.wallace.whocool.entity.ManyibaoAccount binding=call.getArgument(0);
             return new com.wallace.whocool.service.ManyibaoClient.CacheIdentity(Long.toString(binding.id()),call.getArgument(2));
         });
-        // 在任何清理操作之前核对连接实际 schema；绝不允许回落到业务 public。
-        assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
+        resetTables();
         assertThat(access.findRolePermissions(access.findRoleByCode("SUPER_ADMIN").id())).isEmpty();
-        jdbc.update("DELETE FROM spring_session");
-        jdbc.update("DELETE FROM app_user_roles");
-        jdbc.execute("TRUNCATE ai_settings");
-        jdbc.execute("TRUNCATE app_users CASCADE");
-        jdbc.execute("TRUNCATE manyibao_business_cache");
+
         jdbc.update("DELETE FROM app_roles WHERE code NOT IN ('ADMIN', 'SUPER_ADMIN', 'USER')");
-        jdbc.update("INSERT INTO app_roles (code, name) VALUES ('ADMIN', '管理员'), ('USER', '普通用户') ON CONFLICT (code) DO NOTHING");
+        jdbc.update("INSERT INTO app_roles (code, name) VALUES ('ADMIN', '管理员'), ('USER', '普通用户') "
+                + (mysql() ? "ON DUPLICATE KEY UPDATE code=code" : "ON CONFLICT (code) DO NOTHING"));
         jdbc.update("DELETE FROM app_role_permissions");
         jdbc.update("""
             INSERT INTO app_role_permissions (role_id, permission_id)
@@ -162,15 +207,6 @@ class WallaceWhocoolApplicationTests {
         adminId = createAccount("admin", access.findRoleByCode("SUPER_ADMIN").id());
     }
 
-    @AfterAll
-    void removeOnlyTheGeneratedSchema() {
-        if (!SCHEMA.matches("auth_it_[a-f0-9]{32}")) {
-            throw new IllegalStateException("数据库模式名称不符合预期");
-        }
-        assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
-        jdbc.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
-    }
-
     @Test
     void backgroundWorkersRunAcrossAccountsAndRenewOnlyTheirOwnLeases() throws Exception {
         long owner = createAccount("queue-owner", userRoleId);
@@ -181,7 +217,7 @@ class WallaceWhocoolApplicationTests {
         var release = new CountDownLatch(1);
         when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
             entered.countDown();
-            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
+            if (!release.await(mysql() ? 120 : 20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
             return List.of();
         });
         var order = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
@@ -194,12 +230,12 @@ class WallaceWhocoolApplicationTests {
         try {
             UUID running = tasks.submit(owner, first, Kind.INVENTORY_SYNC, null).taskId();
             tasks.submit(owner, second, Kind.INVENTORY_SYNC, null);
-            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(entered.await(mysql() ? 40 : 5, TimeUnit.SECONDS)).isTrue();
             assertThat(tasks.submit(owner, first, Kind.INVENTORY_SYNC, null).taskId()).isEqualTo(running);
             tasks.submit(owner, first, Kind.INVENTORY_PAGE, 2);
             tasks.submit(owner, first, Kind.INVENTORY_PAGE, 3);
             UUID fast = tasks.submit(owner, third, Kind.INVENTORY_PAGE, 1).taskId();
-            await().atMost(Duration.ofSeconds(5)).until(() -> "SUCCEEDED".equals(taskStatus(fast)));
+            await().atMost(Duration.ofSeconds(mysql() ? 40 : 5)).until(() -> "SUCCEEDED".equals(taskStatus(fast)));
             assertThat(order).containsExactly(1);
             assertThat(jdbc.update("UPDATE background_tasks SET lease_until=now()+interval '1 minute' WHERE status='RUNNING'"))
                 .isEqualTo(2);
@@ -230,14 +266,14 @@ class WallaceWhocoolApplicationTests {
         var release = new CountDownLatch(1);
         when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
             entered.countDown();
-            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
+            if (!release.await(mysql() ? 120 : 20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
             return List.of();
         });
         try {
             long first = queueAccount(owner, "store0");
             var accepted = tasks.submit(owner, first, Kind.INVENTORY_SYNC, null);
             for (int i = 1; i < 7; i++) tasks.submit(owner, queueAccount(owner, "store" + i), Kind.INVENTORY_SYNC, null);
-            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(entered.await(mysql() ? 40 : 5, TimeUnit.SECONDS)).isTrue();
             assertThat(tasks.submit(owner, first, Kind.INVENTORY_SYNC, null)).isEqualTo(accepted);
             long extra = queueAccount(owner, "store7");
             double rejected = meters.get("background.tasks.rejected").counter().count();
@@ -269,7 +305,7 @@ class WallaceWhocoolApplicationTests {
         long second = queueAccount(owner, "right");
         var release = new CountDownLatch(1);
         when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
-            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
+            if (!release.await(mysql() ? 120 : 20, TimeUnit.SECONDS)) throw new IllegalStateException("等待放行超时");
             return List.of();
         });
         try {
@@ -278,7 +314,7 @@ class WallaceWhocoolApplicationTests {
             var left = CompletableFuture.supplyAsync(() -> submitAfter(start, owner, first));
             var right = CompletableFuture.supplyAsync(() -> submitAfter(start, owner, second));
             start.countDown();
-            assertThat(List.of(left.get(5, TimeUnit.SECONDS), right.get(5, TimeUnit.SECONDS)))
+            assertThat(List.of(left.get(mysql() ? 40 : 5, TimeUnit.SECONDS), right.get(mysql() ? 40 : 5, TimeUnit.SECONDS)))
                 .containsExactlyInAnyOrder("accepted", "BACKGROUND_CAPACITY_FULL");
         } finally {
             release.countDown();
@@ -313,7 +349,7 @@ class WallaceWhocoolApplicationTests {
         when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
             if (calls.incrementAndGet() == 1) {
                 entered.countDown();
-                if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("等待旧执行者超时");
+                if (!release.await(mysql() ? 120 : 20, TimeUnit.SECONDS)) throw new IllegalStateException("等待旧执行者超时");
                 return List.of(new InventoryModels.Summary("900", "101", "过期数据", "ORG",
                     LocalDate.of(2026, 9, 30), "INV900", ""));
             }
@@ -321,13 +357,13 @@ class WallaceWhocoolApplicationTests {
         });
         UUID id = tasks.submit(owner, account, Kind.INVENTORY_SYNC, null).taskId();
         try {
-            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(entered.await(mysql() ? 40 : 5, TimeUnit.SECONDS)).isTrue();
             jdbc.update("UPDATE background_tasks SET lease_until=now()-interval '1 minute' WHERE id=?", id);
             org.springframework.test.util.ReflectionTestUtils.invokeMethod(tasks, "maintainLeases");
-            await().atMost(Duration.ofSeconds(5)).until(() -> "SUCCEEDED".equals(taskStatus(id)));
+            await().atMost(Duration.ofSeconds(mysql() ? 40 : 5)).until(() -> "SUCCEEDED".equals(taskStatus(id)));
         } finally {
             release.countDown();
-            await().atMost(Duration.ofSeconds(5)).until(() -> meters.get("background.workers.active").gauge().value() == 0);
+            await().atMost(Duration.ofSeconds(mysql() ? 40 : 5)).until(() -> meters.get("background.workers.active").gauge().value() == 0);
         }
         assertThat(calls.get()).isEqualTo(2);
         assertThat(taskStatus(id)).isEqualTo("SUCCEEDED");
@@ -361,7 +397,7 @@ class WallaceWhocoolApplicationTests {
     }
 
     private void awaitQueueIdle() {
-        await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+        await().atMost(Duration.ofSeconds(mysql() ? 40 : 5)).until(() -> jdbc.queryForObject(
             "SELECT count(*) FROM background_tasks WHERE status IN ('QUEUED','RUNNING')", Integer.class) == 0);
     }
 
@@ -375,7 +411,7 @@ class WallaceWhocoolApplicationTests {
         var release = new CountDownLatch(1);
         when(inventoryGateway.recent(any(), anyString())).thenAnswer(call -> {
             entered.countDown();
-            if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("等待测试放行任务超时");
+            if (!release.await(mysql() ? 120 : 15, TimeUnit.SECONDS)) throw new IllegalStateException("等待测试放行任务超时");
             return List.of();
         });
         String taskId;
@@ -386,7 +422,7 @@ class WallaceWhocoolApplicationTests {
                 var accepted = owner.request("POST", path, null, true, true);
                 assertThat(accepted.status()).isEqualTo(202);
                 taskId = accepted.body().path("taskId").asString();
-                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(entered.await(mysql() ? 40 : 5, TimeUnit.SECONDS)).isTrue();
                 assertThat(owner.request("POST", path, null, true, true).body().path("taskId").asString()).isEqualTo(taskId);
                 assertThat(owner.request("GET", "/background-tasks/" + taskId + "/result", null, false).status()).isEqualTo(202);
             }
@@ -459,7 +495,7 @@ class WallaceWhocoolApplicationTests {
 
     private boolean nextBackgroundEvent(java.io.BufferedReader reader) throws Exception {
         return CompletableFuture.supplyAsync(() ->
-            reader.lines().anyMatch(line -> line.equals("event:changed"))).get(5, TimeUnit.SECONDS);
+            reader.lines().anyMatch(line -> line.equals("event:changed"))).get(mysql() ? 40 : 5, TimeUnit.SECONDS);
     }
 
     @Test
@@ -614,8 +650,17 @@ class WallaceWhocoolApplicationTests {
             assertThat(users.findById(adminId).enabled()).isTrue();
             assertThat(admin.request("GET", "/auth/me", null, false).body().path("superAdmin").asBoolean()).isTrue();
         }
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> users.delete(adminId)).isInstanceOf(org.springframework.dao.DataAccessException.class);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update("UPDATE app_users SET enabled = FALSE WHERE id = ?", adminId)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        // 两种数据库的 Mapper 都在写入条件中排除超级管理员，不会触发数据库异常。
+        users.delete(adminId);
+        users.setEnabled(adminId, false);
+        assertThat(users.findById(adminId).enabled()).isTrue();
+        if (!mysql()) {
+            // 绕过 Mapper 才能独立验证 PostgreSQL 触发器，避免外键异常导致误判。
+            assertThatThrownBy(() -> jdbc.update("DELETE FROM app_users WHERE id = ?", adminId))
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("不能删除超级管理员");
+            assertThatThrownBy(() -> jdbc.update("UPDATE app_users SET enabled = FALSE WHERE id = ?", adminId))
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("不能停用超级管理员");
+        }
         // 未来新增权限也自动属于超级管理员，角色清单与有效权限应保持一致。
         jdbc.update("INSERT INTO app_permissions (code, name) VALUES ('future:read', '未来功能')");
         try (Browser admin = new Browser()) {
@@ -1257,7 +1302,7 @@ class WallaceWhocoolApplicationTests {
                 // 不调用本轮取消接口，直接断开 HTTP 响应。
             }
             assertThat(stopped.await(10, TimeUnit.SECONDS)).isTrue();
-            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+            await().atMost(Duration.ofSeconds(mysql() ? 40 : 5)).untilAsserted(() ->
                     assertThat(member.request("GET", history + conversation, null, false).raw()).doesNotContain("RUNNING"));
             try (var body = member.analysisStream(follow).body()) {
                 assertThat(new String(body.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
@@ -1415,7 +1460,10 @@ class WallaceWhocoolApplicationTests {
         for (int minute : List.of(1, 1439)) {
             var id = UUID.randomUUID();
             assertThat(aiUsage.reserve(id, scope, "fixture", 100, minute)).isOne();
-            assertThat(jdbc.queryForObject("""
+            assertThat(jdbc.queryForObject(mysql() ? """
+                    SELECT usage_day=DATE(started_at + INTERVAL 8 HOUR - INTERVAL ? HOUR - INTERVAL ? MINUTE)
+                    FROM ai_call_usage WHERE id=?
+                    """ : """
                     SELECT usage_day = CASE WHEN local_start::time < make_time(?, ?, 0)
                         THEN local_start::date - 1 ELSE local_start::date END
                     FROM (SELECT usage_day, started_at AT TIME ZONE 'Asia/Shanghai' AS local_start
@@ -1438,16 +1486,13 @@ class WallaceWhocoolApplicationTests {
             for (int i = 0; i < 8; i++) {
                 var scope = new Scope(owner, 100 + i, "inventory");
                 jobs.add(executor.submit(() -> {
-                    // 各自持有独立的自动提交会话，不共享本地锁或事务。
-                    try (var session = sessions.openSession(true)) {
-                        var mapper = session.getMapper(AiUsageMapper.class);
-                        ready.countDown();
-                        if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("等待并发开始超时");
-                        return mapper.reserve(UUID.randomUUID(), scope, "model-a", 3, 0);
-                    }
+                    // 每个工作线程通过独立短事务竞争同一用户的当日额度。
+                    ready.countDown();
+                    if (!start.await(mysql() ? 40 : 5, TimeUnit.SECONDS)) throw new AssertionError("等待并发开始超时");
+                    return aiUsage.reserve(UUID.randomUUID(), scope, "model-a", 3, 0);
                 }));
             }
-            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(ready.await(mysql() ? 40 : 5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
             int admitted = 0;
             for (var job : jobs) admitted += job.get(10, TimeUnit.SECONDS);
@@ -2284,7 +2329,7 @@ class WallaceWhocoolApplicationTests {
 
     @Test
     void demandSummaryPersistsYsMergedDetailsReusesDatabaseCacheAndHonorsSelection() throws Exception {
-        createAccount("cache-owner@example.com",userRoleId);
+        long ownerId=createAccount("cache-owner@example.com",userRoleId);
         long foreignOwner=createAccount("cache-other@example.com",userRoleId);
         var a=demandDelivery("9001","YS202611050000000000_101","101"); var b=demandDelivery("9002","YS202611050000000000_101","101");
         var unselected=demandDelivery("9004","YS202611050000000000_101","101"); var single=demandDelivery("9003","","101");
@@ -2394,7 +2439,11 @@ class WallaceWhocoolApplicationTests {
             var another=owner.request("POST","/manyibao-accounts",Map.of("username","other-cache-store","password","password","remark",""),true).body().path("id").asLong();
             assertThat(owner.request("POST","/manyibao-accounts/"+another+"/demand/summary",Map.of("deliveryIds",List.of("9001")),true).status()).isEqualTo(404);
             assertThat(owner.request("PUT","/manyibao-accounts/"+account,Map.of("username","rebound-store","password","","remark",""),true).status()).isEqualTo(409);
-            org.assertj.core.api.Assertions.assertThatThrownBy(()->jdbc.update("UPDATE manyibao_accounts SET username='forbidden-rebind' WHERE id=?",account)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            if (mysql()) {
+                assertThat(businessAccounts.update(ownerId, account, "forbidden-rebind", "test", "", "13", null)).isNull();
+            } else {
+                org.assertj.core.api.Assertions.assertThatThrownBy(()->jdbc.update("UPDATE manyibao_accounts SET username='forbidden-rebind' WHERE id=?",account)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            }
             org.assertj.core.api.Assertions.assertThatThrownBy(()->jdbc.update("INSERT INTO demand_documents(owner_id,account_id,remote_id,store_id,store_name,deliver_date) VALUES(?,?,'999','101','bad',CURRENT_DATE)",foreignOwner,account)).isInstanceOf(org.springframework.dao.DataAccessException.class);
             assertThat(cached.raw()).doesNotContain("private-password","passwordCiphertext","x-token");
         }
@@ -2580,11 +2629,14 @@ class WallaceWhocoolApplicationTests {
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(NativeReplies.inventory(inventorySummary("store-a"),rows,raw));
         inventories.fetchDetail(adminId,account.id(),listed.id());
         var ledger=inventories.createLedger(adminId,account.id(),listed.id());
-        assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{data,exact}' FROM inventory_documents WHERE id=?",String.class,listed.id())).isEqualTo("0.12345678901234567890");
-        assertThat(jdbc.queryForObject("SELECT raw_source_json#>>'{data,exact}' FROM inventory_ledgers WHERE id=?",String.class,ledger.id())).isEqualTo("0.12345678901234567890");
+        assertThat(PRECISE_JSON.readTree(jdbc.queryForObject("SELECT raw_detail_json FROM inventory_documents WHERE id=?",
+                    String.class, listed.id())).path("data").path("exact").asString()).isEqualTo("0.12345678901234567890");
+        assertThat(PRECISE_JSON.readTree(jdbc.queryForObject("SELECT raw_source_json FROM inventory_ledgers WHERE id=?",
+                    String.class, ledger.id())).path("data").path("exact").asString()).isEqualTo("0.12345678901234567890");
         when(inventoryGateway.detail(any(),anyString(),eq("900"))).thenReturn(NativeReplies.inventory(inventorySummary("store-a"),rows,raw.replace("0.12345678901234567890","9")));
         inventories.fetchDetail(adminId,account.id(),listed.id());
-        assertThat(jdbc.queryForObject("SELECT raw_source_json#>>'{data,exact}' FROM inventory_ledgers WHERE id=?",String.class,ledger.id())).isEqualTo("0.12345678901234567890");
+        assertThat(PRECISE_JSON.readTree(jdbc.queryForObject("SELECT raw_source_json FROM inventory_ledgers WHERE id=?",
+                    String.class, ledger.id())).path("data").path("exact").asString()).isEqualTo("0.12345678901234567890");
         var delivery=demandDelivery("15001","","101");
         when(demandGateway.demandPage(any(),anyString(),anyInt())).thenReturn(new com.wallace.whocool.vo.PageView<>(List.of(delivery),1,1,30,raw));
         var detail=demandDetail(delivery,"0.3333");
@@ -2633,9 +2685,10 @@ class WallaceWhocoolApplicationTests {
             assertThat(admin.request("GET",ownedRecord,null,false).status()).isEqualTo(404);
             assertThat(admin.request("GET",base+"/records",null,false).body().path("total").asInt()).isEqualTo(1);
         }
-        assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{data,exact}' FROM demand_documents WHERE account_id=? AND remote_id='15001'",String.class,account.id())).isEqualTo("0.12345678901234567890");
+        assertThat(PRECISE_JSON.readTree(jdbc.queryForObject("SELECT raw_detail_json FROM demand_documents WHERE account_id=? AND remote_id='15001'",
+                    String.class, account.id())).path("data").path("exact").asString()).isEqualTo("0.12345678901234567890");
         assertThat(jdbc.queryForObject("SELECT raw_list_json->>'code' FROM demand_documents WHERE account_id=? AND remote_id='15001'",String.class,account.id())).isEqualTo("200");
-        assertThat(jdbc.queryForObject("SELECT to_regclass('manyibao_response_cache')",String.class)).isNull();
+        assertThat(hasLegacyCache()).isFalse();
     }
     private void configureInventoryGateway() {
         configureInventoryGateway("M1");
@@ -2736,7 +2789,9 @@ class WallaceWhocoolApplicationTests {
             assertThat(secondResult.body().path("goods").get(0).path("quantity").asString()).isEqualTo("0.2");
             verify(scrapGateway,times(2)).detail(any(),anyString(),any());
             verify(scrapGateway,times(2)).catalog(any(),anyString());
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_documents WHERE raw_detail_json->>'detailOpaque'='123456789.123456789'",Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForList("SELECT raw_detail_json FROM scrap_documents WHERE raw_detail_json IS NOT NULL", String.class))
+                    .extracting(raw -> PRECISE_JSON.readTree(raw).path("detailOpaque").asString())
+                    .containsExactly("123456789.123456789", "123456789.123456789");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM scrap_catalogs WHERE raw_response_json->>'catalogOpaque'='true'",Integer.class)).isEqualTo(2);
             assertThat(owner.request("PUT","/manyibao-accounts/"+first,Map.of("username","changed-store","password","private-password","remark",""),true).status()).isEqualTo(409);
             assertThat(owner.request("DELETE","/manyibao-accounts/"+first,null,true).status()).isEqualTo(204);
@@ -2832,7 +2887,8 @@ class WallaceWhocoolApplicationTests {
             assertThat(first.status()).isEqualTo(200);
             assertThat(first.body().path("fetchedCount").asInt()).isEqualTo(2);
             String before=jdbc.queryForObject("SELECT raw_detail_json::text FROM scrap_documents WHERE account_id=? AND remote_id='1001'",String.class,account);
-            assertThat(jdbc.queryForObject("SELECT raw_detail_json#>>'{unknown,precision}' FROM scrap_documents WHERE account_id=? AND remote_id='1001'",String.class,account)).isEqualTo("123456789.123456789");
+            assertThat(PRECISE_JSON.readTree(jdbc.queryForObject("SELECT raw_detail_json FROM scrap_documents WHERE account_id=? AND remote_id='1001'",
+                    String.class, account)).path("unknown").path("precision").asString()).isEqualTo("123456789.123456789");
             doThrow(new IllegalStateException("Cache hit must remain local")).when(scrapGateway).detail(any(),anyString(),any());
             var second=owner.request("POST",endpoint+"/summary",selection,true);
             assertThat(second.status()).isEqualTo(200);
@@ -2874,7 +2930,9 @@ class WallaceWhocoolApplicationTests {
             assertThat(owner.request("POST",base+"/demand/summary",Map.of("deliveryIds",List.of("9901")),true).status()).isEqualTo(200);
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.012");
             var catalog=admin.request("GET","/admin/catalog/catalog_materials?query="+code,null,false);
-            assertThat(catalog.body().path("items").get(0).path("unit_price").asString()).isEqualTo("0.01200000");
+            // 资料列表的 MySQL 投影去掉定点列补零，PostgreSQL 沿用八位小数文本。
+            assertThat(catalog.body().path("items").get(0).path("unit_price").asString())
+                    .isEqualTo(mysql() ? "0.012" : "0.01200000");
             assertThat(admin.request("POST","/admin/catalog/catalog_materials",Map.of("values",Map.of("code","MANUAL-PRICE","name","手工价格","standard_unit","克","unit_price","9")),true).status()).isEqualTo(400);
             var listed=owner.request("POST",base+"/inventory/query",null,true);
             long document=listed.body().path("items").get(0).path("id").asLong();
@@ -2968,7 +3026,7 @@ class WallaceWhocoolApplicationTests {
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.015");
             materialPrices.observeScrap(List.of(new com.wallace.whocool.vo.ScrapModels.Source(sameDate,List.of(revisedPrice),observed.plusSeconds(1),false)));
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isEqualByComparingTo("0.025");
-            jdbc.update("UPDATE catalog_materials SET standard_unit='千克' WHERE code=?", code);
+            changeUnit(code, "千克");
             var belowHalf = new com.wallace.whocool.vo.ScrapModels.Line(
                     "1", "110", code, "物料", "克", BigDecimal.ONE, null, new BigDecimal("0.00000000000499999"));
             var amounts = new com.wallace.whocool.vo.ScrapModels.Source(
@@ -2982,7 +3040,7 @@ class WallaceWhocoolApplicationTests {
                     newer, List.of(exactHalf), observed.plusDays(1), false)));
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",
                     BigDecimal.class, code)).isEqualByComparingTo("0.00000001");
-            jdbc.update("UPDATE catalog_materials SET standard_unit='片' WHERE code=?",code);
+            changeUnit(code, "片");
             assertThat(jdbc.queryForObject("SELECT unit_price FROM catalog_materials WHERE code=?",BigDecimal.class,code)).isNull();
             assertThat(materialPrices.prices()).doesNotContainKey(code);
         } finally {jdbc.update("DELETE FROM catalog_materials WHERE code=?",code);}
@@ -3171,7 +3229,7 @@ class WallaceWhocoolApplicationTests {
         String fresh="DRIVER-SUPPLIER-NEW", partial="DRIVER-SUPPLIER-PART", complete="DRIVER-SUPPLIER-FULL";
         jdbc.update("""
             INSERT INTO catalog_delivery_suppliers(delivery_code,material_name,supplier_name,contact_phone,storage_condition)
-            VALUES (?,'正式名称','  正式供应商  ',E'\t',NULL),(?,'完整名称','完整供应商','010-12345678','常温')
+            VALUES (?,'正式名称','  正式供应商  ','\t',NULL),(?,'完整名称','完整供应商','010-12345678','常温')
             """,partial,complete);
 
         var driver=new com.wallace.whocool.vo.DemandModels.Delivery("driver:9821","101","门店","YS-SUPPLIER",
@@ -3250,6 +3308,17 @@ class WallaceWhocoolApplicationTests {
             jdbc.update("DELETE FROM catalog_pending_items WHERE data->>'delivery_code' IN (?,?,?)",fresh,partial,complete);
             jdbc.update("DELETE FROM catalog_delivery_suppliers WHERE delivery_code IN (?,?,?)",fresh,partial,complete);
         }
+    }
+
+    private void changeUnit(String code, String unit) {
+        if (!mysql()) {
+            jdbc.update("UPDATE catalog_materials SET standard_unit=? WHERE code=?", unit, code);
+            return;
+        }
+        var table = com.wallace.whocool.service.CatalogTables.require("catalog_materials");
+        var version = jdbc.queryForObject("SELECT row_version FROM catalog_materials WHERE code=?", String.class, code);
+        assertThat(context.getBean(com.wallace.whocool.mapper.CatalogAdministrationMapper.class)
+                .update(table, Map.of("standard_unit", unit), Map.of("code", code), version)).isOne();
     }
 
     private long createAccount(String username, long roleId) {
@@ -4306,7 +4375,8 @@ class WallaceWhocoolApplicationTests {
             assertThat(user.request("POST", url, body, true).status()).isEqualTo(404);
             body.put("accountId", account);
             var early = salesSample(owner, account, day, day, 1, 500);
-            jdbc.update("UPDATE sales_records SET fetched_at='2026-08-23T15:59:00Z' WHERE id=?", early);
+            jdbc.update("UPDATE sales_records SET fetched_at=? WHERE id=?",
+                    java.time.OffsetDateTime.parse("2026-08-23T15:59:00Z"), early);
             assertThat(user.request("POST", url, body, true).raw()).contains("不计算人效");
             var source = salesSample(owner, account, day, day, 2, 95);
             body.put("explain", true);
@@ -4683,7 +4753,7 @@ class WallaceWhocoolApplicationTests {
 
         HttpResponse<java.io.InputStream> backgroundEvents() throws Exception {
             var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/background-tasks/events"))
-                .timeout(Duration.ofSeconds(5)).header("Accept", "text/event-stream").build();
+                .timeout(Duration.ofSeconds(mysql() ? 40 : 5)).header("Accept", "text/event-stream").build();
             return client.send(request, HttpResponse.BodyHandlers.ofInputStream());
         }
 

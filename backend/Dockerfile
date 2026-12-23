@@ -8,7 +8,12 @@ COPY backend/gradlew backend/build.gradle backend/settings.gradle ./
 COPY backend/gradle ./gradle
 COPY backend/src/main ./src/main
 RUN --mount=type=cache,target=/root/.gradle \
-    sh ./gradlew bootJar --no-daemon --console=plain
+    sh ./gradlew bootJar --no-daemon --console=plain \
+    && jar tf build/libs/*.jar > /tmp/boot-entries \
+    && grep -q '^BOOT-INF/lib/mysql-connector-j-' /tmp/boot-entries \
+    && grep -q '^BOOT-INF/lib/flyway-mysql-' /tmp/boot-entries \
+    && grep -q '^BOOT-INF/classes/db/mysql/V1__' /tmp/boot-entries \
+    && ! grep -Eq '^BOOT-INF/(classes/db/migration/|lib/(postgresql-|flyway-database-postgresql-))' /tmp/boot-entries
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 ARG APP_VERSION=local
@@ -36,4 +41,6 @@ COPY backend/docker/entrypoint.sh /usr/local/bin/app-entrypoint.sh
 RUN chmod 755 /usr/local/bin/app-entrypoint.sh
 
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=6s --start-period=90s --retries=5 \
+    CMD ["curl", "--fail", "--silent", "--max-time", "5", "http://127.0.0.1:8080/actuator/health"]
 ENTRYPOINT ["/usr/local/bin/app-entrypoint.sh"]

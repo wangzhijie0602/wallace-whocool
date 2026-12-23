@@ -2,6 +2,7 @@ name: Build and version checks
 
 on:
   push:
+    branches: ['migration/mysql']
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -20,7 +21,81 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mysql-integration:
+    if: github.event_name != 'workflow_dispatch' || !inputs.sync_main_image_tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: wallace-whocool-dev
+          MYSQL_USER: wallace_ci
+          MYSQL_PASSWORD: mysql-ci-only
+          MYSQL_ROOT_PASSWORD: mysql-ci-root-only
+          MYSQL_ROOT_HOST: localhost
+        ports:
+          - 127.0.0.1:3306:3306
+        # 初始化阶段只开放套接字。使用测试账号通过 TLS 访问目标库后才算就绪。
+        options: >-
+          --health-cmd "MYSQL_PWD=mysql-ci-only mysql --protocol=TCP -h127.0.0.1
+          --ssl-mode=REQUIRED -uwallace_ci -Dwallace-whocool-dev -e 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install browser test dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Migrate empty MySQL database and run integration and browser tests
+        working-directory: backend
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+          MYSQL_DEV_HOST: 127.0.0.1
+          MYSQL_DEV_USER: wallace_ci
+          MYSQL_DEV_PASSWORD: mysql-ci-only
+        run: |
+          bash ./gradlew migrateMysqlDev --no-daemon --console=plain
+          bash ./gradlew mysqlIntegrationTest mysqlBrowserTest --no-daemon --console=plain
+          python3 ../scripts/check-mysql-tests.py --browser
+
+      - name: Check for leftover MySQL test tables and views
+        if: always() && !cancelled()
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+          MYSQL_PWD: mysql-ci-only
+        run: |
+          remaining=$(docker exec --env MYSQL_PWD "$MYSQL_CONTAINER" mysql \
+            --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED -uwallace_ci -Dwallace-whocool-dev \
+            --batch --skip-column-names -e "SELECT COUNT(*) FROM information_schema.tables
+              WHERE table_schema=DATABASE() AND table_name REGEXP '^it_[0-9a-f]{16}_'")
+          echo "Remaining MySQL test objects: $remaining"
+          test "$remaining" = 0
+
   build:
+    needs: mysql-integration
     if: github.event_name != 'workflow_dispatch' || !inputs.sync_main_image_tag
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -31,23 +106,24 @@ jobs:
       postgres:
         image: postgres:18.6
         env:
-          POSTGRES_DB: wallace_test
+          POSTGRES_DB: wallace-whocool-dev
           POSTGRES_USER: wallace_test
           POSTGRES_PASSWORD: integration-only-password
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
-          --health-cmd "pg_isready -U wallace_test -d wallace_test"
+          --health-cmd "pg_isready -U wallace_test -d wallace-whocool-dev"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/wallace_test
+      TEST_DATABASE_URL: jdbc:postgresql://127.0.0.1:5432/wallace-whocool-dev
       TEST_DATABASE_USERNAME: wallace_test
       TEST_DATABASE_PASSWORD: integration-only-password
-      DATABASE_URL: jdbc:postgresql://host.docker.internal:5432/wallace_test
-      DATABASE_USERNAME: wallace_test
-      DATABASE_PASSWORD: integration-only-password
+      # 仅 TEST_DATABASE_* 用于 PostgreSQL 历史回归。运行镜像连接独立 MySQL 容器。
+      DATABASE_URL: jdbc:mysql://mysql:3306/wallace-whocool-dev
+      DATABASE_USERNAME: wallace_ci
+      DATABASE_PASSWORD: mysql-ci-only
       # 仅用于 CI 的 32 字节测试密钥。
       MANYIBAO_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
       MANYIBAO_PROXY_API_URL: 'https://dps.kdlapi.com/api/getdps/?num=1&format=json&secret_id=ci-test&signature=ci-test'
@@ -106,6 +182,8 @@ jobs:
       - name: Build images and smoke test deployment
         env:
           COMPOSE_PROJECT_NAME: wallace-whocool-ci
+          COMPOSE_FILE: docker-compose.yml:docker-compose.mysql-dev.yml
+          MYSQL_DEV_ROOT_PASSWORD: mysql-ci-root-only
           SESSION_COOKIE_SECURE: 'false'
         shell: bash
         run: |
@@ -116,7 +194,7 @@ jobs:
               docker compose --env-file .env.example logs --tail=100 \
                 | sed -E 's/Password: [A-Za-z0-9_-]+/Password: [redacted]/' || true
             fi
-            docker compose --env-file .env.example down || {
+            docker compose --env-file .env.example down --volumes || {
               down_status=$?
               if (( status == 0 )); then status=$down_status; fi
             }
@@ -130,7 +208,8 @@ jobs:
             docker build --file "$service/Dockerfile" --tag "$image" \
               --build-arg APP_VERSION="$IMAGE_TAG" --build-arg VCS_REF="$GITHUB_SHA" .
           done
-          docker compose --env-file .env.example up -d --pull never --wait --wait-timeout 180
+          docker compose --env-file .env.example pull mysql
+          docker compose --env-file .env.example up -d --no-build --pull never --wait --wait-timeout 180
           curl --fail --silent --show-error http://127.0.0.1:3000/healthz
           curl --fail --silent --show-error http://127.0.0.1:3000/login | grep -F 'id="app"' >/dev/null
           curl --fail --silent --show-error http://127.0.0.1:3000/api/actuator/health \
@@ -147,6 +226,11 @@ jobs:
             | curl --fail --silent --show-error --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
                 -H "X-CSRF-TOKEN: $csrf_token" -H 'Content-Type: application/json' \
                 --data-binary @- --output /dev/null http://127.0.0.1:3000/api/auth/login
+          curl --fail --silent --show-error --cookie "$cookie_jar" http://127.0.0.1:3000/api/auth/me \
+            | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'
+          # 换掉 JVM 后继续使用原 Cookie，验证会话确实写入了开发库。
+          docker compose --env-file .env.example up -d --no-build --pull never --no-deps \
+            --force-recreate --wait --wait-timeout 120 backend
           curl --fail --silent --show-error --cookie "$cookie_jar" http://127.0.0.1:3000/api/auth/me \
             | python3 -c 'import json, sys; assert json.load(sys.stdin)["username"] == "admin"'
           docker compose --env-file .env.example exec -T backend test -s /app/log/application.log
@@ -185,7 +269,7 @@ jobs:
     needs: build
     if: >-
       !cancelled() &&
-      ((github.event_name == 'push' && needs.build.result == 'success') ||
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && inputs.sync_main_image_tag && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5

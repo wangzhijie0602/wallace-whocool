@@ -109,14 +109,16 @@ public class WorkHoursService {
         return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WORK_HOURS_RATES", "时薪必须为0至1000000之间、最多两位小数，且员工属于当前工时记录且不重复");
     }
 
+    /** 以名称版本为条件更新，持有行锁直至同一事务回查新摘要，旧版本返回 409。 */
     @Transactional
     public WorkHoursModels.Record rename(long owner, String id, long version, String value) {
         String name = value == null ? "" : value.strip();
         if (version < 0 || name.isBlank() || name.length() > 120 || name.matches("(?s).*[\\p{Cntrl}].*"))
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WORK_HOURS_NAME", "请输入 1–120 个字符的工时名称，不能包含换行等控制字符");
-        var renamed = mapper.rename(name, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version);
-        if (renamed == null) conflictOrMissing(owner, id);
-        return renamed;
+        if (mapper.rename(name, OffsetDateTime.now(ZoneOffset.UTC), owner, id, version) != 1) {
+            conflictOrMissing(owner, id);
+        }
+        return mapper.summary(owner, id);
     }
 
     @Transactional

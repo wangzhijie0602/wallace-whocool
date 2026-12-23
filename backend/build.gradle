@@ -32,8 +32,12 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
     implementation 'org.brotli:dec:0.1.2'
     implementation 'com.baomidou:mybatis-plus-spring-boot4-starter:3.5.17'
-    runtimeOnly 'org.flywaydb:flyway-database-postgresql'
-    runtimeOnly 'org.postgresql:postgresql'
+    runtimeOnly 'org.flywaydb:flyway-mysql'
+    runtimeOnly 'com.mysql:mysql-connector-j'
+
+    // PostgreSQL 仅供历史升级和双方言回归使用。
+    testRuntimeOnly 'org.flywaydb:flyway-database-postgresql'
+    testRuntimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
@@ -48,4 +52,119 @@ tasks.withType(JavaCompile).configureEach {
 tasks.named('test') {
     useJUnitPlatform()
     systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
+}
+
+// 测试仍从 main 资源读取旧脚本，部署包只分发 MySQL 迁移。
+tasks.named('bootJar') {
+    exclude 'db/migration/**'
+}
+
+// 独立于应用启动流程，避免初始化控制器和定时任务。
+sourceSets {
+    // 仅共享合成考勤工作簿，开发库任务不加载应用集成测试及其数据源配置。
+    testSupport
+    mysqlDev
+}
+
+configurations.mysqlDevImplementation.extendsFrom(configurations.implementation)
+configurations.mysqlDevRuntimeOnly.extendsFrom(configurations.runtimeOnly)
+
+dependencies {
+    testImplementation sourceSets.testSupport.output
+    mysqlDevImplementation sourceSets.testSupport.output
+    mysqlDevImplementation sourceSets.main.output
+    mysqlDevImplementation 'org.flywaydb:flyway-core'
+}
+
+tasks.register('migrateMysqlDev', JavaExec) {
+    group = 'database'
+    description = '仅迁移并校验指定的 MySQL 开发库'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.MysqlDevMigration'
+}
+
+tasks.register('verifyMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '在开发库用回滚事务验证 MySQL 视图、权限和资料写入'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.MysqlDevCheck'
+}
+
+tasks.register('verifyInventoryRaceMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '仅在开发库提交临时盘点样本，验证双连接并发保存并清理'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.InventoryRaceCheck'
+}
+
+tasks.register('verifyTaskQueueMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '在开发库空表副本上验证多连接任务领取与租约恢复'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.TaskQueueCheck'
+}
+
+tasks.register('verifyAiQuotaMysqlDev', JavaExec) {
+    group = 'verification'
+    description = '仅在开发库用临时禁用账号验证跨门店并发扣次及登记失败回滚'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.AiQuotaCheck'
+}
+
+tasks.register('runMysqlDev', JavaExec) {
+    group = 'application'
+    description = '仅在本机启动固定 MySQL 开发库应用'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.MysqlDevApplication'
+}
+
+tasks.register('verifyMysqlHttpDev', JavaExec) {
+    // 业务验证持有权限及会话表的事务锁，同次构建先等待其回滚。
+    mustRunAfter 'verifyMysqlDev'
+    group = 'verification'
+    description = '启动真实 Web 服务，验证开发库登录、会话和业务接口，结束后清理临时用户'
+    classpath = sourceSets.mysqlDev.runtimeClasspath
+    mainClass = 'com.wallace.whocool.migration.MysqlHttpCheck'
+}
+
+// 独立源集使默认 test 和 PostgreSQL CI 不加载 MySQL 测试入口。
+sourceSets { mysqlIntegration }
+configurations.mysqlIntegrationImplementation.extendsFrom(configurations.testImplementation)
+configurations.mysqlIntegrationRuntimeOnly.extendsFrom(configurations.mysqlDevRuntimeOnly)
+dependencies {
+    mysqlIntegrationImplementation sourceSets.main.output
+    mysqlIntegrationImplementation sourceSets.test.output
+    mysqlIntegrationImplementation sourceSets.mysqlDev.output
+    mysqlIntegrationRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def mysqlTests = { Test task ->
+    task.group = 'verification'
+    task.testClassesDirs = sourceSets.mysqlIntegration.output.classesDirs
+    task.classpath = sourceSets.mysqlIntegration.runtimeClasspath
+    task.maxParallelForks = 1
+    task.systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    task.systemProperty 'jdk.http.auth.tunneling.disabledSchemes', ''
+    task.testLogging { events 'passed', 'failed', 'skipped' }
+    task.outputs.upToDateWhen { false }
+}
+
+tasks.register('mysqlIntegrationTest', Test) { Test task ->
+    mysqlTests(task)
+    description = '仅对 MySQL 开发库随机前缀的独立空表集运行应用和迁移契约'
+    useJUnitPlatform { excludeTags 'browser' }
+}
+
+tasks.register('mysqlBrowserTest', Test) { Test task ->
+    mysqlTests(task)
+    description = '使用本机 MySQL 开发库、真实 HTTP 和浏览器验证桌面及移动端'
+    useJUnitPlatform { includeTags 'browser' }
+    // 两个视口独立启动应用。浏览器退出后无需等待空闲 SSE 请求自然超时。
+    systemProperty 'server.shutdown', 'immediate'
+    testLogging.exceptionFormat = 'full'
+    doFirst {
+        if (System.getenv('MYSQL_DEV_HOST') != '127.0.0.1') {
+            throw new GradleException('浏览器联调仅允许本机 127.0.0.1 上的 MySQL 开发库')
+        }
+    }
 }

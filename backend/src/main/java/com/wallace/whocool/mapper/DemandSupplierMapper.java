@@ -3,13 +3,9 @@ package com.wallace.whocool.mapper;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Update;
 
 @Mapper
-public interface DemandSupplierMapper {
-    @Update("LOCK TABLE catalog_pending_items IN SHARE ROW EXCLUSIVE MODE")
-    void lockPending();
-
+public interface DemandSupplierMapper extends PendingCatalogLock {
     int stage(
             @Param("id") String id,
             @Param("name") String name,

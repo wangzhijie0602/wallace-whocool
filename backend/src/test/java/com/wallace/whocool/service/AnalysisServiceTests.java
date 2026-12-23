@@ -2,7 +2,6 @@ package com.wallace.whocool.service;
 
 import com.sun.net.httpserver.HttpServer;
 import com.wallace.whocool.mapper.AiConversationMapper.Scope;
-import com.wallace.whocool.mapper.AiUsageMapper;
 import com.wallace.whocool.mapper.SalesRecordMapper.Coverage;
 import com.wallace.whocool.vo.SalesModels.Row;
 import com.wallace.whocool.mapper.ManyibaoAccountMapper;
@@ -55,7 +54,7 @@ class AnalysisServiceTests {
     private final ManyibaoAccountMapper accounts = mock(ManyibaoAccountMapper.class);
     private final AiToolService tools = new AiToolService(authorization, accounts, json);
     private final AiSettingsService settings = mock(AiSettingsService.class);
-    private final AiUsageMapper meter = mock(AiUsageMapper.class);
+    private final AiUsageService meter = mock(AiUsageService.class);
     private final Scope scope = new Scope(1, 1, "inventory");
 
     @BeforeEach

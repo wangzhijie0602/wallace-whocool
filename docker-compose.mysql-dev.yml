@@ -1,0 +1,45 @@
+# 只在本地开发和 CI 显式叠加。MySQL 不发布端口，不使用外部数据库地址。
+name: wallace-whocool-dev
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: wallace-whocool-dev
+      MYSQL_USER: ${DATABASE_USERNAME:?请设置开发库普通账号}
+      MYSQL_PASSWORD: ${DATABASE_PASSWORD:?请设置开发库密码}
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD: ${MYSQL_DEV_ROOT_PASSWORD:?请为本地 MySQL 容器单独设置 root 密码}
+    command: ["--require-secure-transport=ON"]
+    volumes:
+      - mysql-dev-data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP --host=127.0.0.1
+          --ssl-mode=REQUIRED --user="$$MYSQL_USER" --database="$$MYSQL_DATABASE" -e 'SELECT 1'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:mysql://mysql:3306/wallace-whocool-dev
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      DEEPSEEK_ENABLED: 'false'
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+
+volumes:
+  mysql-dev-data:

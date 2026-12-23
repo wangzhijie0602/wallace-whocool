@@ -8,9 +8,9 @@ import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface SalesRecordMapper {
@@ -24,23 +24,25 @@ public interface SalesRecordMapper {
     /** 两期相交记录按整段匹配分类，跨越分界的记录只计一次。无完整基期时 previousId 为空。 */
     record Coverage(int currentCount, int previousCount, int overlaps, String previousId) { }
 
+    /** 两期均为闭区间，调用方按自然日计算基期末日，避免方言间日期减法差异。 */
     @Select("""
             WITH candidates AS (
                 SELECT id, fetched_at, CASE
                     WHEN start_date=#{start} AND end_date=#{end} THEN 'current'
-                    WHEN start_date=#{previous} AND end_date=#{start} - 1 THEN 'previous'
+                    WHEN start_date=#{previous} AND end_date=#{previousEnd} THEN 'previous'
                     ELSE 'overlap' END AS kind
                 FROM sales_records WHERE owner_id=#{owner} AND account_id=#{account}
                     AND start_date <= #{end} AND end_date >= #{previous}
             )
-            SELECT count(*) FILTER (WHERE kind='current') AS current_count,
-                   count(*) FILTER (WHERE kind='previous') AS previous_count,
-                   count(*) FILTER (WHERE kind='overlap') AS overlaps,
+            SELECT COUNT(CASE WHEN kind='current' THEN 1 END) AS current_count,
+                   COUNT(CASE WHEN kind='previous' THEN 1 END) AS previous_count,
+                   COUNT(CASE WHEN kind='overlap' THEN 1 END) AS overlap_count,
                    (SELECT id FROM candidates WHERE kind='previous' ORDER BY fetched_at DESC, id DESC LIMIT 1) AS previous_id
             FROM candidates
             """)
     Coverage coverage(@Param("owner") long owner, @Param("account") long account,
-            @Param("previous") LocalDate previous, @Param("start") LocalDate start, @Param("end") LocalDate end);
+            @Param("previous") LocalDate previous, @Param("previousEnd") LocalDate previousEnd,
+            @Param("start") LocalDate start, @Param("end") LocalDate end);
 
     /** 只匹配完整同期原件，重复获取取最新一份，无记录时返回空。 */
     @Select("""
@@ -91,22 +93,25 @@ public interface SalesRecordMapper {
         """)
     DetailRow detail(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);
 
-    @Select(value = """
+    /** 仅匹配当前版本时更新，返回 0 时由服务区分记录缺失和版本冲突。 */
+    @Update("""
         UPDATE sales_records
         SET name=#{name},version=version+1
         WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version}
-        RETURNING id, start_date, end_date, fetched_at, line_count, name, version
-        """, affectData = true)
-    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    SalesModels.Record rename(
+        """)
+    int rename(
             @Param("name") String name,
             @Param("owner") long owner,
             @Param("account") long account,
             @Param("id") String id,
             @Param("version") long version);
 
-    @Select("SELECT count(*) FROM sales_records WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
-    long countById(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);
+    /** 在重命名事务内回查摘要，避免再次加载整份销售原件。 */
+    @Select("""
+            SELECT id, start_date, end_date, fetched_at, line_count, name, version
+            FROM sales_records WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}
+            """)
+    SalesModels.Record summary(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);
 
     @Delete("DELETE FROM sales_records WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}")
     int delete(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);

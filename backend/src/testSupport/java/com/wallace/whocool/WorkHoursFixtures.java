@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-final class WorkHoursFixtures {
+public final class WorkHoursFixtures {
     private WorkHoursFixtures() { }
     static final String HEADER = "<row r='3'>" + inline("A3", "姓名") + inline("B3", "UserId")
             + inline("C3", "部门") + inline("D3", "考勤日期") + inline("E3", "考勤时间") + "</row>";
@@ -19,6 +19,13 @@ final class WorkHoursFixtures {
         return "<row r='" + number + "'>" + inline("A" + number, name) + inline("B" + number, userId)
                 + inline("C" + number, "测试部门") + inline("D" + number, day) + inline("E" + number, time) + "</row>";
     }
+    /** 合成跨月夜班及单次打卡异常，验证考勤归属日和三薪自然日各自的口径。 */
+    public static byte[] monthEnd() throws Exception {
+        return workbook(HEADER + row(4, "员工甲", "001234567890123456789", "2026-01-31", "2026-01-31 22:00")
+                + row(5, "员工甲", "001234567890123456789", "2026-01-31", "2026-02-01 02:45")
+                + row(6, "员工乙", "002", "2026-02-01", "2026-02-01 08:00"), false, "原始记录", null);
+    }
+
     static byte[] simple() throws Exception {
         return workbook(HEADER + row(4, "员工甲", "001234567890123456789", "26-08-23 星期日", "2026-08-23 22:00")
                 + row(5, "员工甲", "001234567890123456789", "26-08-23 星期日", "2026-08-24 02:45"), false, "原始记录", null);

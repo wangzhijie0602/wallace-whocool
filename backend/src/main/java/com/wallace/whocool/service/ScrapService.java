@@ -224,8 +224,15 @@ public class ScrapService {
             if(!bill.awaitingAmounts()) {
                 var shared=sharedCache.find(Kind.SCRAP,identity,cacheKey(bill));
                 if(shared!=null) {
-                    var detail=parser.scrap(shared.raw(),bill);
-                    return new ScrapModels.Source(detail.info(),detail.lines(),shared.fetchedAt(),true);
+                    // 共享键不含审批状态。旧状态不能用于当前报废率，店名变化时也需重新获取并校验原件。
+                    try {
+                        var detail = parser.scrap(shared.raw(), bill);
+                        if (bill.status().equals(detail.info().status())) {
+                            return new ScrapModels.Source(detail.info(), detail.lines(), shared.fetchedAt(), true);
+                        }
+                    } catch (ApiException error) {
+                        if (!"MANYIBAO_INVALID_SCRAP_DATA".equals(error.code())) throw error;
+                    }
                 }
             }
             return fetch(account,bill,password,identity);

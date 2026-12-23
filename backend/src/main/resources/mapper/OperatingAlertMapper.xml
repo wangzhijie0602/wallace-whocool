@@ -1,28 +1,26 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.OperatingAlertMapper">
-    <!-- 表和时间字段均在服务端列举。递推时上一份的开始日作为本次排他上界，重叠记录不会入样。 -->
-    <select id="periods" resultType="com.wallace.whocool.mapper.OperatingAlertMapper$Period">
-        WITH RECURSIVE originals AS (
-            SELECT id, start_date, end_date,
+    <!-- 表和时间字段仅来自服务端白名单，保留原始主键类型排序。 -->
+    <select id="previous" resultType="com.wallace.whocool.mapper.OperatingAlertMapper$Period">
+        SELECT id, start_date, end_date FROM
+        <choose>
+            <when test="module == 'sales'">sales_records</when>
+            <when test="module == 'scrap'">scrap_records</when>
+            <when test="module == 'demand'">demand_records</when>
+        </choose>
+        WHERE owner_id=#{owner} AND account_id=#{account} AND end_date &lt; #{before}
+        <if test="span != null">
             <choose>
-                <when test="module == 'sales'">fetched_at AS recorded FROM sales_records</when>
-                <when test="module == 'scrap'">saved_at AS recorded FROM scrap_records</when>
-                <otherwise>saved_at AS recorded FROM demand_records</otherwise>
+                <when test="_databaseId == 'mysql'">AND DATEDIFF(end_date,start_date)=#{span}</when>
+                <otherwise>AND end_date-start_date=#{span}</otherwise>
             </choose>
-            WHERE owner_id=#{owner} AND account_id=#{account} AND end_date &lt; #{today}
-        ), periods AS (
-            (SELECT *, 1 AS depth FROM originals
-             ORDER BY end_date DESC, recorded DESC, id DESC LIMIT 1)
-            UNION ALL
-            SELECT prior.*, p.depth + 1 FROM periods p
-            CROSS JOIN LATERAL (
-                SELECT o.* FROM originals o
-                WHERE o.end_date &lt; p.start_date
-                  AND o.end_date - o.start_date = p.end_date - p.start_date
-                ORDER BY o.end_date DESC, o.recorded DESC, o.id DESC LIMIT 1
-            ) prior WHERE p.depth &lt; 5
-        )
-        SELECT id::text, start_date, end_date FROM periods ORDER BY depth
+        </if>
+        ORDER BY end_date DESC,
+        <choose>
+            <when test="module == 'sales'">fetched_at</when>
+            <otherwise>saved_at</otherwise>
+        </choose>
+        DESC, id DESC LIMIT 1
     </select>
 </mapper>

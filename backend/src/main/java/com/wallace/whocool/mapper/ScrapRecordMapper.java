@@ -5,24 +5,28 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ScrapRecordMapper {
-    @Select(value = """
-        INSERT INTO scrap_records(owner_id, account_id, name, start_date, end_date, order_count, line_count, snapshot)
-        VALUES (#{owner}, #{account}, #{name}, #{start}, #{end}, #{orders}, #{lines}, CAST(#{snapshot} AS jsonb))
-        RETURNING id
-        """, affectData = true)
-    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    long save(
+    /** 仅在插入成功且主键已回填时返回新记录编号，否则回滚外层汇总事务。 */
+    default long save(long owner, long account, String name, LocalDate start, LocalDate end,
+            int orders, int lines, String snapshot) {
+        var key = new GeneratedKey();
+        if (insertRecord(key, owner, account, start, end, name, orders, lines, snapshot) != 1 || key.getId() == null) {
+            throw new IllegalStateException("报废记录主键回填失败");
+        }
+        return key.getId();
+    }
+
+    int insertRecord(@Param("key") GeneratedKey key,
             @Param("owner") long owner,
             @Param("account") long account,
-            @Param("name") String name,
             @Param("start") LocalDate start,
             @Param("end") LocalDate end,
+            @Param("name") String name,
             @Param("orders") int orders,
             @Param("lines") int lines,
             @Param("snapshot") String snapshot);
@@ -34,7 +38,7 @@ public interface ScrapRecordMapper {
     record AnalysisRow(long version, LocalDate start, LocalDate end, String snapshot) { }
 
     @Select("""
-            SELECT version, start_date, end_date, snapshot::text FROM scrap_records
+            SELECT version, start_date, end_date, snapshot FROM scrap_records
             WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id}
             """)
     AnalysisRow analysis(@Param("owner") long owner, @Param("account") long account, @Param("id") long id);
@@ -48,7 +52,14 @@ public interface ScrapRecordMapper {
             @Param("limit") int limit,
             @Param("offset") long offset);
 
-    History rename(
+    History history(@Param("owner") long owner, @Param("account") long account, @Param("id") long id);
+
+    /** 按版本更新，成功后在同一事务内读取历史摘要。 */
+    @Update("""
+            UPDATE scrap_records SET name=#{name}, version=version+1
+            WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{id} AND version=#{version}
+            """)
+    int rename(
             @Param("name") String name,
             @Param("owner") long owner,
             @Param("account") long account,

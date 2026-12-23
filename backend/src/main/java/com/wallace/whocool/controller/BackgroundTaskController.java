@@ -30,10 +30,15 @@ public class BackgroundTaskController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(tasks.notices(user.id()));
     }
 
+    /** EventSource 只接受事件流，超限时返回无响应体的 429，避免协商 JSON 失败。 */
     @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> events(@AuthenticationPrincipal SessionPrincipal user) {
+        var subscription = events.subscribe(user.id());
+        if (subscription.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).cacheControl(CacheControl.noStore()).build();
+        }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no")
-            .body(events.subscribe(user.id()));
+                .body(subscription.get());
     }
 
     /** 未完成任务返回 202，失败任务携带回执，便于客户端关联已展示的错误。 */

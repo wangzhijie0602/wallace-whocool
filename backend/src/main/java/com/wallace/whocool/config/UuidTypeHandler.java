@@ -9,27 +9,39 @@ import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 import org.springframework.stereotype.Component;
 
-/** 保留 PostgreSQL 的原生 UUID 类型，兼容执行令牌为空的历史任务。 */
+/** MySQL 的 CHAR(36) 按字符串绑定，PostgreSQL 保留原生 UUID。历史执行令牌允许为空。 */
 @Component
 public class UuidTypeHandler extends BaseTypeHandler<UUID> {
     @Override
     public void setNonNullParameter(PreparedStatement statement, int index, UUID value, JdbcType jdbcType)
             throws SQLException {
-        statement.setObject(index, value);
+        if ("MySQL".equals(statement.getConnection().getMetaData().getDatabaseProductName())) {
+            statement.setString(index, value.toString());
+        } else {
+            statement.setObject(index, value);
+        }
     }
 
     @Override
     public UUID getNullableResult(ResultSet rs, String column) throws SQLException {
-        return rs.getObject(column, UUID.class);
+        return parse(rs.getString(column));
     }
 
     @Override
     public UUID getNullableResult(ResultSet rs, int index) throws SQLException {
-        return rs.getObject(index, UUID.class);
+        return parse(rs.getString(index));
     }
 
     @Override
     public UUID getNullableResult(CallableStatement statement, int index) throws SQLException {
         return statement.getObject(index, UUID.class);
+    }
+
+    private static UUID parse(String value) throws SQLException {
+        try {
+            return value == null ? null : UUID.fromString(value);
+        } catch (IllegalArgumentException error) {
+            throw new SQLException("数据库中的 UUID 格式无效", error);
+        }
     }
 }

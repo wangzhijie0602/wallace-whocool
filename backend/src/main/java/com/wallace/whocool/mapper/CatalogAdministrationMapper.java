@@ -34,6 +34,6 @@ public interface CatalogAdministrationMapper {
             @Param("keys") Map<String, String> keys,
             @Param("version") String version);
 
-    @Select("SELECT product_code FROM catalog_recipe_lines WHERE id::text=#{id}")
+    @Select("SELECT product_code FROM catalog_recipe_lines WHERE CONCAT('', id)=#{id}")
     List<String> productCodes(@Param("id") String id);
 }
