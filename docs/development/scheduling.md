@@ -74,13 +74,14 @@ V36 新建 `staff_schedules`，用 JSON 保存员工、班次与单元格快照�
 
 ## 开发与验证
 
-开发、联调使用用户指定的 `wallace-whocool-dev` PostgreSQL 数据库，通过 `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` 注入运行环境。不要提交密码或真实本地连接配置。
+开发、联调使用用户指定的 `wallace-whocool-dev` MySQL 8.4 数据库，通过 `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` 注入运行环境。不要提交密码或真实本地连接配置。
 
-后端真实 HTTP 测试使用同一个开发数据库，通过 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD` 配置。测试创建随机 `auth_it_…` schema，迁移和清理只作用于该 schema，不清理开发业务表。
+后端 HTTP 测试使用隔离的 MySQL 表集，环境变量见[后端说明](../../backend/README.md)。
 
 ```sh
 # 配置开发数据库环境变量后，在 backend/ 运行
-bash ./gradlew test --tests '*ScheduleRulesTests' --tests '*WallaceWhocoolApplicationTests.schedules*'
+bash ./gradlew test --tests '*ScheduleRulesTests'
+bash ./gradlew integrationTest --tests '*MysqlApplicationTests.schedules*'
 
 # 前端使用独立端口与模拟接口，不写数据库
 pnpm --dir frontend typecheck

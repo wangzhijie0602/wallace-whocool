@@ -1,5 +1,7 @@
 # 异步与性能优化待办
 
+> 文中 PostgreSQL 版本号与验证结果为历史记录。当前使用 MySQL 8.4，执行方式见[后端说明](../../backend/README.md)。
+
 基线为 v2.6.1。按原评审编号追踪，P0 优先。完成并验证一个小步骤就将前面的 `[ ]` 改成 `[x]`。全部子项通过后再勾选大项，在该项下记录验证方式。涉及页面时，验收包括桌面和手机视口。
 
 ## P0 · 调度与长任务
@@ -21,7 +23,7 @@
   - [x] 记录线程池与数据库队列指标，验证满载时活跃线程、排队、运行和拒绝计数。
   - [x] 停机时停止领取新任务，最多等待 10 秒，再请求中断仍在运行的线程。
 
-  实现见 [调度服务](../../backend/src/main/java/com/wallace/whocool/service/BackgroundTaskService.java)、[指标采集](../../backend/src/main/java/com/wallace/whocool/service/BackgroundTaskMetrics.java) 和 [V67 数据库迁移](../../backend/src/main/resources/db/migration/V67__background_task_recovery.sql)。
+  实现见 [调度服务](../../backend/src/main/java/com/wallace/whocool/service/BackgroundTaskService.java)、[指标采集](../../backend/src/main/java/com/wallace/whocool/service/BackgroundTaskMetrics.java) 和 [V12 任务租约索引](../../backend/src/main/resources/db/mysql/V12__background_task_leases.sql)。
 
   | 配置项 | 默认值 | 作用范围 |
   | --- | ---: | --- |
@@ -34,7 +36,7 @@
 
   **监控** Micrometer 的 `background.workers.active/max` 为本实例线程指标。`background.tasks.queued/running/oldest.seconds` 每 30 秒采样共享队列，最早任务等待时长从首次提交计算。积压时输出摘要日志。`background.tasks.capacity` 为配置上限，`background.tasks.rejected/recovered/interrupted` 分别累计本实例全局容量拒绝、重新排队和中断失败次数。保持现有 Actuator 对外暴露范围。
 
-  配置隔离测试库后，在 backend 目录执行 `bash ./gradlew test --tests '*WallaceWhocoolApplicationTests.background*'` 可复查后台任务用例。2026-12-15 使用 JDK 21、隔离 PostgreSQL 16 与模拟网关执行全量测试，267 项通过，0 失败，0 跳过，含 6 项后台任务测试。两个门店并发争抢最后一个名额时仅受理一个，容量释放后可再次提交。
+  配置隔离测试库后，在 backend 目录执行 `bash ./gradlew test --tests '*MysqlApplicationTests.background*'` 可复查后台任务用例。2026-12-15 使用 JDK 21、隔离 PostgreSQL 16 与模拟网关执行全量测试，267 项通过，0 失败，0 跳过，含 6 项后台任务测试。两个门店并发争抢最后一个名额时仅受理一个，容量释放后可再次提交。
 
 - [x] **01.1 后端业务数据访问统一使用 MyBatis**
   - [x] 将任务领取、续租、容量检查、状态变更、消息和监控采样迁入 Mapper。

@@ -1,5 +1,7 @@
 # 认证与权限：人工审查 和验证记录
 
+> 文中 PostgreSQL 版本号与验证结果为历史记录。当前使用 MySQL 8.4，执行方式见[后端说明](../../backend/README.md)。
+
 本文保留 0.2.0-alpha 系列的历史验收记录。0.3.0-alpha.1 已通过 V3 引入固定超级管理员；0.4.0-alpha.1 通过 V4 新增满意堡账号管理。后续能力与验证分别见 [用户模块说明](user-module.md) 和 [满意堡账号管理](manyibao-accounts.md)，当前项目版本以根目录 VERSION 为准。
 
 2026-10-31 起公开注册已关闭，历史记录中的注册流程不再适用。当前前端旧 `/register` 跳转登录，后端旧接口对所有身份禁止，新账号由用户管理创建，见 [当前认证接口](../api/identity-and-access.md)。
@@ -15,8 +17,8 @@
 ## 建议审查顺序
 
 1. [数据模型和安全边界](../architecture/identity-and-access.md)：确认第一版范围和权限模型。
-2. [V1 表结构](../../backend/src/main/resources/db/migration/V1__create_identity_and_session_tables.sql)：唯一约束、外键、索引和会话表。
-3. [V2 内置授权](../../backend/src/main/resources/db/migration/V2__seed_builtin_roles_and_permissions.sql)：ADMIN 全部权限，USER 初始无管理权限。
+2. [V1 表结构](../../backend/src/main/resources/db/mysql/V1__business_schema.sql)：唯一约束、外键、索引和会话表。
+3. [V2 内置授权](../../backend/src/main/resources/db/mysql/V2__builtin_access.sql)：ADMIN 全部权限，USER 初始无管理权限。
 4. 历史注册事务：原先原子写入账号和默认角色；该服务现已随公开注册关闭而移除。
 5. [认证配置](../../backend/src/main/java/com/wallace/whocool/config/SecurityConfig.java) 和 [登录接口](../../backend/src/main/java/com/wallace/whocool/controller/AuthController.java)：密码编码、CSRF、会话 ID 轮换、显式保存上下文。
 6. [实时授权过滤器](../../backend/src/main/java/com/wallace/whocool/security/CurrentUserFilter.java)：账号禁用和权限撤销对旧会话生效。
@@ -24,7 +26,7 @@
 8. [角色授权事务](../../backend/src/main/java/com/wallace/whocool/service/RoleAdministrationService.java)：保护固定的 SUPER_ADMIN，校验自定义角色和初始角色的权限及可分配清单。
 9. [管理员引导](../../backend/src/main/java/com/wallace/whocool/config/AdminBootstrap.java)：首次生成随机密码、按角色幂等查找、拒绝提升同名普通账号。
 10. [前端 HTTP 客户端](../../frontend/src/api/http.ts)、[会话状态](../../frontend/src/stores/auth.ts)、[路由](../../frontend/src/router/index.ts)：CSRF 刷新、401 处理、导航权限。会话查询的 401 由路由自行处理，避免重复重启导航。
-11. [集成测试](../../backend/src/test/java/com/wallace/whocool/WallaceWhocoolApplicationTests.java)：真实 HTTP + Cookie + PostgreSQL，而非仅模拟服务。
+11. [集成测试](../../backend/src/integrationTest/java/com/wallace/whocool/ApplicationContracts.java)：真实 HTTP + Cookie + PostgreSQL，而非仅模拟服务。
 
 完整请求响应、授权条件和错误码见 [接口文档](../api/identity-and-access.md)。
 

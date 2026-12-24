@@ -1,5 +1,7 @@
 # 账号、会话与权限设计
 
+> 文中 PostgreSQL 版本号与验证结果为历史记录。当前使用 MySQL 8.4，执行方式见[后端说明](../../backend/README.md)。
+
 ## 范围和约定
 
 所有网站账号使用用户名登录。管理员通过用户管理创建新账号，用户可在个人主页修改自己的用户名和密码。
@@ -9,7 +11,7 @@
 
 ## 代码边界和审查顺序
 
-1. `backend/src/main/resources/db/migration/`：表结构、约束、内置角色与权限。
+1. `backend/src/main/resources/db/mysql/`：表结构、约束、内置角色与权限。
 2. `mapper/`：显式参数绑定的 SQL。通过 MyBatis-Plus Boot 4 starter 接入；本阶段使用 MyBatis 映射，不添加通用 CRUD 抽象。
 3. `service/UserAdministrationService`：在授权范围内创建账号和分配角色的事务。
 4. `config/SecurityConfig`、`controller/AuthController`：密码校验、CSRF、登录会话保存。
@@ -17,7 +19,7 @@
 6. `service/UserAdministrationService`、`RoleAdministrationService`：角色和权限替换、管理员保护。
 7. `config/AdminBootstrap`：显式创建受保护的初始管理员。
 8. 前端 `api/`、`stores/auth.ts`、`router/`、`views/`：请求、会话状态、导航和页面，依赖方向保持单向。
-9. `WallaceWhocoolApplicationTests`：真实 PostgreSQL、Cookie 和 HTTP 的集成测试。
+9. `MysqlApplicationTests`：真实 MySQL、Cookie 和 HTTP 的集成测试。
 
 实体只在内部使用；接口使用独立响应类型，密码哈希不会返回给浏览器。业务异常返回稳定错误码。
 代码使用构造器注入，不使用字段注入、Lombok、通用 Service 基类或不必要的接口/实现配对。
@@ -36,7 +38,7 @@
 | `spring_session_attributes` | 序列化的会话属性，随会话级联删除 |
 | `flyway_schema_history` | Flyway 自动维护的迁移历史 |
 
-主键由 PostgreSQL identity 生成，时间使用 `TIMESTAMPTZ`。数据库以用户名唯一约束处理并发创建与改名。V53 删除 `app_users` 的邮箱和显示名称列，保留现有用户名及凭据。
+用户主键由 MySQL AUTO_INCREMENT 生成，业务时间以 UTC 保存。数据库以用户名唯一约束处理并发创建与改名。V53 删除 `app_users` 的邮箱和显示名称列，保留现有用户名及凭据。
 关联表使用组合主键和外键，避免重复关联和无效引用。管理员创建账号和角色关联在同一事务内完成。
 
 ## 登录会话
