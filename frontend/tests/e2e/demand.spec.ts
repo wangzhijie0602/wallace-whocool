@@ -231,6 +231,86 @@ test('a queued demand summary is visible in the bell and can be opened after rel
   expect(submitted).toBe(1)
 })
 
+async function pendingDemand(page: Page) {
+  await setup(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'EventSource', { value: class extends EventTarget {
+      forward = (event: Event) => this.dispatchEvent(new Event((event as CustomEvent<string>).detail))
+      constructor() {
+        super()
+        window.addEventListener('test-stream', this.forward)
+        queueMicrotask(() => this.dispatchEvent(new Event('open')))
+      }
+      close() { window.removeEventListener('test-stream', this.forward) }
+    } })
+  })
+  const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'
+  const state = { reads: 0, complete: false, acknowledged: false }
+  await page.route('**/api/background-tasks', route => route.fulfill({ json: [] }))
+  await page.route('**/api/manyibao-accounts/11/demand/summary', route => route.fulfill({ status: 202, json: { taskId } }))
+  await page.route(`**/api/background-tasks/${taskId}/result`, route => {
+    state.reads++
+    return state.complete ? route.fulfill({ json: {
+      summary: { goods: [], sources: [] }, ledger: { frozen: [], dry: [], unclassified: [] },
+    } }) : route.fulfill({ status: 202 })
+  })
+  await page.route(`**/api/background-tasks/${taskId}/read`, route => {
+    state.acknowledged = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/demand?accountId=11&view=fetch&mode=advanced')
+  await page.getByRole('button', { name: '查看明细 YH-MERGED 9000', exact: true }).click()
+  await expect.poll(() => state.reads).toBe(1)
+  await settledFrames(page)
+  const emit = (...events: string[]) => page.evaluate(types => {
+    for (const detail of types) window.dispatchEvent(new CustomEvent('test-stream', { detail }))
+  }, events)
+  return { state, emit }
+}
+
+for (const width of [1280, 390]) {
+  test(`task result wakes on a burst or reconnect at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const { state, emit } = await pendingDemand(page)
+    await page.clock.fastForward(3000)
+    await settledFrames(page)
+    expect(state.reads).toBe(1)
+    state.complete = true
+    if (width === 390) await emit('error', 'open')
+    else await emit('changed', 'changed', 'changed')
+    const dialog = page.getByRole('dialog', { name: 'YH-MERGED · 货物明细', exact: true })
+    await expect(dialog).toContainText('暂无对应货物', { timeout: 1200 })
+    await expect.poll(() => state.acknowledged).toBe(true)
+    expect(state.reads).toBe(2)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+}
+
+test('task result is recovered when an online stream misses the event', async ({ page }) => {
+  const { state } = await pendingDemand(page)
+  state.complete = true
+  await page.clock.fastForward(15100)
+  await expect.poll(() => state.acknowledged).toBe(true)
+  expect(state.reads).toBe(2)
+})
+
+test('task result polling resumes offline and stops on close and store change', async ({ page }) => {
+  const { state, emit } = await pendingDemand(page)
+  await emit('error')
+  await page.clock.fastForward(1600)
+  await expect.poll(() => state.reads).toBe(2)
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  await selectStore(page, '22')
+  await expect(demandRows(page)).toHaveCount(1)
+  state.complete = true
+  await emit('open', 'changed')
+  await page.clock.fastForward(16000)
+  await settledFrames(page)
+  expect(state.reads).toBe(2)
+  expect(state.acknowledged).toBe(false)
+  await expect(page.getByRole('dialog')).not.toBeVisible()
+})
+
 test('a failed task refreshes system messages even without a live event stream', async ({ page }) => {
   await setup(page)
   const taskId = '306a9a86-ae60-47d2-88e3-dbdea3a7989d'

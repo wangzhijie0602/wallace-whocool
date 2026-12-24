@@ -17,6 +17,7 @@
     "playwright.mysql.config.ts",
     "tests/mysql/**/*.ts",
     "tests/e2e/**/*.ts",
+    "src/api/task-results.ts",
     "src/types/**/*.ts",
     "src/utils/inventory-calculator.ts",
     "src/utils/exact-quantity.ts",

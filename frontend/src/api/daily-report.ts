@@ -15,7 +15,7 @@ export interface DailyReport {
   notice: string
 }
 
-/** 同店同日复用后台任务，只有显式更新或上次失败才重跑。取消轮询不取消后台任务。 */
+/** 同店同日复用后台任务，只有显式更新或上次失败才重跑。停止等待不取消后台任务。 */
 export function dailyReport(accountId: number, day: string, refresh: boolean, signal: AbortSignal) {
   return backgroundPost<DailyReport>(`/manyibao-accounts/${accountId}/ai/daily`, null, {
     params: { day, refresh }, signal,

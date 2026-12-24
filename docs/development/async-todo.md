@@ -2,12 +2,27 @@
 
 > 文中 PostgreSQL 版本号与验证结果为历史记录。当前使用 MySQL 8.4，执行方式见[后端说明](../../backend/README.md)。
 
-基线为 v2.6.1。按原评审编号追踪，P0 优先。完成并验证一个小步骤就将前面的 `[ ]` 改成 `[x]`。全部子项通过后再勾选大项，在该项下记录验证方式。涉及页面时，验收包括桌面和手机视口。
+最初评审基线为 v2.6.1，当前按 v3.1.0 的 MySQL 版本核对。按原评审编号追踪，P0 优先。完成并验证一个小步骤就将前面的 `[ ]` 改成 `[x]`。全部子项通过后再勾选大项，在该项下记录验证方式。涉及页面时，验收包括桌面和手机视口。
+
+## v3.1.0 核对记录
+
+以下结果来自代码核对，保留历史验收记录。已有部分实现的项目，仍需完成其余要求和验证才能勾选。
+
+| 编号 | 已有实现与剩余工作 |
+| --- | --- |
+| 01、01.1、02 | 已保留队列并发、租约恢复、MyBatis 访问和按账号限速。当前任务验证使用 MySQL 隔离表集。 |
+| 03、14 | 3.1.0 的铃铛订阅用户级 SSE，业务页面每 1.5 秒查结果。03 复用该连接并保留补查。后端已有独立发送线程池和有界队列，服务端信号合并见 14。 |
+| 04、05 | 腌制查询仍按日循环。要货和报废按页查询，再按选中 ID 提交汇总，日期范围后台分页校验仍待实现。 |
+| 06–08 | 要货已批量读取选中单据，报废逐单读取详情。盘点获取明细与创建台账仍是两次请求。 |
+| 09–11 | 工时上传的写事务仍包含计算。前端导出尚未使用 Worker，任务回执去重不等于计算结果缓存。 |
+| 12、13 | 列表翻页和司机 PDF 下载仍由页面发起并等待响应，需测量后确定优化方案。 |
+| 15–17 | 用户与角色加载、账号维护后的列表和门店刷新均为串行，选择器仍逐页取完整账号。 |
+| 18–20 | 部分单价计算已有批次处理，仍需核对写入次数。配方逐行写入，CSRF 仍在每次写请求前独立获取。 |
 
 ## P0 · 调度与长任务
 
 - [x] **01 后台任务队列并发调度**
-  - [x] 保留 PostgreSQL 队列、同账号运行唯一索引、提交去重以及每账号 8 个活动任务上限。
+  - [x] 保留数据库任务队列、同账号运行唯一索引、提交去重以及每账号 8 个活动任务上限。
   - [x] 将单线程和全局忙碌标记替换为可配置的固定大小线程池，限制内存中的唤醒信号数量。
   - [x] 新任务事务提交后立即唤醒工作线程，保留每秒一次的兜底扫描，处理完继续领取。
   - [x] 按创建时间和 ID 选取各账号队首，跳过正在执行或队首被锁定的账号。
@@ -28,15 +43,15 @@
   | 配置项 | 默认值 | 作用范围 |
   | --- | ---: | --- |
   | `app.background-tasks.workers` | 4 | 每实例工作线程数。设为 1 并重启可恢复单线程执行 |
-  | `app.background-tasks.max-active` | 128 | 同一数据库 schema 的排队与运行任务总数，所有实例应配置一致 |
+  | `app.background-tasks.max-active` | 128 | 同一 MySQL 库的排队与运行任务总数，所有实例应配置一致 |
 
   两项均需正整数。每账号仍最多 8 个活动任务，最多 1 个运行中任务。降低上限不会删除存量任务。满载时先查重复请求，新请求按门店或全局限制返回 `BACKGROUND_QUEUE_FULL` 或 `BACKGROUND_CAPACITY_FULL`，不创建回执。满意堡请求的发送调度见 02。
 
-  **中断处理** 仅对有执行令牌的 `INVENTORY_PAGE` 和 `INVENTORY_SYNC` 恢复一次。仅租约过期触发，普通业务报错、上游限流和明确失败不自动重试。其余过期任务返回 `BACKGROUND_TASK_INTERRUPTED`，重新发起前先确认是否已有历史记录。部署 V67 时避免新旧调度器混跑，旧实例无法识别执行令牌。
+  **中断处理** 仅对有执行令牌的 `INVENTORY_PAGE` 和 `INVENTORY_SYNC` 恢复一次。仅租约过期触发，普通业务报错、上游限流和明确失败不自动重试。其余过期任务返回 `BACKGROUND_TASK_INTERRUPTED`，重新发起前先确认是否已有历史记录。当前任务约束见 MySQL V1，租约索引见 V12。
 
   **监控** Micrometer 的 `background.workers.active/max` 为本实例线程指标。`background.tasks.queued/running/oldest.seconds` 每 30 秒采样共享队列，最早任务等待时长从首次提交计算。积压时输出摘要日志。`background.tasks.capacity` 为配置上限，`background.tasks.rejected/recovered/interrupted` 分别累计本实例全局容量拒绝、重新排队和中断失败次数。保持现有 Actuator 对外暴露范围。
 
-  配置隔离测试库后，在 backend 目录执行 `bash ./gradlew test --tests '*MysqlApplicationTests.background*'` 可复查后台任务用例。2026-12-15 使用 JDK 21、隔离 PostgreSQL 16 与模拟网关执行全量测试，267 项通过，0 失败，0 跳过，含 6 项后台任务测试。两个门店并发争抢最后一个名额时仅受理一个，容量释放后可再次提交。
+  配置隔离测试库后，在 backend 目录执行 `bash ./gradlew integrationTest --tests '*MysqlApplicationTests.background*'` 可复查后台任务用例。2026-12-15 使用 JDK 21、隔离 PostgreSQL 16 与模拟网关执行全量测试，267 项通过，0 失败，0 跳过，含 6 项后台任务测试。两个门店并发争抢最后一个名额时仅受理一个，容量释放后可再次提交。
 
 - [x] **01.1 后端业务数据访问统一使用 MyBatis**
   - [x] 将任务领取、续租、容量检查、状态变更、消息和监控采样迁入 Mapper。
@@ -63,9 +78,15 @@
 
   2026-12-15 在 JDK 21、隔离 PostgreSQL 16 和模拟上游环境中执行 `bash ./gradlew clean build --offline --console=plain`。后端 275 项测试通过，0 失败，0 跳过，含 8 项新增[调度测试](../../backend/src/test/java/com/wallace/whocool/service/ManyibaoRequestSchedulerTests.java)。
 
-- [ ] **03 任务结果即时通知**
-  - [ ] 复用 SSE 连接唤醒等待页面，按权限读取结果，合并重复查询。
-  - [ ] 保留断线轮询和重连补查，验证快速完成、切换门店和关闭页面。
+- [x] **03 任务结果即时通知**
+  - [x] 复用 SSE 连接唤醒等待页面，按权限读取结果，合并重复查询。
+  - [x] 保留断线轮询和重连补查，验证快速完成、切换门店和关闭页面。
+
+  [消息铃铛](../../frontend/src/components/BackgroundTaskBell.vue)沿用当前用户的 SSE 连接。收到任务回执先查一次，避免错过提前到达的完成提示。收到 `changed` 或重新连接后，通过原有结果接口重新校验任务归属和业务权限。提示不含业务数据。
+
+  [结果等待逻辑](../../frontend/src/api/task-results.ts)按任务 ID 共享查询，40 毫秒内的提示合并。查询期间收到提示，若本次仍返回 202，则补查一次。在线时每 15 秒补查，防止服务端队列满载丢失提示。断线时每 1.5 秒轮询。最后一个等待者退出后取消查询，保留后台任务。终态结果不缓存。
+
+  验证通过。在 frontend 目录执行 `vue-tsc -b && vite build` 和 `playwright test task-results.spec.ts demand.spec.ts ai-assistant.spec.ts inventory-overview.spec.ts marinade.spec.ts sales.spec.ts scrap.spec.ts --workers=2`（使用本地 node_modules/.bin）。Chrome 模拟接口回归 164 项全部通过，含 1280px 和 390px 通知验证、提前完成、漏通知、断线重连、切店关闭、共享回执、权限失败与会话清理。
 
 - [ ] **04 腌制消耗逐日查询**
   - [ ] 批量读取历史日期缓存，区分共享命中、缺失日期和当天实时数据。
@@ -114,7 +135,8 @@
   - [ ] 验证文件完整性、超时、权限复核和临时文件清理。
 
 - [ ] **14 SSE 消息发送**
-  - [ ] 隔离慢连接，限制通知队列并合并重复刷新信号。
+  - [x] 隔离慢连接并限制通知队列，见 [BackgroundTaskEvents](../../backend/src/main/java/com/wallace/whocool/service/BackgroundTaskEvents.java) 和 [慢连接测试](../../backend/src/test/java/com/wallace/whocool/service/BackgroundTaskEventsTests.java)。
+  - [ ] 在服务端合并同一订阅尚未发送的重复刷新信号。
   - [ ] 验证断线清理、重连补查和用户隔离。
 
 - [ ] **15 用户管理**

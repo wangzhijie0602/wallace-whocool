@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElPopover } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { acknowledgeViewed, backgroundTasks, taskChangedEvent, taskLabels, taskReadChannel, taskReadEvent, type TaskNotice } from '../api/background-tasks'
+import { acknowledgeViewed, backgroundTasks, taskChangedEvent, taskLabels, taskResults, taskReadChannel, taskReadEvent, type TaskNotice } from '../api/background-tasks'
 import { errorMessage } from '../api/errors'
 import { useManyibaoStore } from '../stores/manyibao'
 
@@ -58,16 +58,33 @@ function refreshVisible() {
   if (!document.hidden) void refresh()
 }
 
+function disconnect() {
+  stream?.close()
+  stream = undefined
+  taskResults.setConnected(false)
+}
+
 function syncSubscription() {
   if (document.hidden) {
-    stream?.close()
-    stream = undefined
+    disconnect()
     return
   }
   void refresh()
   if (!stream && typeof EventSource !== 'undefined') {
-    stream = backgroundTasks.subscribe()
-    stream.addEventListener('changed', refresh)
+    const source = backgroundTasks.subscribe()
+    stream = source
+    // 关闭后的旧连接仍可能有已排队事件，不能影响新会话的等待者。
+    source.addEventListener('open', () => {
+      if (stream === source) taskResults.setConnected(true)
+    })
+    source.addEventListener('error', () => {
+      if (stream === source) taskResults.setConnected(false)
+    })
+    source.addEventListener('changed', () => {
+      if (stream !== source) return
+      taskResults.notify()
+      void refresh()
+    })
   }
 }
 
@@ -114,7 +131,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   controller.abort()
-  stream?.close()
+  disconnect()
+  taskResults.reset()
   window.clearInterval(poll)
   document.removeEventListener('visibilitychange', syncSubscription)
   window.removeEventListener(taskChangedEvent, refresh)

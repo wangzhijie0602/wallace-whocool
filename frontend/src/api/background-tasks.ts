@@ -1,6 +1,7 @@
 import { isAxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import { nextTick } from 'vue'
 import { http } from './http'
+import { createTaskResults } from './task-results'
 
 export const taskLabels = {
   AI_DAILY: '经营日报',
@@ -48,7 +49,7 @@ export const backgroundTasks = {
 type BackgroundRequest = Pick<AxiosRequestConfig, 'timeout' | 'params'> & { signal?: AbortSignal }
 type TaskReceipt = Pick<AxiosResponse, 'headers'> & { taskId?: string }
 
-/** 从轮询结果或历史响应中读取与展示内容绑定的任务 ID。 */
+/** 从任务结果或历史响应中读取与展示内容绑定的任务 ID。 */
 export function receiptId(result: TaskReceipt): string | undefined {
   return result.taskId || result.headers['x-background-task'] || undefined
 }
@@ -85,7 +86,20 @@ export function acknowledgeViewed(receipt: TaskReceipt | string | undefined, sig
   void afterRender()
 }
 
-/** 等待异步任务终态。取消轮询只停止当前页面等待，后台任务继续运行。 */
+/** 与当前用户的消息铃铛共用连接。失败回执也要刷新列表，断线时不能依赖推送。 */
+export const taskResults = createTaskResults(async (id, signal) => {
+  try {
+    const response = await backgroundTasks.result(id, signal)
+    if (!signal.aborted && response.status !== 202) window.dispatchEvent(new Event(taskChangedEvent))
+    return response
+  } catch (error) {
+    if (!signal.aborted && isAxiosError(error) && error.response && receiptId(error.response) === id)
+      window.dispatchEvent(new Event(taskChangedEvent))
+    throw error
+  }
+})
+
+/** 同步响应原样返回。异步响应按回执等待终态，取消页面等待不会取消服务器任务。 */
 export async function backgroundPost<T>(url: string, data: unknown, config: BackgroundRequest = {}) {
   const response = await http.post<T | { taskId: string }>(url, data, {
     ...config, headers: { Prefer: 'respond-async' },
@@ -93,39 +107,6 @@ export async function backgroundPost<T>(url: string, data: unknown, config: Back
   if (response.status !== 202) return { ...response, data: response.data as T }
   const { taskId } = response.data as { taskId: string }
   window.dispatchEvent(new Event(taskChangedEvent))
-  const signal = config.signal
-
-  for (;;) {
-    await waitForPoll(signal)
-    try {
-      const result = await backgroundTasks.result<T>(taskId, signal)
-      if (result.status === 202) continue
-      window.dispatchEvent(new Event(taskChangedEvent))
-      return { ...result, taskId }
-    } catch (error) {
-      // 任务失败带有终态回执，事件流未连接时也要刷新铃铛。
-      if (isAxiosError(error) && error.response && receiptId(error.response) === taskId) {
-        window.dispatchEvent(new Event(taskChangedEvent))
-      }
-      throw error
-    }
-  }
-}
-
-function waitForPoll(signal?: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason)
-      return
-    }
-    const abort = () => {
-      window.clearTimeout(timer)
-      reject(signal?.reason)
-    }
-    const timer = window.setTimeout(() => {
-      signal?.removeEventListener('abort', abort)
-      resolve()
-    }, 1500)
-    signal?.addEventListener('abort', abort, { once: true })
-  })
+  const result = await taskResults.wait<T>(taskId, config.signal)
+  return { ...result, taskId }
 }
