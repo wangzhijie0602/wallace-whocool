@@ -40,12 +40,8 @@ public interface ScrapMapper {
     int delete(@Param("owner") long owner, @Param("account") long account, @Param("id") String id);
 
     /** 仅首次回填明细，返回零时由调用方复查并发写入的原件。 */
-    @Update(databaseId = "mysql", value = """
-            UPDATE scrap_documents SET raw_detail_json=#{raw}, detail_fetched_at=CURRENT_TIMESTAMP(6)
-            WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL
-            """)
     @Update("""
-            UPDATE scrap_documents SET raw_detail_json=CAST(#{raw} AS jsonb), detail_fetched_at=CURRENT_TIMESTAMP
+            UPDATE scrap_documents SET raw_detail_json=#{raw}, detail_fetched_at=CURRENT_TIMESTAMP(6)
             WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL
             """)
     int cache(@Param("owner") long owner, @Param("account") long account, @Param("id") String id, @Param("raw") String raw);

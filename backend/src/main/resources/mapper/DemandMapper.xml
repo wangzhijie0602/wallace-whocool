@@ -13,21 +13,10 @@
                                      deliver_date,supplier_id,supplier_name,bill_type)
         VALUES(#{owner},#{account},#{item.id},#{item.storeId},#{item.storeName},#{item.billNo},#{item.upBillNo},
                #{item.deliverDate},#{item.supplierId},#{item.supplierName},#{item.billType})
-        <choose>
-            <when test="_databaseId == 'mysql'">
-                AS incoming ON DUPLICATE KEY UPDATE
-                store_name=IF(<include refid="sameDocument"/>, incoming.store_name, demand_documents.store_name),
-                supplier_name=IF(<include refid="sameDocument"/>, incoming.supplier_name, demand_documents.supplier_name),
-                bill_type=IF(<include refid="sameDocument"/>, incoming.bill_type, demand_documents.bill_type),
-                listed_at=IF(<include refid="sameDocument"/>, CURRENT_TIMESTAMP(6), demand_documents.listed_at)
-            </when>
-            <otherwise>
-                ON CONFLICT(account_id,remote_id) DO UPDATE SET store_name=EXCLUDED.store_name,
-                    supplier_name=EXCLUDED.supplier_name, bill_type=EXCLUDED.bill_type, listed_at=CURRENT_TIMESTAMP
-                WHERE demand_documents.owner_id=EXCLUDED.owner_id AND demand_documents.store_id=EXCLUDED.store_id
-                    AND demand_documents.bill_no=EXCLUDED.bill_no AND demand_documents.up_bill_no=EXCLUDED.up_bill_no
-                    AND demand_documents.deliver_date=EXCLUDED.deliver_date AND demand_documents.supplier_id=EXCLUDED.supplier_id
-            </otherwise>
-        </choose>
+        AS incoming ON DUPLICATE KEY UPDATE
+        store_name=IF(<include refid="sameDocument"/>, incoming.store_name, demand_documents.store_name),
+        supplier_name=IF(<include refid="sameDocument"/>, incoming.supplier_name, demand_documents.supplier_name),
+        bill_type=IF(<include refid="sameDocument"/>, incoming.bill_type, demand_documents.bill_type),
+        listed_at=IF(<include refid="sameDocument"/>, CURRENT_TIMESTAMP(6), demand_documents.listed_at)
     </insert>
 </mapper>

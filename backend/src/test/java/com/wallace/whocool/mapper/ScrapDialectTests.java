@@ -9,22 +9,11 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.io.Resources;
 import org.junit.jupiter.api.Test;
 
-/** 离线核对报废原件、历史和日报的方言选择。 */
+/** 离线核对报废原件、历史和日报的SQL 生成。 */
 class ScrapDialectTests {
     @Test
-    void postgresKeepsScopedConflictAndJsonb() throws IOException {
-        var config = load(null);
-        assertThat(sql(config, "ScrapMapper.writeBill")).contains("ON CONFLICT", "EXCLUDED.store_id");
-        assertThat(sql(config, "ScrapMapper.cache")).contains("AS jsonb", "raw_detail_json IS NULL");
-        assertThat(sql(config, "ScrapMapper.saveCatalog")).contains("ON CONFLICT", "AS jsonb");
-        assertThat(sql(config, "ScrapRecordMapper.insertRecord")).contains("AS jsonb");
-        assertThat(sql(config, "ScrapRecordMapper.history")).contains("jsonb_path_query_array");
-        assertThat(sql(config, "DailyReportMapper.scrapPeriod")).contains("id::text");
-    }
-
-    @Test
     void mysqlResetsDetailBeforeChangingStatus() throws IOException {
-        var config = load("mysql");
+        var config = load();
         assertThat(sql(config, "ScrapMapper.writeBill")).contains("ON DUPLICATE KEY", "incoming.store_id")
                 .containsSubsequence("raw_detail_json=IF", "detail_fetched_at=IF", "store_name=IF", "status=IF");
         assertThat(sql(config, "ScrapMapper.cache")).contains("raw_detail_json IS NULL").doesNotContain("jsonb");
@@ -34,9 +23,8 @@ class ScrapDialectTests {
         assertThat(sql(config, "DailyReportMapper.scrapPeriod")).contains("CAST(id AS CHAR)");
     }
 
-    private static MybatisConfiguration load(String id) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(id);
         config.addMapper(DailyReportMapper.class);
         for (String path : new String[]{"mapper/ScrapMapper.xml", "mapper/ScrapRecordMapper.xml"}) {
             try (var stream = Resources.getResourceAsStream(path)) {

@@ -10,22 +10,11 @@ import org.apache.ibatis.executor.keygen.Jdbc3KeyGenerator;
 import org.apache.ibatis.io.Resources;
 import org.junit.jupiter.api.Test;
 
-/** 离线检查默认 PostgreSQL 部署和 MySQL 开发库的映射，避免跨方言加载错误。 */
+/** 离线验证要货的范围约束和日期索引条件。 */
 class DemandDialectTests {
     @Test
-    void defaultDialectUsesJsonbAndDateSubtraction() throws IOException {
-        var config = load(null);
-        assertThat(sql(config, "DemandMapper.writeDocument")).contains("ON CONFLICT", "EXCLUDED.supplier_id");
-        assertThat(sql(config, "DemandMapper.cache")).contains("AS jsonb", "raw_detail_json IS NULL");
-        assertThat(sql(config, "DemandRecordMapper.insertRecord")).contains("AS jsonb");
-        assertThat(sql(config, "DemandRecordMapper.previous")).contains("end_date - start_date");
-        assertThat(sql(config, "DemandRecordMapper.history")).contains("jsonb_path_query_array");
-        assertThat(sql(config, "DailyReportMapper.demandPeriod")).contains("id::text");
-    }
-
-    @Test
     void mysqlChecksDocumentScopeAndUsesIndexedSpan() throws IOException {
-        var config = load("mysql");
+        var config = load();
         assertThat(sql(config, "DemandMapper.conversions")).contains("CAST(conversion_factor AS CHAR)");
         assertThat(sql(config, "DemandMapper.writeDocument")).contains("ON DUPLICATE KEY", "incoming.supplier_id");
         assertThat(sql(config, "DemandMapper.cache")).contains("raw_detail_json IS NULL").doesNotContain("jsonb");
@@ -35,9 +24,8 @@ class DemandDialectTests {
         assertThat(sql(config, "DailyReportMapper.demandPeriod")).contains("CAST(id AS CHAR)");
     }
 
-    private static MybatisConfiguration load(String id) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(id);
         config.addMapper(DailyReportMapper.class);
         for (String path : new String[]{"mapper/DemandMapper.xml", "mapper/DemandRecordMapper.xml"}) {
             try (var stream = Resources.getResourceAsStream(path)) {

@@ -14,15 +14,10 @@ public interface ManyibaoProxyMapper {
     ManyibaoProxyBinding find(@Param("account") long account);
 
     /** 账号主键冲突时保留先写入的代理。调用方必须回查实际绑定，不能依赖驱动的影响行数。 */
-    @Insert(databaseId = "mysql", value = """
-        INSERT INTO manyibao_account_proxies(account_id,proxy_host,proxy_port,auth_ciphertext,provider_key)
-        VALUES(#{account},#{binding.host},#{binding.port},#{binding.authCiphertext},#{binding.providerKey})
-        ON DUPLICATE KEY UPDATE account_id=account_id
-        """)
     @Insert("""
         INSERT INTO manyibao_account_proxies(account_id,proxy_host,proxy_port,auth_ciphertext,provider_key)
         VALUES(#{account},#{binding.host},#{binding.port},#{binding.authCiphertext},#{binding.providerKey})
-        ON CONFLICT(account_id) DO NOTHING
+        ON DUPLICATE KEY UPDATE account_id=account_id
         """)
     int bindIfAbsent(@Param("account") long account, @Param("binding") ManyibaoProxyBinding binding);
 

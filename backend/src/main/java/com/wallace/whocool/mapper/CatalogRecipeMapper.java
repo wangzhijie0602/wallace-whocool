@@ -53,12 +53,7 @@ public interface CatalogRecipeMapper {
     @Select("""
         <script>
         SELECT CONCAT('', id) AS id, material_code AS "materialCode", material_name AS "materialName",
-               <choose>
-                   <when test="_databaseId == 'mysql'">
-                       TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(quantity AS CHAR)))
-                   </when>
-                   <otherwise>quantity::text</otherwise>
-               </choose> AS quantity, unit
+               TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(quantity AS CHAR))) AS quantity, unit
         FROM catalog_recipe_details WHERE product_code=#{code} ORDER BY catalog_recipe_details.id
         </script>
         """)
@@ -76,7 +71,7 @@ public interface CatalogRecipeMapper {
         <script>
         UPDATE catalog_recipe_lines
         SET material_code=#{material},quantity=#{quantity}
-        <if test="_databaseId == 'mysql'">, row_version = row_version + 1</if>
+        , row_version = row_version + 1
         WHERE product_code=#{code} AND CONCAT('', id)=#{id}
         </script>
         """)

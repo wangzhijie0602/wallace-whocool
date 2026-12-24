@@ -22,15 +22,10 @@ public interface MarinadeMapper {
         }
     }
 
-    @Insert(databaseId = "mysql", value = """
-        INSERT INTO marinade_sales_records (id, owner_id, account_id, start_date, end_date, saved_at, line_count, name,
-               daily_sales_json)
-        VALUES (#{id}, #{owner}, #{account}, #{start}, #{end}, #{savedAt}, #{lineCount}, #{name}, #{sales})
-        """)
     @Insert("""
         INSERT INTO marinade_sales_records (id, owner_id, account_id, start_date, end_date, saved_at, line_count, name,
                daily_sales_json)
-        VALUES (#{id}, #{owner}, #{account}, #{start}, #{end}, #{savedAt}, #{lineCount}, #{name}, CAST(#{sales} AS jsonb))
+        VALUES (#{id}, #{owner}, #{account}, #{start}, #{end}, #{savedAt}, #{lineCount}, #{name}, #{sales})
         """)
     int create(
             @Param("id") UUID id,
@@ -106,17 +101,12 @@ public interface MarinadeMapper {
      * 调用方先锁定所属账号。同一日期仅首次写入返回 1，重复返回 0。
      * MySQL 的无变化更新也可能返回 1，因此通过左连接排除已缓存的日期。
      */
-    @Insert(databaseId = "mysql", value = """
+    @Insert("""
         INSERT INTO daily_sales_cache (account_id, owner_id, sales_date, rows_json)
         SELECT a.id, a.owner_id, #{date}, #{rows}
         FROM manyibao_accounts a
         LEFT JOIN daily_sales_cache c ON c.account_id=a.id AND c.owner_id=a.owner_id AND c.sales_date=#{date}
         WHERE a.id=#{account} AND a.owner_id=#{owner} AND c.account_id IS NULL
-        """)
-    @Insert("""
-        INSERT INTO daily_sales_cache (account_id, owner_id, sales_date, rows_json)
-        VALUES (#{account}, #{owner}, #{date}, CAST(#{rows} AS jsonb))
-        ON CONFLICT (account_id, owner_id, sales_date) DO NOTHING
         """)
     int cacheDay(
             @Param("account") long account,

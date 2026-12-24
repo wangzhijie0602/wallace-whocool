@@ -12,15 +12,8 @@ import org.junit.jupiter.api.Test;
 /** 离线验证工时计薪和名称版本相互独立，排班更新按用户和版本限定。 */
 class StaffDialectTests {
     @Test
-    void defaultDatabaseKeepsJsonbRates() throws IOException {
-        var config = load(null);
-        assertThat(sql(config, "WorkHoursMapper.saveRates")).contains("hourly_rates=?::jsonb");
-        verifyVersions(config);
-    }
-
-    @Test
-    void mysqlBindsRatesWithoutPostgresCasts() throws IOException {
-        var config = load("mysql");
+    void mysqlBindsRatesWithoutCasts() throws IOException {
+        var config = load();
         assertThat(sql(config, "WorkHoursMapper.saveRates")).contains("hourly_rates=?,").doesNotContain("::jsonb");
         verifyVersions(config);
     }
@@ -36,9 +29,8 @@ class StaffDialectTests {
         assertThat(sql(config, "ScheduleMapper.delete")).contains("owner_id=? AND id=? AND version=?");
     }
 
-    private static MybatisConfiguration load(String databaseId) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(databaseId);
         config.addMapper(ScheduleMapper.class);
         String path = "mapper/WorkHoursMapper.xml";
         try (var stream = Resources.getResourceAsStream(path)) {

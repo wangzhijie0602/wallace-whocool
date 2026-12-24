@@ -11,27 +11,14 @@ import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.SqlCommandType;
 import org.junit.jupiter.api.Test;
 
-/** 离线加载两套映射，避免 MySQL 迁移覆盖原应用使用的 PostgreSQL 语句。 */
+/** 离线验证待完善资料的事务锁和版本控制。 */
 class PendingCatalogDialectTests {
     private static final List<Class<?>> TYPES = List.of(CatalogPendingMapper.class,
             DemandSupplierMapper.class, DemandDeliveryPendingMapper.class, InventoryMaterialSyncMapper.class);
 
     @Test
-    void defaultUsesPostgresLockAndSnapshotFunction() throws IOException {
-        var config = load(null);
-        for (var mapper : TYPES.subList(0, 3)) {
-            var lock = config.getMappedStatement(mapper.getName() + ".lockPending");
-            assertThat(lock.getSqlCommandType()).isEqualTo(SqlCommandType.UPDATE);
-            assertThat(lock.getBoundSql(null).getSql()).contains("LOCK TABLE catalog_pending_items");
-        }
-        assertThat(sql(config, InventoryMaterialSyncMapper.class, "synchronize")).contains("sync_inventory_materials");
-        assertThat(sql(config, MaterialMatchMapper.class, "draft")).contains("xmin");
-        assertThat(sql(config, CatalogPendingMapper.class, "list")).contains("ILIKE", "xmin");
-    }
-
-    @Test
     void mysqlUsesSharedLockAndExplicitVersions() throws IOException {
-        var config = load("mysql");
+        var config = load();
         for (var mapper : TYPES.subList(0, 3)) {
             var lock = config.getMappedStatement(mapper.getName() + ".lockPending");
             assertThat(lock.getSqlCommandType()).isEqualTo(SqlCommandType.SELECT);
@@ -49,9 +36,8 @@ class PendingCatalogDialectTests {
                 .getBoundSql(Map.of("target", "")).getSql();
     }
 
-    private static MybatisConfiguration load(String databaseId) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(databaseId);
         config.addMapper(MaterialMatchMapper.class);
         for (var mapper : TYPES) {
             var path = "mapper/" + mapper.getSimpleName() + ".xml";

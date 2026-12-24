@@ -27,52 +27,37 @@ public interface AiConversationMapper {
     record Snapshot(String recordId, long version, String facts) { }
 
     String VISIBLE = " FROM ai_conversations WHERE owner_id=#{scope.owner} AND account_id=#{scope.account}"
-            + " AND module=#{scope.module} AND updated_at > CURRENT_TIMESTAMP - INTERVAL '30 days'";
-    String SNAPSHOT = "SELECT coalesce(ledger_id, marinade_id::text,sales_id,scrap_id::text,demand_id::text), record_version, facts::text"
-            + VISIBLE + " AND id=#{id}";
-    String MYSQL_VISIBLE = " FROM ai_conversations WHERE owner_id=#{scope.owner} AND account_id=#{scope.account}"
             + " AND module=#{scope.module} AND updated_at > CURRENT_TIMESTAMP(6) - INTERVAL 30 DAY";
-    String MYSQL_RECORD = "COALESCE(ledger_id,CONVERT(marinade_id USING utf8mb4),sales_id,"
+    String RECORD = "COALESCE(ledger_id,CONVERT(marinade_id USING utf8mb4),sales_id,"
             + "CAST(scrap_id AS CHAR),CAST(demand_id AS CHAR))";
-    String MYSQL_SNAPSHOT = "SELECT " + MYSQL_RECORD + ",record_version,facts" + MYSQL_VISIBLE + " AND id=#{id}";
+    String SNAPSHOT = "SELECT " + RECORD + ",record_version,facts" + VISIBLE + " AND id=#{id}";
     String TURNS = "SELECT question,answer,status,created_at FROM ai_messages WHERE conversation_id=#{id}";
 
-    @Insert(databaseId = "mysql", value = """
-            INSERT INTO ai_conversations(id,owner_id,account_id,module,ledger_id,marinade_id,sales_id,scrap_id,demand_id,record_version,facts)
-            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{sales},#{scrap},#{demand},#{version},CAST(#{facts} AS JSON))
-            """)
     @Insert("""
             INSERT INTO ai_conversations(id,owner_id,account_id,module,ledger_id,marinade_id,sales_id,scrap_id,demand_id,record_version,facts)
-            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{sales},#{scrap},#{demand},#{version},CAST(#{facts} AS jsonb))
+            VALUES (#{id},#{scope.owner},#{scope.account},#{scope.module},#{ledger},#{marinade},#{sales},#{scrap},#{demand},#{version},CAST(#{facts} AS JSON))
             """)
     void create(@Param("scope") Scope scope, @Param("id") UUID id, @Param("ledger") String ledger,
                 @Param("marinade") UUID marinade, @Param("sales") String sales, @Param("scrap") Long scrap,
                 @Param("demand") Long demand,
                 @Param("version") long version, @Param("facts") String facts);
 
-    @Select(databaseId = "mysql", value = "SELECT count(*)" + MYSQL_VISIBLE)
     @Select("SELECT count(*)" + VISIBLE)
     long count(@Param("scope") Scope scope);
 
-    @Select(databaseId = "mysql", value = "SELECT id," + MYSQL_RECORD
+    @Select("SELECT id," + RECORD
             + ",record_version,facts->>'$.topic' AS topic,facts->>'$.period' AS period,"
-            + "(SELECT status FROM ai_messages WHERE conversation_id=ai_conversations.id ORDER BY id DESC LIMIT 1),"
-            + "updated_at" + MYSQL_VISIBLE + " ORDER BY updated_at DESC,id DESC LIMIT #{size} OFFSET #{offset}")
-    @Select("SELECT id,coalesce(ledger_id,marinade_id::text,sales_id,scrap_id::text,demand_id::text),record_version,facts->>'topic' AS topic,facts->>'period' AS period,"
             + "(SELECT status FROM ai_messages WHERE conversation_id=ai_conversations.id ORDER BY id DESC LIMIT 1),"
             + "updated_at" + VISIBLE + " ORDER BY updated_at DESC,id DESC LIMIT #{size} OFFSET #{offset}")
     List<Summary> page(@Param("scope") Scope scope, @Param("size") int size, @Param("offset") long offset);
 
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
-    @Select(databaseId = "mysql", value = MYSQL_SNAPSHOT + " FOR UPDATE")
     @Select(SNAPSHOT + " FOR UPDATE")
     Snapshot lock(@Param("scope") Scope scope, @Param("id") UUID id);
 
-    @Select(databaseId = "mysql", value = MYSQL_SNAPSHOT)
     @Select(SNAPSHOT)
     Snapshot find(@Param("scope") Scope scope, @Param("id") UUID id);
 
-    @Delete(databaseId = "mysql", value = "DELETE" + MYSQL_VISIBLE + " AND id=#{id}")
     @Delete("DELETE" + VISIBLE + " AND id=#{id}")
     int delete(@Param("scope") Scope scope, @Param("id") UUID id);
 
@@ -100,17 +85,12 @@ public interface AiConversationMapper {
     int finish(@Param("id") UUID id, @Param("message") long message,
                @Param("status") String status, @Param("answer") String answer);
 
-    @Update(databaseId = "mysql", value = """
+    @Update("""
             UPDATE ai_messages SET status='FAILED',answer='生成中断，请重新分析。'
             WHERE status='RUNNING' AND created_at < CURRENT_TIMESTAMP(6) - INTERVAL 5 MINUTE
             """)
-    @Update("""
-            UPDATE ai_messages SET status='FAILED',answer='生成中断，请重新分析。'
-            WHERE status='RUNNING' AND created_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'
-            """)
     int interruptStale();
 
-    @Delete(databaseId = "mysql", value = "DELETE FROM ai_conversations WHERE updated_at <= CURRENT_TIMESTAMP(6) - INTERVAL 30 DAY")
-    @Delete("DELETE FROM ai_conversations WHERE updated_at <= CURRENT_TIMESTAMP - INTERVAL '30 days'")
+    @Delete("DELETE FROM ai_conversations WHERE updated_at <= CURRENT_TIMESTAMP(6) - INTERVAL 30 DAY")
     int purge();
 }

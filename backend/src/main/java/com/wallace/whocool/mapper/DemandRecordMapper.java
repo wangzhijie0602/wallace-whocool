@@ -42,23 +42,15 @@ public interface DemandRecordMapper {
         }
     }
 
-    String ANALYSIS = "SELECT version,start_date,end_date,(snapshot->'summary')::text FROM demand_records "
-            + "WHERE owner_id=#{owner} AND account_id=#{account} ";
-
-    String MYSQL_ANALYSIS = "SELECT version,start_date,end_date,JSON_EXTRACT(snapshot,'$.summary') AS summary "
+    String ANALYSIS = "SELECT version,start_date,end_date,JSON_EXTRACT(snapshot,'$.summary') AS summary "
             + "FROM demand_records WHERE owner_id=#{owner} AND account_id=#{account} ";
 
-    @Select(databaseId = "mysql", value = MYSQL_ANALYSIS + "AND id=#{id}")
     @Select(ANALYSIS + "AND id=#{id}")
     AnalysisRow analysis(@Param("owner") long owner, @Param("account") long account, @Param("id") long id);
 
     /** 配送日期不连续，取早于本期且跨度相同的最近一份，重复保存按时间和主键降序取一份。 */
-    @Select(databaseId = "mysql", value = MYSQL_ANALYSIS + """
-            AND end_date < #{start} AND period_days = #{days}
-            ORDER BY end_date DESC, saved_at DESC, id DESC LIMIT 1
-            """)
     @Select(ANALYSIS + """
-            AND end_date < #{start} AND end_date - start_date = #{days}
+            AND end_date < #{start} AND period_days = #{days}
             ORDER BY end_date DESC, saved_at DESC, id DESC LIMIT 1
             """)
     AnalysisRow previous(@Param("owner") long owner, @Param("account") long account,

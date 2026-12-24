@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.InventoryMaterialSyncMapper">
-    <select id="synchronize" resultType="java.lang.Integer" affectData="true" flushCache="true" useCache="false">
-        SELECT sync_inventory_materials(CAST(#{snapshot} AS jsonb))
-    </select>
 
     <sql id="fillUnit">
         NULLIF(TRIM(catalog_materials.standard_unit), '') IS NULL AND incoming.next_unit IS NOT NULL
@@ -11,7 +8,7 @@
 
     <!-- 同一编码仅有一个非空名称时才采用。单位冲突时允许新建物料，但不推断标准单位。
          两个来源并发补入同一编码时保留先写入的非空单位。赋值顺序必须确保最后才修改单位。 -->
-    <insert id="synchronize" databaseId="mysql">
+    <insert id="synchronize">
         INSERT INTO catalog_materials (code, name, standard_unit)
         SELECT incoming.item_code, incoming.item_name, incoming.next_unit
         FROM (

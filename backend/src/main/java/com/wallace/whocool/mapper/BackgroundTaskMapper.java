@@ -13,17 +13,11 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface BackgroundTaskMapper {
-    @Select(databaseId = "mysql", value = """
+    @Select(value = """
         SELECT id FROM background_tasks
         WHERE owner_id=#{owner} AND account_id=#{account} AND kind=#{kind} AND request=CAST(#{payload} AS JSON)
             AND status IN ('QUEUED','RUNNING')
         ORDER BY created_at,id LIMIT 1
-        """)
-    @Select("""
-        SELECT id FROM background_tasks
-        WHERE owner_id=#{owner} AND account_id=#{account} AND kind=#{kind} AND request=CAST(#{payload} AS jsonb)
-            AND status IN ('QUEUED', 'RUNNING')
-        ORDER BY created_at LIMIT 1
         """)
     UUID activeId(
             @Param("owner") long owner,
@@ -34,15 +28,10 @@ public interface BackgroundTaskMapper {
     record DailyTask(UUID id, String status) { }
 
     /** 在门店锁内串行复用回执，并与过期清理、执行结束互斥。 */
-    @Select(databaseId = "mysql", value = """
-            SELECT id, status FROM background_tasks
-            WHERE owner_id=#{owner} AND account_id=#{account} AND kind='AI_DAILY'
-                AND daily_key=JSON_UNQUOTE(#{payload}) FOR UPDATE
-            """, affectData = true)
     @Select(value = """
             SELECT id, status FROM background_tasks
             WHERE owner_id=#{owner} AND account_id=#{account} AND kind='AI_DAILY'
-                AND request=CAST(#{payload} AS jsonb) FOR UPDATE
+                AND daily_key=JSON_UNQUOTE(#{payload}) FOR UPDATE
             """, affectData = true)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     DailyTask dailyTask(@Param("owner") long owner, @Param("account") long account, @Param("payload") String payload);
@@ -60,23 +49,18 @@ public interface BackgroundTaskMapper {
     Integer activeCount(@Param("account") long account);
 
     /** 同一事务内的总量检查和插入共用该锁，禁止从缓存复用锁查询。 */
-    @Select(databaseId = "mysql", value = """
+    @Select(value = """
             SELECT 1 FROM application_locks WHERE lock_name='background_tasks.capacity' FOR UPDATE
             """, affectData = true)
-    @Select(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtext(current_schema()), hashtext('background_tasks.capacity'))", affectData = true)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     Integer lockCapacity();
 
     @Select("SELECT count(*) FROM background_tasks WHERE status IN ('QUEUED','RUNNING')")
     Integer totalActive();
 
-    @Insert(databaseId = "mysql", value = """
-        INSERT INTO background_tasks(id, owner_id, account_id, kind, request)
-        VALUES (#{id}, #{owner}, #{account}, #{kind}, CAST(#{payload} AS JSON))
-        """)
     @Insert("""
         INSERT INTO background_tasks(id, owner_id, account_id, kind, request)
-        VALUES (#{id}, #{owner}, #{account}, #{kind}, CAST(#{payload} AS jsonb))
+        VALUES (#{id}, #{owner}, #{account}, #{kind}, CAST(#{payload} AS JSON))
         """)
     int submit(
             @Param("id") UUID id,
@@ -112,7 +96,7 @@ public interface BackgroundTaskMapper {
             @Param("reference") String reference,
             @Param("snapshot") String snapshot);
 
-    @Select("""
+    @Select(value = """
         SELECT id, execution_token, owner_id, account_id, kind, request, status,
                result, result_ref, COALESCE(error_status,0), error_code, error_message
         FROM background_tasks
@@ -145,8 +129,7 @@ public interface BackgroundTaskMapper {
     /** 仅更新本事务已锁定的过期行，调用方不得传空集合。 */
     int finishExpired(@Param("ids") List<UUID> ids, @Param("retry") boolean retry);
 
-    @Delete(databaseId = "mysql", value = "DELETE FROM background_tasks WHERE finished_at < CURRENT_TIMESTAMP(6) - INTERVAL 14 DAY")
-    @Delete("DELETE FROM background_tasks WHERE finished_at < CURRENT_TIMESTAMP(6) - INTERVAL '14 days'")
+    @Delete("DELETE FROM background_tasks WHERE finished_at < CURRENT_TIMESTAMP(6) - INTERVAL 14 DAY")
     int expire();
 
     @Select(value = """
