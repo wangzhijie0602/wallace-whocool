@@ -4,23 +4,13 @@
     <insert id="insertRecord" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
         INSERT INTO scrap_records(owner_id, account_id, start_date, end_date, name, order_count, line_count, snapshot)
         VALUES (#{owner}, #{account}, #{start}, #{end}, #{name}, #{orders}, #{lines},
-        <choose>
-            <when test="_databaseId == 'mysql'">#{snapshot}</when>
-            <otherwise>CAST(#{snapshot} AS jsonb)</otherwise>
-        </choose>)
+        #{snapshot})
     </insert>
 
     <!-- 只取报废日数组，统一在服务层去重倒序，避免聚合字符串被长度上限截断。 -->
     <sql id="historyColumns">
         id, name, version, saved_at, start_date, end_date, order_count, line_count,
-        <choose>
-            <when test="_databaseId == 'mysql'">
-                COALESCE(JSON_EXTRACT(snapshot, '$.sources[*].info.billDate'), JSON_ARRAY())
-            </when>
-            <otherwise>
-                jsonb_path_query_array(snapshot, '$.sources[*].info.billDate')::text
-            </otherwise>
-        </choose> AS dates
+        COALESCE(JSON_EXTRACT(snapshot, '$.sources[*].info.billDate'), JSON_ARRAY()) AS dates
     </sql>
 
     <select id="list" resultType="com.wallace.whocool.mapper.ScrapRecordMapper$History">

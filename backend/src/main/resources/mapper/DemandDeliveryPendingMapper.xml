@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.DemandDeliveryPendingMapper">
     <!-- V5 事务锁内复查正式资料与待办。依赖真实插入行数统计新增数，重复项不做空更新。 -->
-    <insert id="stage" databaseId="mysql">
+    <insert id="stage">
         INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields)
         SELECT 'catalog_delivery_options',
             JSON_OBJECT('delivery_code', #{code}, 'delivery_unit', #{unit}),
@@ -23,35 +23,6 @@
         LEFT JOIN catalog_pending_items pending ON pending.target_table = 'catalog_delivery_options'
             AND pending.data->>'$.delivery_code' = #{code} AND pending.data->>'$.delivery_unit' = #{unit}
         WHERE existing.id IS NULL AND pending.id IS NULL
-    </insert>
-
-    <insert id="stage">
-        INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields)
-        SELECT 'catalog_delivery_options',
-            jsonb_build_object('delivery_code',item.code,'delivery_unit',item.unit),
-            jsonb_build_object('delivery_code',item.code,'delivery_name',item.name,
-                'specification',item.specification,'delivery_unit',item.unit,
-                'material_code',material.code,'conversion_factor',NULL,
-                'conversion_unit',NULLIF(btrim(material.standard_unit),'')),
-            CASE WHEN material.code IS NULL
-                     THEN '["material_code","conversion_factor","conversion_unit"]'::jsonb
-                 WHEN NULLIF(btrim(material.standard_unit),'') IS NULL
-                     THEN '["conversion_factor","conversion_unit"]'::jsonb
-                 ELSE '["conversion_factor"]'::jsonb END
-        FROM (VALUES (CAST(#{code} AS text),CAST(#{name} AS text),CAST(#{specification} AS text),CAST(#{unit} AS text)))
-            AS item(code,name,specification,unit)
-        LEFT JOIN LATERAL (
-            SELECT min(material_code) AS material_code
-            FROM catalog_delivery_options WHERE delivery_code=item.code
-            HAVING count(DISTINCT material_code)=1
-        ) AS mapped ON true
-        LEFT JOIN catalog_materials material ON material.code=mapped.material_code
-        WHERE NOT EXISTS(SELECT 1 FROM catalog_delivery_options existing
-                WHERE existing.delivery_code=item.code AND existing.delivery_unit=item.unit)
-            AND NOT EXISTS(SELECT 1 FROM catalog_pending_items p
-                WHERE p.target_table='catalog_delivery_options'
-                AND p.data->>'delivery_code'=item.code AND p.data->>'delivery_unit'=item.unit)
-        ON CONFLICT(target_table,record_key) DO NOTHING
     </insert>
 
 </mapper>

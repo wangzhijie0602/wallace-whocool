@@ -1,13 +1,13 @@
 import { defineConfig } from '@playwright/test'
 
-// 后端随机端口由 mysqlBrowserTest 传入，禁止复用本地已启动的前端和远程 API。
+// 后端随机端口由 browserTest 传入，禁止复用本地已启动的前端和远程 API。
 const device = process.env.BROWSER_DEVICE
 if (device !== 'desktop' && device !== 'mobile') {
-  throw new Error('请从 backend 运行 ./gradlew mysqlBrowserTest')
+  throw new Error('请从 backend 运行 ./gradlew browserTest')
 }
 const port = Number(process.env.BROWSER_BACKEND_PORT)
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !process.env.BROWSER_WORKBOOK) {
-  throw new Error('请从 backend 运行 ./gradlew mysqlBrowserTest')
+  throw new Error('请从 backend 运行 ./gradlew browserTest')
 }
 const baseURL = 'http://127.0.0.1:15174'
 

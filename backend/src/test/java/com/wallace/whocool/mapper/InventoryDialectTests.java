@@ -9,20 +9,11 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.io.Resources;
 import org.junit.jupiter.api.Test;
 
-/** 不连接数据库，检查两套方言实际生成的 SQL，避免新语法进入原有部署。 */
+/** 离线检查盘点精度和备注更新条件。 */
 class InventoryDialectTests {
     @Test
-    void originalDialectRetainsJsonbAndScopedUpsert() throws IOException {
-        var config = load(null);
-        assertThat(sql(config, "writeDocument")).contains("ON CONFLICT", "EXCLUDED.store_id");
-        assertThat(sql(config, "ledger")).contains("TO_CHAR").doesNotContain("DATE_FORMAT");
-        assertThat(sql(config, "saveLedger")).contains("AS jsonb", "remarks_json=");
-        assertThat(cacheSql(config)).contains("ON CONFLICT", "jsonb");
-    }
-
-    @Test
     void mysqlBindsDecimalTextAndOnlyUpdatesSuppliedRemarks() throws IOException {
-        var config = load("mysql");
+        var config = load();
         assertThat(sql(config, "writeDocument")).contains("ON DUPLICATE KEY", "inventory_documents.store_id");
         assertThat(sql(config, "ledger")).contains("DATE_FORMAT").doesNotContain("TO_CHAR");
         assertThat(sql(config, "saveLedger")).contains("remarks_json=", "version=version+1").doesNotContain("jsonb");
@@ -43,9 +34,8 @@ class InventoryDialectTests {
                 .getBoundSql(Map.of()).getSql();
     }
 
-    private static MybatisConfiguration load(String id) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(id);
         config.addMapper(ManyibaoBusinessCacheMapper.class);
         String path = "mapper/InventoryMapper.xml";
         try (var stream = Resources.getResourceAsStream(path)) {

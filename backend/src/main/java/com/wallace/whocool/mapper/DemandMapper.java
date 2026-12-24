@@ -28,27 +28,24 @@ public interface DemandMapper {
     int writeDocument(@Param("owner") long owner,@Param("account") long account,@Param("item") DemandModels.Delivery item);
 
     /** 明细为首次命中快照，后续并发写入不能覆盖它。 */
-    @Update(databaseId = "mysql", value = """
+    @Update("""
             UPDATE demand_documents SET raw_detail_json=#{raw}, detail_fetched_at=CURRENT_TIMESTAMP(6)
             WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL
             """)
-    @Update("UPDATE demand_documents SET raw_detail_json=CAST(#{raw} AS jsonb),detail_fetched_at=CURRENT_TIMESTAMP WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id} AND raw_detail_json IS NULL")
     int cache(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("raw") String raw);
 
-    @Update(databaseId = "mysql", value = """
+    @Update("""
             UPDATE demand_documents SET raw_list_json=#{raw}
             WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id}
             """)
-    @Update("UPDATE demand_documents SET raw_list_json=CAST(#{raw} AS jsonb) WHERE owner_id=#{owner} AND account_id=#{account} AND remote_id=#{id}")
     int saveRawList(@Param("owner") long owner,@Param("account") long account,@Param("id") String id,@Param("raw") String raw);
 
     /** 去掉 MySQL 定点列补齐的尾零，避免倍率相乘后库存数量字符串多出 20 位小数。 */
-    @Select(databaseId = "mysql", value = """
+    @Select("""
             SELECT delivery_code, material_code, material_name, standard_unit, delivery_unit,
                    TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(conversion_factor AS CHAR))) AS conversion_factor,
                    conversion_unit
             FROM catalog_delivery_conversions
             """)
-    @Select("SELECT delivery_code,material_code,material_name,standard_unit,delivery_unit,conversion_factor,conversion_unit FROM catalog_delivery_conversions")
     List<DemandModels.Conversion> conversions();
 }

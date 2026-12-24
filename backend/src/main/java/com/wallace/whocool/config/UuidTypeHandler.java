@@ -9,17 +9,13 @@ import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 import org.springframework.stereotype.Component;
 
-/** MySQL 的 CHAR(36) 按字符串绑定，PostgreSQL 保留原生 UUID。历史执行令牌允许为空。 */
+/** MySQL 的 CHAR(36) 按字符串绑定。历史执行令牌允许为空。 */
 @Component
 public class UuidTypeHandler extends BaseTypeHandler<UUID> {
     @Override
     public void setNonNullParameter(PreparedStatement statement, int index, UUID value, JdbcType jdbcType)
             throws SQLException {
-        if ("MySQL".equals(statement.getConnection().getMetaData().getDatabaseProductName())) {
-            statement.setString(index, value.toString());
-        } else {
-            statement.setObject(index, value);
-        }
+        statement.setString(index, value.toString());
     }
 
     @Override
@@ -34,7 +30,7 @@ public class UuidTypeHandler extends BaseTypeHandler<UUID> {
 
     @Override
     public UUID getNullableResult(CallableStatement statement, int index) throws SQLException {
-        return statement.getObject(index, UUID.class);
+        return parse(statement.getString(index));
     }
 
     private static UUID parse(String value) throws SQLException {

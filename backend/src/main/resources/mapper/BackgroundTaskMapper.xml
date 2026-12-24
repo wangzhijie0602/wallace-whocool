@@ -1,16 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.BackgroundTaskMapper">
-    <sql id="jsonType" databaseId="mysql">JSON</sql>
-    <sql id="jsonType">jsonb</sql>
-    <sql id="leaseEnd" databaseId="mysql">CURRENT_TIMESTAMP(6) + INTERVAL 3 MINUTE</sql>
-    <sql id="leaseEnd">CURRENT_TIMESTAMP(6) + INTERVAL '3 minutes'</sql>
-    <sql id="cutoff" databaseId="mysql">CURRENT_TIMESTAMP(6) - INTERVAL 14 DAY</sql>
-    <sql id="cutoff">CURRENT_TIMESTAMP(6) - INTERVAL '14 days'</sql>
-    <sql id="textId" databaseId="mysql">CONVERT(id USING utf8mb4) COLLATE utf8mb4_0900_bin</sql>
-    <sql id="textId">id::text</sql>
-    <sql id="month" databaseId="mysql">DATE_FORMAT(inventory_date + INTERVAL 1 MONTH, '%Y-%m')</sql>
-    <sql id="month">to_char(inventory_date + interval '1 month','YYYY-MM')</sql>
+    <sql id="jsonType">JSON</sql>
+    <sql id="leaseEnd">CURRENT_TIMESTAMP(6) + INTERVAL 3 MINUTE</sql>
+    <sql id="cutoff">CURRENT_TIMESTAMP(6) - INTERVAL 14 DAY</sql>
+    <sql id="textId">CONVERT(id USING utf8mb4) COLLATE utf8mb4_0900_bin</sql>
+    <sql id="month">DATE_FORMAT(inventory_date + INTERVAL 1 MONTH, '%Y-%m')</sql>
 
     <select id="ledgerReceipt" resultType="string">
         SELECT CASE WHEN read_at IS NULL THEN <include refid="textId"/> ELSE '' END FROM background_tasks
@@ -32,15 +27,9 @@
     <select id="notices" resultType="com.wallace.whocool.service.BackgroundTaskService$Notice">
         WITH entries AS (
             SELECT <include refid="textId"/> AS id, owner_id, account_id, kind, status, created_at, finished_at, read_at, error_message,
-                CASE WHEN kind='INVENTORY_DETAIL' THEN <choose>
-                    <when test="_databaseId == 'mysql'">CAST(JSON_UNQUOTE(request) AS SIGNED)</when>
-                    <otherwise>CAST(request AS bigint)</otherwise>
-                </choose> END AS document_id,
+                CASE WHEN kind='INVENTORY_DETAIL' THEN CAST(JSON_UNQUOTE(request) AS SIGNED) END AS document_id,
                 ledger_id, ledger.name AS ledger_name,
-                <choose>
-                    <when test="_databaseId == 'mysql'">daily_key</when>
-                    <otherwise>CASE WHEN kind='AI_DAILY' THEN request #>> '{}' END</otherwise>
-                </choose> AS business_day
+                daily_key AS business_day
             FROM background_tasks task
             LEFT JOIN LATERAL (
                 SELECT coalesce(name,concat(source_store_name, ' ', <include refid="month"/>, ' 盘点台账 · ', left(id,8))) AS name FROM inventory_ledgers

@@ -1,5 +1,7 @@
 # 待完善资料
 
+> 文中 PostgreSQL 版本号与验证结果为历史记录。当前使用 MySQL 8.4，执行方式见[后端说明](../../backend/README.md)。
+
 ## 物料智能匹配
 
 [操作说明](ai-analysis.md#物料智能匹配)。只对 `catalog_delivery_options` 类型的待完善记录开放。配送编码、名称或单位缺失时需先手工核对。

@@ -32,7 +32,10 @@ def check(task, minimum):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true", help="同时检查桌面和移动端联调报告")
+    parser.add_argument("--database", action="store_true", help="检查独立库迁移、并发和 HTTP 验证")
     args = parser.parse_args()
-    check("mysqlIntegrationTest", MINIMUM_TESTS)
+    if args.database:
+        check("databaseCheck", {"com.wallace.whocool.migration.DatabaseChecks": 5})
+    check("integrationTest", MINIMUM_TESTS)
     if args.browser:
-        check("mysqlBrowserTest", {"com.wallace.whocool.MysqlApplicationTests": 2})
+        check("browserTest", {"com.wallace.whocool.MysqlApplicationTests": 2})

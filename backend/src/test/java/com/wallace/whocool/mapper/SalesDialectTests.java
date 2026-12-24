@@ -10,22 +10,16 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.io.Resources;
 import org.junit.jupiter.api.Test;
 
-/** 两种数据库只补录新编码，不用销售原件覆盖已经维护的商品。 */
+/** 只补录新编码，不用销售原件覆盖已经维护的商品。 */
 class SalesDialectTests {
     @Test
-    void defaultDialectIgnoresOnlyProductCodeConflicts() throws IOException {
-        assertThat(insertSql(null)).contains("ON CONFLICT(code) DO NOTHING").doesNotContain("DUPLICATE KEY");
-    }
-
-    @Test
     void mysqlKeepsExistingProductAndDoesNotSuppressInvalidRows() throws IOException {
-        assertThat(insertSql("mysql")).contains("ON DUPLICATE KEY UPDATE code=catalog_products.code")
+        assertThat(insertSql()).contains("ON DUPLICATE KEY UPDATE code=catalog_products.code")
                 .doesNotContain("IGNORE", "ON CONFLICT", "name=", "status=");
     }
 
-    private static String insertSql(String databaseId) throws IOException {
+    private static String insertSql() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(databaseId);
         String path = "mapper/SalesRecordMapper.xml";
         try (var stream = Resources.getResourceAsStream(path)) {
             new XMLMapperBuilder(stream, config, path, config.getSqlFragments()).parse();

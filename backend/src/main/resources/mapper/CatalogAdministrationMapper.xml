@@ -11,10 +11,7 @@
         <where>
             <if test="pattern != null">
                 <foreach collection="table.fields" item="field" open="(" close=")" separator=" OR ">
-                    <choose>
-                        <when test="_databaseId == 'mysql'">LOWER(CAST(${field.name} AS CHAR)) LIKE LOWER(#{pattern})</when>
-                        <otherwise>COALESCE(${field.name}::text,'') ILIKE #{pattern}</otherwise>
-                    </choose> ESCAPE '!'
+                    LOWER(CAST(${field.name} AS CHAR)) LIKE LOWER(#{pattern}) ESCAPE '!'
                 </foreach>
             </if>
             <if test="status != ''">AND status=#{status}</if>
@@ -24,15 +21,9 @@
     <sql id="identity">
         WHERE
         <foreach collection="table.keys" item="key" separator=" AND ">
-            <choose>
-                <when test="_databaseId == 'mysql'">${key} &lt;=> #{keys[${key}]}</when>
-                <otherwise>${key}::text IS NOT DISTINCT FROM #{keys[${key}]}</otherwise>
-            </choose>
+            ${key} &lt;=> #{keys[${key}]}
         </foreach>
-        <choose>
-            <when test="_databaseId == 'mysql'">AND row_version=#{version}</when>
-            <otherwise>AND xmin::text=#{version}</otherwise>
-        </choose>
+        AND row_version=#{version}
     </sql>
 
     <select id="count" resultType="_long">
@@ -44,20 +35,17 @@
         <foreach collection="table.fields" item="field" separator=",">
             <choose>
                 <!-- 与配方详情保持一致，固定精度的补零不能进入下一次提交。 -->
-                <when test="_databaseId == 'mysql' and field.type == 'decimal'">
+                <when test="field.type == 'decimal'">
                     TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(${field.name} AS CHAR))) AS ${field.name}
                 </when>
-                <when test="_databaseId == 'mysql'">CAST(${field.name} AS CHAR) AS ${field.name}</when>
-                <otherwise>${field.name}::text AS ${field.name}</otherwise>
+                <otherwise>CAST(${field.name} AS CHAR) AS ${field.name}</otherwise>
             </choose>
         </foreach>,
         <choose>
-            <when test="_databaseId == 'mysql' and table.name == 'catalog_products'">
+            <when test="table.name == 'catalog_products'">
                 version, status_override, CAST(recipe_line_count AS CHAR) AS recipe_line_count, recipe_summary
             </when>
-            <when test="_databaseId == 'mysql'">CAST(row_version AS CHAR) AS version</when>
-            <when test="table.name == 'catalog_products'">version::text,status_override,recipe_line_count::text,recipe_summary</when>
-            <otherwise>xmin::text AS version</otherwise>
+            <otherwise>CAST(row_version AS CHAR) AS version</otherwise>
         </choose>
         <include refid="source"/>
         ORDER BY <foreach collection="table.keys" item="key" separator=",">${key}</foreach>
@@ -74,14 +62,12 @@
     <update id="update">
         UPDATE ${table.name} SET
         <!-- MySQL 按从左到右的顺序赋值，先用旧单位判定是否清除价格，再写新单位。 -->
-        <if test="_databaseId == 'mysql'">
-            <if test="table.name == 'catalog_materials' and values.containsKey('standard_unit')">
-                unit_price = IF(standard_unit &lt;=> #{values.standard_unit}, unit_price, NULL),
-                unit_price_date = IF(standard_unit &lt;=> #{values.standard_unit}, unit_price_date, NULL),
-                unit_price_observed_at = IF(standard_unit &lt;=> #{values.standard_unit}, unit_price_observed_at, NULL),
-            </if>
-            row_version = row_version + 1,
+        <if test="table.name == 'catalog_materials' and values.containsKey('standard_unit')">
+            unit_price = IF(standard_unit &lt;=> #{values.standard_unit}, unit_price, NULL),
+            unit_price_date = IF(standard_unit &lt;=> #{values.standard_unit}, unit_price_date, NULL),
+            unit_price_observed_at = IF(standard_unit &lt;=> #{values.standard_unit}, unit_price_observed_at, NULL),
         </if>
+        row_version = row_version + 1,
         <foreach collection="values" index="column" item="value" separator=",">${column}=#{value}</foreach>
         <include refid="identity"/>
     </update>

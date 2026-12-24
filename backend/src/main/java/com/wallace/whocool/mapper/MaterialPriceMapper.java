@@ -23,7 +23,7 @@ public interface MaterialPriceMapper {
     @Update("""
         <script>
         UPDATE catalog_materials SET unit_price=#{value},unit_price_date=#{day},unit_price_observed_at=#{observedAt}
-        <if test="_databaseId == 'mysql'">, row_version = row_version + 1</if>
+        , row_version = row_version + 1
         WHERE code=#{code} AND standard_unit=#{unit} AND (unit_price IS NULL OR unit_price_date IS NULL
             OR (unit_price_date,unit_price_observed_at) &lt; (#{day},#{observedAt}))
         </script>

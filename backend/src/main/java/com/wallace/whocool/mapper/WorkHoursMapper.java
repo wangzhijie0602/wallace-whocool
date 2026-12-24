@@ -54,15 +54,9 @@ public interface WorkHoursMapper {
     DetailRow detail(@Param("owner") long owner, @Param("id") String id);
 
     /** 时薪和补贴共用计薪版本，独立于名称版本。MySQL 由 JSON 列校验绑定的数组。 */
-    @Update(databaseId = "mysql", value = """
-        UPDATE work_hours_records
-        SET hourly_rates=#{rates},subsidy_standard=#{subsidy},hourly_rates_version=hourly_rates_version+1,
-               updated_at=#{now}
-        WHERE owner_id=#{owner} AND id=#{id} AND hourly_rates_version=#{version}
-        """)
     @Update("""
         UPDATE work_hours_records
-        SET hourly_rates=#{rates}::jsonb,subsidy_standard=#{subsidy},hourly_rates_version=hourly_rates_version+1,
+        SET hourly_rates=#{rates},subsidy_standard=#{subsidy},hourly_rates_version=hourly_rates_version+1,
                updated_at=#{now}
         WHERE owner_id=#{owner} AND id=#{id} AND hourly_rates_version=#{version}
         """)

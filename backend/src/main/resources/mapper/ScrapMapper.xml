@@ -3,20 +3,11 @@
 <mapper namespace="com.wallace.whocool.mapper.ScrapMapper">
     <insert id="saveCatalog">
         INSERT INTO scrap_catalogs(owner_id,account_id,raw_response_json)
-        <choose>
-            <when test="_databaseId == 'mysql'">
-                VALUES(#{owner},#{account},#{raw}) AS incoming
-                ON DUPLICATE KEY UPDATE
-                    raw_response_json=IF(scrap_catalogs.owner_id=incoming.owner_id,
-                        incoming.raw_response_json, scrap_catalogs.raw_response_json),
-                    fetched_at=IF(scrap_catalogs.owner_id=incoming.owner_id, CURRENT_TIMESTAMP(6), scrap_catalogs.fetched_at)
-            </when>
-            <otherwise>
-                VALUES(#{owner},#{account},CAST(#{raw} AS jsonb))
-                ON CONFLICT(account_id) DO UPDATE SET raw_response_json=EXCLUDED.raw_response_json,
-                    fetched_at=CURRENT_TIMESTAMP WHERE scrap_catalogs.owner_id=EXCLUDED.owner_id
-            </otherwise>
-        </choose>
+        VALUES(#{owner},#{account},#{raw}) AS incoming
+        ON DUPLICATE KEY UPDATE
+            raw_response_json=IF(scrap_catalogs.owner_id=incoming.owner_id,
+                incoming.raw_response_json, scrap_catalogs.raw_response_json),
+            fetched_at=IF(scrap_catalogs.owner_id=incoming.owner_id, CURRENT_TIMESTAMP(6), scrap_catalogs.fetched_at)
     </insert>
 
     <sql id="sameBill">
@@ -32,29 +23,14 @@
         INSERT INTO scrap_documents(owner_id,account_id,remote_id,store_id,store_name,bill_no,bill_date,status,reason,amount)
         VALUES(#{owner},#{account},#{bill.id},#{bill.storeId},#{bill.storeName},#{bill.billNo},#{bill.billDate},
                #{bill.status},#{bill.reason},#{bill.amount})
-        <choose>
-            <when test="_databaseId == 'mysql'">
-                AS incoming ON DUPLICATE KEY UPDATE
-                <!-- MySQL 按赋值顺序执行，先根据旧审批状态和店名同时清空原件及时间。 -->
-                raw_detail_json=IF(<include refid="refresh"/>, NULL, scrap_documents.raw_detail_json),
-                detail_fetched_at=IF(<include refid="refresh"/>, NULL, scrap_documents.detail_fetched_at),
-                store_name=IF(<include refid="sameBill"/>, incoming.store_name, scrap_documents.store_name),
-                status=IF(<include refid="sameBill"/>, incoming.status, scrap_documents.status),
-                reason=IF(<include refid="sameBill"/>, incoming.reason, scrap_documents.reason),
-                amount=IF(<include refid="sameBill"/>, incoming.amount, scrap_documents.amount),
-                listed_at=IF(<include refid="sameBill"/>, CURRENT_TIMESTAMP(6), scrap_documents.listed_at)
-            </when>
-            <otherwise>
-                ON CONFLICT(account_id,remote_id) DO UPDATE SET
-                    raw_detail_json=CASE WHEN (scrap_documents.status,scrap_documents.store_name) =
-                        (EXCLUDED.status,EXCLUDED.store_name) THEN scrap_documents.raw_detail_json END,
-                    detail_fetched_at=CASE WHEN (scrap_documents.status,scrap_documents.store_name) =
-                        (EXCLUDED.status,EXCLUDED.store_name) THEN scrap_documents.detail_fetched_at END,
-                    store_name=EXCLUDED.store_name,status=EXCLUDED.status,reason=EXCLUDED.reason,
-                    amount=EXCLUDED.amount,listed_at=CURRENT_TIMESTAMP
-                WHERE scrap_documents.owner_id=EXCLUDED.owner_id AND scrap_documents.store_id=EXCLUDED.store_id
-                    AND scrap_documents.bill_no=EXCLUDED.bill_no AND scrap_documents.bill_date=EXCLUDED.bill_date
-            </otherwise>
-        </choose>
+        AS incoming ON DUPLICATE KEY UPDATE
+        <!-- MySQL 按赋值顺序执行，先根据旧审批状态和店名同时清空原件及时间。 -->
+        raw_detail_json=IF(<include refid="refresh"/>, NULL, scrap_documents.raw_detail_json),
+        detail_fetched_at=IF(<include refid="refresh"/>, NULL, scrap_documents.detail_fetched_at),
+        store_name=IF(<include refid="sameBill"/>, incoming.store_name, scrap_documents.store_name),
+        status=IF(<include refid="sameBill"/>, incoming.status, scrap_documents.status),
+        reason=IF(<include refid="sameBill"/>, incoming.reason, scrap_documents.reason),
+        amount=IF(<include refid="sameBill"/>, incoming.amount, scrap_documents.amount),
+        listed_at=IF(<include refid="sameBill"/>, CURRENT_TIMESTAMP(6), scrap_documents.listed_at)
     </insert>
 </mapper>

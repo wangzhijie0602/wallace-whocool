@@ -10,11 +10,11 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.io.Resources;
 import org.junit.jupiter.api.Test;
 
-/** 同时验证应用使用的 MyBatis-Plus 对注解方言和动态 XML 的选择。 */
+/** 验证 MyBatis-Plus 注解和动态 XML 生成的 MySQL 语句。 */
 class AiDialectTests {
     @Test
     void mysqlUsesNativeJsonAndCalendarDays() throws IOException {
-        var db = load("mysql");
+        var db = load();
         assertThat(sql(db, "AiConversationMapper.page")).contains("$.topic", "INTERVAL 30 DAY");
         assertThat(sql(db, "AiConversationMapper.create")).contains("AS JSON");
         assertThat(sql(db, "AiConversationMapper.interruptStale")).contains("INTERVAL 5 MINUTE");
@@ -25,20 +25,8 @@ class AiDialectTests {
         assertThat(sql(db, "OperatingAlertMapper.change")).contains("AS JSON");
     }
 
-    @Test
-    void defaultKeepsPostgresSyntax() throws IOException {
-        var db = load(null);
-        assertThat(sql(db, "AiConversationMapper.page")).contains("facts->>'topic'", "INTERVAL '30 days'");
-        assertThat(sql(db, "AiConversationMapper.create")).contains("AS jsonb");
-        assertThat(sql(db, "AiUsageMapper.recover")).contains("INTERVAL '5 minutes'");
-        assertThat(sql(db, "BusinessActionMapper.lock")).contains("clock_timestamp()", "FOR UPDATE");
-        assertThat(sql(db, "OperatingAlertMapper.previous")).contains("end_date-start_date");
-        assertThat(sql(db, "OperatingAlertMapper.ledgers")).contains("DISTINCT ON");
-    }
-
-    private static MybatisConfiguration load(String dialect) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var db = new MybatisConfiguration();
-        db.setDatabaseId(dialect);
         db.getTypeHandlerRegistry().register(new UuidTypeHandler());
         db.addMapper(AiConversationMapper.class);
         db.addMapper(AiUsageMapper.class);

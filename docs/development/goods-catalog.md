@@ -1,5 +1,7 @@
 # 货物基础数据库
 
+> 文中 PostgreSQL 版本号与验证结果为历史记录。当前使用 MySQL 8.4，执行方式见[后端说明](../../backend/README.md)。
+
 要货功能首先建立共享货物资料。来源为 `E:\root\Documents\codex\hls月盘\database.xlsx`，原文件只读，不修改；数据库沿用项目 PostgreSQL。V7 建表，V8 导入固定快照，其他环境启动后由 Flyway 自动执行一次。
 
 [智能要货建议](ai-analysis.md#智能要货建议)使用当前配方和配送规格计算整包数量。销售期间由门店选择，安全库存、现存和在途按本次试算填写，不写回共享货物资料。
@@ -155,19 +157,11 @@ ORDER BY source_row;
 
 商品表明确标记的9个“未记录明细”商品检查继续保留。数据库 `catalog_import_issues` 反映当前剩余检查；[导入报告](../data/goods-catalog-import.json) 和原始 Excel 行快照仍保留初次导入情况，未改写为修正后的值。
 
-## 重新提取与更新
+## 来源文件与新库
 
-`scripts/import-goods-catalog.py` 只在开发时读取 Excel，需 `openpyxl`；Java 服务运行、Flyway 部署和后续查询无需 Python，也不需要源 Excel 文件。
+`scripts/import-goods-catalog.py` 面向历史工作簿和旧版表结构，生成的 SQL 不能直接放入 MySQL 迁移目录。新库需按当前资料模型录入或单独审查导入方案。业务验证见[后端集成测试](../../backend/README.md)。
 
-```powershell
-python scripts/import-goods-catalog.py 'E:\root\Documents\codex\hls月盘\database.xlsx' `
-  --output backend/src/main/resources/db/migration/V8__seed_goods_catalog.sql `
-  --report docs/data/goods-catalog-import.json
-```
-
-同一来源重复提取会得到一致结果；脚本拒绝覆盖内容不同的既有输出文件。已执行的 V7/V8 不允许修改。以后更新 Excel 时应先生成临时报告并审查差异，再增加新的增量迁移，明确更新、停用和新增规则，避免重复导入或覆盖人工修订。
-
-## 验证
+## 历史验证记录
 
 V15 已实际应用到当前 `public` schema。三张导入辅助表及旧供应商表名已不存在，货物业务保留319个商品、132种物料、425条配方、94条配送、301条供应商物料。迁移前后对14张业务表进行完整内容指纹核对，改名外的数据全部一致；会话表不参与内容指纹核对。1项完整数据库升级测试、3项真实HTTP管理测试通过，0失败、0跳过；12项页面测试、前端类型检查及前后端构建通过。本地后端已更新且健康检查为 UP。
 
@@ -182,5 +176,3 @@ V10 已应用到当前数据库，商品、物料表中上述两列的剩余数�
 同日真实 PostgreSQL 隔离迁移测试通过（1 项，0 失败、0 跳过）；原有无需数据库的后端测试也已运行通过。重新执行提取脚本得到相同导入内容，源 Excel 的 SHA-256 保持 `63e52572b168c30dbd8c57ee42f9d4708a0e2dc5eb2114d490e5ba3e6f78d4fe`。
 
 `GoodsCatalogMigrationTests` 在随机独立 PostgreSQL schema 中从 V6 升级，核对全部结构化记录与原始行、编码前导零、小数用量、配方状态、多规格配送、原始公式保留、单位差异、外键/数量约束、既有台账和账号保持一致，以及重复迁移不重复导入。测试完成只清理自己创建的 schema。
-
-运行方式沿用后端测试：提供 `TEST_DATABASE_URL`、`TEST_DATABASE_USERNAME`、`TEST_DATABASE_PASSWORD` 后在 `backend/` 目录运行 `.\gradlew.bat test --tests com.wallace.whocool.GoodsCatalogMigrationTests`。未配置数据库时此测试会跳过，不能视为验证通过。

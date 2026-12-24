@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.gradle \
     && grep -q '^BOOT-INF/lib/mysql-connector-j-' /tmp/boot-entries \
     && grep -q '^BOOT-INF/lib/flyway-mysql-' /tmp/boot-entries \
     && grep -q '^BOOT-INF/classes/db/mysql/V1__' /tmp/boot-entries \
-    && ! grep -Eq '^BOOT-INF/(classes/db/migration/|lib/(postgresql-|flyway-database-postgresql-))' /tmp/boot-entries
+    && grep -q '^BOOT-INF/classes/db/mysql/V13__' /tmp/boot-entries
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 ARG APP_VERSION=local

@@ -39,7 +39,7 @@ public interface OperatingAlertMapper {
             @Param("before") LocalDate before, @Param("span") Long span);
 
     /** 每个来源盘点月仅保留日期最新、最后更新的一份台账。 */
-    @Select(databaseId = "mysql", value = """
+    @Select("""
             SELECT id, inventory_date AS start_date, inventory_date AS end_date FROM (
                 SELECT id, inventory_date, ROW_NUMBER() OVER (PARTITION BY EXTRACT(YEAR_MONTH FROM inventory_date)
                     ORDER BY inventory_date DESC, updated_at DESC, id DESC) AS position_in_month
@@ -50,17 +50,6 @@ public interface OperatingAlertMapper {
                       ORDER BY inventory_date DESC, updated_at DESC, id DESC LIMIT 1
                   )
             ) ranked WHERE position_in_month=1 ORDER BY inventory_date DESC LIMIT 5
-            """)
-    @Select("""
-            SELECT DISTINCT ON (date_trunc('month', inventory_date::timestamp)) id,
-                   inventory_date AS start_date, inventory_date AS end_date
-            FROM inventory_ledgers WHERE owner_id=#{owner} AND account_id=#{account} AND inventory_date < #{today}
-              AND source_store_id = (
-                  SELECT source_store_id FROM inventory_ledgers
-                  WHERE owner_id=#{owner} AND account_id=#{account} AND inventory_date < #{today}
-                  ORDER BY inventory_date DESC, updated_at DESC, id DESC LIMIT 1
-              )
-            ORDER BY date_trunc('month', inventory_date::timestamp) DESC, inventory_date DESC, updated_at DESC, id DESC LIMIT 5
             """)
     List<Period> ledgers(@Param("owner") long owner, @Param("account") long account, @Param("today") LocalDate today);
 
@@ -75,27 +64,17 @@ public interface OperatingAlertMapper {
     @Select(SELECT + " AND id=#{id}")
     Row find(@Param("owner") long owner, @Param("account") long account, @Param("id") UUID id);
 
-    @Insert(databaseId = "mysql", value = """
+    @Insert("""
             INSERT INTO ai_operating_alerts(id,owner_id,account_id,module,item_key,state,first_day,last_day,direction,evidence)
             VALUES (#{row.id},#{owner},#{account},#{row.module},#{row.itemKey},#{row.state},#{row.firstDay},
                     #{row.lastDay},#{row.direction},CAST(#{row.evidence} AS JSON))
             """)
-    @Insert("""
-            INSERT INTO ai_operating_alerts(id,owner_id,account_id,module,item_key,state,first_day,last_day,direction,evidence)
-            VALUES (#{row.id},#{owner},#{account},#{row.module},#{row.itemKey},#{row.state},#{row.firstDay},
-                    #{row.lastDay},#{row.direction},CAST(#{row.evidence} AS jsonb))
-            """)
     void insert(@Param("owner") long owner, @Param("account") long account, @Param("row") Row row);
 
     /** 版本不一致时不覆盖另一窗口的误报操作。 */
-    @Update(databaseId = "mysql", value = """
-            UPDATE ai_operating_alerts SET state=#{row.state},first_day=#{row.firstDay},last_day=#{row.lastDay},
-                direction=#{row.direction},evidence=CAST(#{row.evidence} AS JSON),version=version+1
-            WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{row.id} AND version=#{previous}
-            """)
     @Update("""
             UPDATE ai_operating_alerts SET state=#{row.state},first_day=#{row.firstDay},last_day=#{row.lastDay},
-                direction=#{row.direction},evidence=CAST(#{row.evidence} AS jsonb),version=version+1
+                direction=#{row.direction},evidence=CAST(#{row.evidence} AS JSON),version=version+1
             WHERE owner_id=#{owner} AND account_id=#{account} AND id=#{row.id} AND version=#{previous}
             """)
     int change(@Param("owner") long owner, @Param("account") long account, @Param("row") Row row,

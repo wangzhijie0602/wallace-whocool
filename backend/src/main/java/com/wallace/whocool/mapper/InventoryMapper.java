@@ -43,15 +43,12 @@ public interface InventoryMapper {
     InventoryDocument writtenDocument(@Param("owner") long owner, @Param("account") long account,
             @Param("item") InventoryModels.Summary item);
 
-    @Update(databaseId = "mysql", value = "UPDATE inventory_documents SET raw_detail_json=#{raw},"
+    @Update("UPDATE inventory_documents SET raw_detail_json=#{raw},"
             + " org_code=#{org}, detail_fetched_at=CURRENT_TIMESTAMP(6)" + SCOPE + " AND id=#{id}")
-    @Update("UPDATE inventory_documents SET raw_detail_json=CAST(#{raw} AS jsonb),"
-            + " org_code=#{org}, detail_fetched_at=CURRENT_TIMESTAMP" + SCOPE + " AND id=#{id}")
     int saveRawDetail(@Param("owner") long owner, @Param("account") long account, @Param("id") long id,
             @Param("org") String org, @Param("raw") String raw);
 
-    @Update(databaseId = "mysql", value = "UPDATE inventory_documents SET raw_list_json=#{raw}" + SCOPE + " AND id=#{id}")
-    @Update("UPDATE inventory_documents SET raw_list_json=CAST(#{raw} AS jsonb)" + SCOPE + " AND id=#{id}")
+    @Update("UPDATE inventory_documents SET raw_list_json=#{raw}" + SCOPE + " AND id=#{id}")
     int saveRawList(@Param("owner") long owner, @Param("account") long account,
             @Param("id") long id, @Param("raw") String raw);
 

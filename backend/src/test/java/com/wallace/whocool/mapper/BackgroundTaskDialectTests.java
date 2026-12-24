@@ -13,25 +13,15 @@ import org.junit.jupiter.api.Test;
 class BackgroundTaskDialectTests {
     @Test
     void mysqlUsesRowLocksAndNativeJson() throws IOException {
-        var config = load("mysql");
+        var config = load();
         assertThat(sql(config, "lockCapacity")).contains("application_locks", "FOR UPDATE");
         assertThat(sql(config, "start")).contains("INTERVAL 3 MINUTE");
         assertThat(sql(config, "succeed")).contains("AS JSON", "lease_until >= CURRENT_TIMESTAMP");
         assertThat(sql(config, "activeId")).contains("AS JSON");
     }
 
-    @Test
-    void defaultKeepsPostgresDialect() throws IOException {
-        var config = load(null);
-        assertThat(sql(config, "lockCapacity")).contains("pg_advisory_xact_lock");
-        assertThat(sql(config, "start")).contains("INTERVAL '3 minutes'");
-        assertThat(sql(config, "succeed")).contains("AS jsonb", "lease_until >= CURRENT_TIMESTAMP");
-        assertThat(sql(config, "activeId")).contains("AS jsonb");
-    }
-
-    private static MybatisConfiguration load(String databaseId) throws IOException {
+    private static MybatisConfiguration load() throws IOException {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(databaseId);
         config.getTypeHandlerRegistry().register(new UuidTypeHandler());
         String path = "mapper/BackgroundTaskMapper.xml";
         try (var stream = Resources.getResourceAsStream(path)) {

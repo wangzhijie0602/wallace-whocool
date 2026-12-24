@@ -48,14 +48,14 @@ DATABASE_PASSWORD='replace-with-your-database-password'
 
 Compose 已配置 `host.docker.internal:host-gateway`。容器内的 `localhost` 指向容器自身。宿主机 MySQL 应允许来自实际 Docker 网段的连接，仅向所需网段开放端口。远程开发库使用对应主机名。应用账号仅需目标库的迁移和业务权限，包括表、索引、外键、视图及 Flyway 历史表。连接默认要求 TLS，统一使用 UTC 和 READ COMMITTED。需要校验证书和主机名时，在可信证书配置完毕后使用 `sslMode=VERIFY_IDENTITY`。
 
-**切换数据库前先备份并演练恢复。** 此版本仅打包 MySQL 驱动和 `db/mysql` 下的迁移。不要沿用 PostgreSQL JDBC 地址或复制旧库的 Flyway 历史表。空库启动不会复制账号、门店数据、台账和货物资料。导入、核对及回退演练完成前保留原库、旧镜像及其配置，不切换线上流量。
+**升级前先备份并演练恢复。** 支持从 3.0.0 的 MySQL V13 基线升级。空库启动不会复制旧账号、门店、台账和货物资料。旧版 PostgreSQL 库不能直接接入，从 3.1.0 起不再支持从 2.8.0 跨库升级。
 
 ## 本地独立 MySQL 开发环境
 
 从源码在独立工作目录运行。复制 `.env.example` 为 `.env.dev` 并限制读写权限，填写专用的普通账号 `DATABASE_USERNAME`、`DATABASE_PASSWORD`、独立的 `MYSQL_DEV_ROOT_PASSWORD`、测试加密密钥和代理配置。不要复制线上凭据。建议将 `IMAGE_TAG` 设为 `local-dev`，避免本地构建覆盖已有版本标签。开发配置固定使用 `mysql:3306/wallace-whocool-dev`，禁用外部模型，HTTP 会话默认不要求 HTTPS。
 
 ```sh
-export COMPOSE_FILE=docker-compose.yml:docker-compose.mysql-dev.yml
+export COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml
 docker compose --env-file .env.dev config --quiet
 docker compose --env-file .env.dev up -d --build --wait --wait-timeout 240
 curl --fail http://127.0.0.1:3000/api/actuator/health

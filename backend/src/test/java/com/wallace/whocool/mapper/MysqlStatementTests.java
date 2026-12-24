@@ -14,7 +14,7 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
-/** 不连接数据库，逐条检查 MySQL 方言实际渲染的 SQL，允许默认 PostgreSQL 分支保留。 */
+/** 不连接数据库，逐条检查 MySQL 方言实际渲染的 SQL。 */
 class MysqlStatementTests {
     private static final Pattern POSTGRES = Pattern.compile(
             "(?i)::[a-z]|\\b(ILIKE|jsonb\\w*|xmin|pg_\\w+|date_trunc|clock_timestamp|unnest|array_agg|"
@@ -25,7 +25,6 @@ class MysqlStatementTests {
     @Test
     void allMysqlStatementsUseCompatibleSyntax() throws Exception {
         var db = new MybatisConfiguration();
-        db.setDatabaseId("mysql");
         db.getTypeHandlerRegistry().register(new UuidTypeHandler());
         var resources = new PathMatchingResourcePatternResolver();
         for (var resource : resources.getResources("classpath*:mapper/*.xml")) {

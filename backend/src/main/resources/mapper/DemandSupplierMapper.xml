@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.wallace.whocool.mapper.DemandSupplierMapper">
-    <insert id="stage" databaseId="mysql">
+    <insert id="stage">
         INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,source_json)
         SELECT 'catalog_supplier_materials', JSON_OBJECT('manyibao_material_id', item.material_id),
             JSON_OBJECT('manyibao_material_id', item.material_id, 'material_name', #{name},
@@ -17,7 +17,7 @@
     </insert>
 
     <!-- 每批已按配送编码去重。按正式表快照列出空字段，重复上报保留原始来源与草稿。 -->
-    <insert id="stageDelivery" databaseId="mysql">
+    <insert id="stageDelivery">
         INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,action,base_version,source_json)
         SELECT 'catalog_delivery_suppliers', JSON_OBJECT('delivery_code', d.code),
             JSON_OBJECT('delivery_code', d.code, 'material_name', d.material_name, 'supplier_name', d.supplier_name,
@@ -44,45 +44,6 @@
         LEFT JOIN catalog_pending_items p ON p.target_table = 'catalog_delivery_suppliers'
             AND p.data->>'$.delivery_code' = d.code
         WHERE JSON_LENGTH(d.missing) > 0 AND p.id IS NULL
-    </insert>
-
-    <insert id="stage">
-        INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,source_json)
-        SELECT 'catalog_supplier_materials',jsonb_build_object('manyibao_material_id',CAST(#{id} AS text)),
-            jsonb_build_object('manyibao_material_id',CAST(#{id} AS text),'material_name',CAST(#{name} AS text),
-              'supplier_name',NULLIF(CAST(#{supplier} AS text),''),'contact_phone',NULL,'storage_condition',NULL),
-            '["contact_phone","storage_condition"]'::jsonb,
-            jsonb_build_object('type','demand_supplier','storeName',CAST(#{store} AS text),'date',CAST(#{date} AS text),'billNo',CAST(#{bill} AS text))
-        WHERE NOT EXISTS(SELECT 1 FROM catalog_supplier_materials WHERE manyibao_material_id=#{id})
-          AND NOT EXISTS(SELECT 1 FROM catalog_delivery_supplier_aliases WHERE manyibao_material_id=#{id})
-          AND NOT EXISTS(SELECT 1 FROM catalog_pending_items WHERE target_table='catalog_supplier_materials' AND data->>'manyibao_material_id'=#{id})
-        ON CONFLICT(target_table,record_key) DO NOTHING
-    </insert>
-
-    <insert id="stageDelivery">
-        INSERT INTO catalog_pending_items(target_table,record_key,data,missing_fields,action,base_version,source_json)
-        SELECT 'catalog_delivery_suppliers',jsonb_build_object('delivery_code',item.code),
-            jsonb_build_object('delivery_code',item.code,'material_name',COALESCE(s.material_name,item.name),
-                'supplier_name',s.supplier_name,'contact_phone',s.contact_phone,'storage_condition',s.storage_condition),
-            to_jsonb(missing.fields),
-            CASE WHEN s.delivery_code IS NULL THEN 'create' ELSE 'update' END,s.xmin::text,
-            jsonb_build_object('type','demand_delivery_supplier','storeName',item.store,
-                'date',item.delivery_date,'billNo',item.bill)
-        FROM (VALUES
-            <foreach collection="rows" item="row" separator=",">
-                (#{row.code}, #{row.name}, #{row.store}, #{row.date}, #{row.bill})
-            </foreach>
-        ) AS item(code,name,store,delivery_date,bill)
-        LEFT JOIN catalog_delivery_suppliers s ON s.delivery_code=item.code
-        CROSS JOIN LATERAL (
-            SELECT array_remove(ARRAY[
-                CASE WHEN COALESCE(s.supplier_name,'') !~ '[^[:space:]]' THEN 'supplier_name' END,
-                CASE WHEN COALESCE(s.contact_phone,'') !~ '[^[:space:]]' THEN 'contact_phone' END,
-                CASE WHEN COALESCE(s.storage_condition,'') !~ '[^[:space:]]' THEN 'storage_condition' END
-            ],NULL) AS fields
-        ) missing
-        WHERE cardinality(missing.fields)>0
-        ON CONFLICT(target_table,record_key) DO NOTHING
     </insert>
 
 </mapper>

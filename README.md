@@ -39,7 +39,7 @@
 
 项目版本统一见根目录 [VERSION](VERSION)，精简盘点台账和工时详情页的顶部导航，保留品牌、门店选择和账号菜单；继续支持共享门店选择、员工排班和台账管理。
 
-应用默认使用 MySQL 8.4，部署方式见 [Docker Compose 部署](docs/development/deployment.md)。已实现登录和角色权限管理，公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
+应用仅支持 MySQL 8.4，最低升级基线为 3.0.0（Flyway V13），部署方式见 [Docker Compose 部署](docs/development/deployment.md)。已实现登录和角色权限管理，公开注册已关闭，新账号由具备权限的管理员创建，详见 [后端说明](backend/README.md) 与 [前端说明](frontend/README.md)。
 
 本版用户模块包含个人主页、账号自助维护、管理员创建/重置密码/封禁/删除用户，以及受保护的内置超级管理员，见 [用户模块说明与验证状态](docs/development/user-module.md)。
 
@@ -47,7 +47,7 @@
 
 新增盘点与网页台账：由 Java 服务端获取满意堡盘点单和明细，在网页单元格中填写、计算并保存台账；每个满意堡账号的数据独立，详见 [盘点模块](docs/development/inventory.md)。
 
-盘点台账和腌制消耗支持[AI 分析](docs/development/ai-analysis.md)。未配置 DeepSeek 时仍可查看本地统计。开发进度见 [AI 待办清单](docs/development/ai-todo.md)。
+盘点台账和腌制消耗支持[AI 分析](docs/development/ai-analysis.md)。未配置 DeepSeek 时仍可查看本地统计。开发进度见 [AI 开发记录清单](docs/development/ai-todo.md)。
 
 新增要货货单工作区：进入后按满意堡账号实时查询，支持按类型归类、筛选、刷新、多选货物汇总和数据库永久明细缓存，见 [要货货单](docs/development/demand.md)。
 
@@ -59,7 +59,7 @@
 
 新增单页排班管理：员工姓名固定右侧，每人一条时间轴，支持拖动安排多个时段、跨周期复制当天时段、批量安排工作与休息、检查跨夜冲突、统计计划工时，并支持发布与撤回，见 [排班管理](docs/development/scheduling.md)。
 
-要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，PostgreSQL 历史数据来源为 `database.xlsx`，MySQL 新库需另行导入业务资料，详见 [货物数据库](docs/development/goods-catalog.md)。
+要货功能的货物基础数据库已补充商品、物料、配方、配送换算与供应商台账，MySQL 新库需另行导入业务资料，详见 [货物数据库](docs/development/goods-catalog.md)。
 
 接口和人工审查 入口见 [API 文档](docs/api/identity-and-access.md) 与 [账号权限设计](docs/architecture/identity-and-access.md)。
 

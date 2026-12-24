@@ -7,10 +7,7 @@
             (#{product.code},#{product.name})
         </foreach>
         <!-- 商品仅以编码唯一。重复时保持原名称、状态和配方，不忽略其他约束错误。 -->
-        <choose>
-            <when test="_databaseId == 'mysql'">ON DUPLICATE KEY UPDATE code=catalog_products.code</when>
-            <otherwise>ON CONFLICT(code) DO NOTHING</otherwise>
-        </choose>
+        ON DUPLICATE KEY UPDATE code=catalog_products.code
     </insert>
 
     <select id="ingredients" resultType="com.wallace.whocool.mapper.SalesRecordMapper$Ingredient">

@@ -10,15 +10,8 @@ import org.junit.jupiter.api.Test;
 /** 只生成 SQL，验证默认部署与 MySQL 的逐日缓存冲突处理。 */
 class MarinadeDialectTests {
     @Test
-    void defaultDialectKeepsJsonbAndUniqueDateConflict() {
-        var config = load(null);
-        assertThat(sql(config, "create")).contains("AS jsonb");
-        assertThat(sql(config, "cacheDay")).contains("ON CONFLICT (account_id, owner_id, sales_date) DO NOTHING");
-    }
-
-    @Test
     void mysqlSkipsExistingRowsAndLocksTheWinningDay() {
-        var config = load("mysql");
+        var config = load();
         assertThat(sql(config, "create")).doesNotContain("jsonb");
         assertThat(sql(config, "cacheDay")).contains("c.owner_id=a.owner_id", "c.sales_date=?", "c.account_id IS NULL")
                 .doesNotContain("ON CONFLICT", "IGNORE", "jsonb");
@@ -27,9 +20,8 @@ class MarinadeDialectTests {
         assertThat(sql(config, "summary")).doesNotContain("daily_sales_json");
     }
 
-    private static MybatisConfiguration load(String database) {
+    private static MybatisConfiguration load() {
         var config = new MybatisConfiguration();
-        config.setDatabaseId(database);
         config.getTypeHandlerRegistry().register(new UuidTypeHandler());
         config.addMapper(MarinadeMapper.class);
         return config;

@@ -11,10 +11,7 @@
         </choose>
         WHERE owner_id=#{owner} AND account_id=#{account} AND end_date &lt; #{before}
         <if test="span != null">
-            <choose>
-                <when test="_databaseId == 'mysql'">AND DATEDIFF(end_date,start_date)=#{span}</when>
-                <otherwise>AND end_date-start_date=#{span}</otherwise>
-            </choose>
+            AND DATEDIFF(end_date,start_date)=#{span}
         </if>
         ORDER BY end_date DESC,
         <choose>

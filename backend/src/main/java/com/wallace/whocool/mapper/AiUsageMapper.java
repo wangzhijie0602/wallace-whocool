@@ -46,13 +46,9 @@ public interface AiUsageMapper {
             @Param("duration") long duration, @Param("outcome") String outcome);
 
     /** 与消息中断恢复使用相同宽限期。进程退出时无法确认实际耗时和用量。 */
-    @Update(databaseId = "mysql", value = """
-            UPDATE ai_call_usage SET outcome='INTERRUPTED'
-            WHERE outcome='RUNNING' AND started_at < CURRENT_TIMESTAMP(6) - INTERVAL 5 MINUTE
-            """)
     @Update("""
             UPDATE ai_call_usage SET outcome='INTERRUPTED'
-            WHERE outcome='RUNNING' AND started_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+            WHERE outcome='RUNNING' AND started_at < CURRENT_TIMESTAMP(6) - INTERVAL 5 MINUTE
             """)
     int recover();
 }
